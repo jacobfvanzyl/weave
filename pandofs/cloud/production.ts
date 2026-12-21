@@ -55,7 +55,8 @@ import type {
 } from "../../protocol/thread/v2.ts";
 import { Buffer } from "node:buffer";
 import { validateCopy } from "../../durable/cloud/transfer.ts";
-import { archive } from "../../durable/cloud/archive.ts";
+import { archive, flushInput, marker } from "../../durable/cloud/archive.ts";
+import { TreeArchive } from "./archive.ts";
 import { importPage } from "../../durable/cloud/replica/import.ts";
 import { pairedFiles } from "./paired.ts";
 import { allowed } from "./path.ts";
@@ -422,12 +423,23 @@ export class Dispatcher extends Basic {
       params.confirm === "initialize-empty"
     )
       return binding(this.env).inspect("initialize");
+    if (configured(this.env) && ["tree/archive", "tree/archive-status", "tree/flush"].includes(method)) {
+      const { project, ...data } = params as Record<string, unknown>;
+      const id = project === undefined ? original : this.project(projectId.parse(project)).id;
+      const tree = binding(this.env, id);
+      if (method === "tree/flush") return tree.flushArchive(flushInput.parse(data).through);
+      if (method === "tree/archive-status") {
+        if (Object.keys(data).length) throw Error("Unexpected archive query");
+        return tree.archiveStatus();
+      }
+      if (data.cursor === null || data.key === marker) await tree.requireArchive();
+      return archive(this.env.BUCKET, data, projectPrefix(id));
+    }
     if ("project" in params && configured(this.env)) {
       const { project, ...rest } = params;
       if (typeof project !== "string") throw Error("Unknown Project");
       const id = this.project(project).id;
       if (method.startsWith("github/")) return binding(this.env, id).ownerGit(method, rest);
-      if (method === "tree/archive") return archive(this.env.BUCKET, rest, projectPrefix(id));
       if (method === "tree/status" && !Object.keys(rest).length)
         return binding(this.env, id).inspect("status");
       if (method === "tree/verify" && !Object.keys(rest).length)
@@ -435,7 +447,6 @@ export class Dispatcher extends Basic {
       if (method === "tree/import") return importPage(binding(this.env, id), rest);
       throw Error("Unknown Project request");
     }
-    if (method === "tree/archive" && configured(this.env)) return archive(this.env.BUCKET, params);
     if (method === "tree/import" && configured(this.env)) return importPage(binding(this.env), params);
     if (Object.keys(params).length === 0) {
       if (method === "tree/verify") return binding(this.env).inspect("verify");
@@ -457,8 +468,8 @@ export class Dispatcher extends Basic {
   }
 }
 
-// R2 holds every revision and operation receipt. The object orders head
-// changes from devices, Pi tools and publication from a Computer.
+// SQLite holds the live revision and unarchived bytes. The same object
+// orders head changes from devices, Pi tools and Computers. R2 follows.
 // An in-flight operation can be interrupted and must be retried unchanged.
 export class Tree extends DurableObject<Live> implements Copies, Store, PackedStore {
   private control?: Git;
@@ -475,25 +486,36 @@ export class Tree extends DurableObject<Live> implements Copies, Store, PackedSt
   private tail: Promise<void> = Promise.resolve();
   private pages = [Promise.resolve(), Promise.resolve()];
   private lane = 0;
-  private earliest = 0;
   private opened?: PrivateRepository;
+  private history?: TreeArchive;
+  private savedName?: string;
   private streams = 0;
   private get tree() {
     if (this.ctx.id.equals(this.env.TREES.idFromName(original))) return original;
-    return projectId.parse(this.ctx.id.name);
+    return projectId.parse(this.ctx.id.name ?? this.savedName);
   }
   private async open() {
     const tree = this.tree;
     if (this.opened) return this.opened;
+    const anchor = await this.ctx.storage.get<PrivateBase>("last-confirmed");
+    // Alarm delivery after eviction need not carry the idFromName hint.
+    const saved = await this.ctx.storage.get<string>("tree-name");
+    if (saved && saved !== tree) throw Error("Working Tree changed");
+    if (!saved) await this.ctx.storage.put("tree-name", tree);
+    const history = await TreeArchive.open(
+      this.ctx.storage,
+      projectBucket(this.env.BUCKET, tree),
+      tree,
+      anchor,
+    );
     const repo = privateRepository({
-      bucket: projectBucket(this.env.BUCKET, tree),
+      bucket: history.hot.bucket,
       tree,
       allowPath: allowed,
       stagingScope: tree === original ? "personal-working-v1" : "project-v1-" + tree,
     });
-    // Only continuity evidence lives here. A fresh installation can still
-    // reconstruct all files, history and receipts from the bucket alone.
-    const anchor = await this.ctx.storage.get<PrivateBase>("last-confirmed");
+    // Check the pre-existing high-water mark during adoption as well as
+    // each restart. Never substitute an older R2 head for queued edits.
     if (anchor) {
       const head = await repo.head();
       if (
@@ -512,6 +534,7 @@ export class Tree extends DurableObject<Live> implements Copies, Store, PackedSt
           throw error;
       }
     }
+    this.history = history;
     this.opened = repo;
     return repo;
   }
@@ -520,18 +543,9 @@ export class Tree extends DurableObject<Live> implements Copies, Store, PackedSt
       if (!configured(this.env) || !this.ctx.id.equals(this.env.TREES.idFromName(this.tree)))
         throw Error("Unknown Working Tree");
       const repo = await this.open();
-      if (!write) return fn(repo);
-      // R2 limits concurrent updates to one key. The condition on the
-      // authoritative head, not this in-memory delay, enforces correctness.
-      const delay = this.earliest - Date.now();
-      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(1050, delay)));
-      try {
-        const result = await fn(repo);
-        await this.ctx.storage.put("last-confirmed", await repo.head());
-        return result;
-      } finally {
-        this.earliest = Date.now() + 1050;
-      }
+      const result = await fn(repo);
+      if (write) await this.ctx.storage.put("last-confirmed", await repo.head());
+      return result;
     });
     this.tail = task.then(
       () => {},
@@ -539,6 +553,25 @@ export class Tree extends DurableObject<Live> implements Copies, Store, PackedSt
     );
     return task;
   }
+  // Only open waits behind a foreground writer. Never queue a device
+  // read, commit or Computer launch behind an R2 upload.
+  private async background() {
+    return this.history ?? this.order(false, async () => this.history!);
+  }
+  async archiveStatus() {
+    return (await this.background()).status();
+  }
+  async flushArchive(through?: Base) {
+    return (await this.background()).step(through as PrivateBase | undefined);
+  }
+  async requireArchive() {
+    return (await this.background()).ready();
+  }
+  async alarm() {
+    if (!this.ctx.id.name) this.savedName = await this.ctx.storage.get<string>("tree-name");
+    await (await this.background()).alarm();
+  }
+
   inspect(action: Inspection) {
     return this.order(action === "initialize", async (repo) => {
       if (action === "initialize") {
@@ -583,6 +616,7 @@ export class Tree extends DurableObject<Live> implements Copies, Store, PackedSt
     });
     // A grant can be narrowed/revoked while a read or upload is in flight.
     await scope();
+    if (result.kind === "tree") result.archive = this.history!.status();
     return result;
   }
 

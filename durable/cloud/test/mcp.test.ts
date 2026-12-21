@@ -3,7 +3,16 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gitWorktree, loseLaunch, loseReplies, losePack, loseDeleteReplies, packGap } from "./worktree.ts";
+import {
+  gitWorktree,
+  loseLaunch,
+  loseReplies,
+  losePack,
+  loseDeleteReplies,
+  packGap,
+  renames,
+  legacyTransfer,
+} from "./worktree.ts";
 import { generate, fileCount, byteCount } from "./worktree-fixture.ts";
 import { authorization, callback, register } from "./oauth.ts";
 import { test, type TestContext } from "node:test";
@@ -508,6 +517,10 @@ test(
     ]);
     const tree = await call("weave_tree");
     assert.equal(tree?.tree, "working");
+    const archive = tree?.archive as { tree: string; head: unknown; pendingBytes: number };
+    assert.equal(archive.tree, "working");
+    assert.deepEqual(archive.head, tree.head);
+    assert.ok(archive.pendingBytes >= 0);
     assert.match(String(tree.guidance), /weave_read/);
     assert.match(String(tree.guidance), /weave_write/);
     assert.doesNotMatch(String(tree.guidance), /weave_exec/);
@@ -1150,6 +1163,83 @@ test(
   },
 );
 
+for (const mode of ["publish", "run", "run-then-publish"])
+  test(
+    `a worktree ${mode} reuses renamed regular and split files at the pinned head`,
+    withSync,
+    async (t) => {
+      const { p, f } = await fixture(t, true, false, true, renames());
+      const { call } = await personalSession(t, p);
+      const { root, git, prepare, publish, prepareRun, resume, observations } = await gitWorktree(
+        t,
+        p.origin,
+      );
+      const send = async (renamed = false) => {
+        if (mode === "publish" || (mode === "run-then-publish" && renamed)) {
+          const { request } = await prepare();
+          await call("weave_publish", { request });
+          return (await publish(request)).tree;
+        }
+        const { request } = await prepareRun();
+        await call("weave_worktree_run", { request, computer: "offline", command });
+        const r = await resume(request, 1, "--progress", "json");
+        assert.equal(r.phase, "launch");
+        const info = await call("weave_worktree_status", { request });
+        const wire = observations.find((o) => o.value.phase === "launch")!.value.wire as Record<
+          string,
+          number
+        >;
+        if (renamed) assert.ok(wire.requestBytes < 16384);
+        await resume(request, 0, "--discard");
+        return info?.project;
+      };
+      const big = Buffer.alloc((4 << 20) + 9, 42);
+      await writeFile(join(root, "large"), big);
+      await git(root, "add", "large");
+      const project = await send();
+      assert.ok(project);
+      await git(root, "mv", "input", "moved");
+      await git(root, "mv", "large", "moved-large");
+      assert.equal(await send(true), project);
+      const current = await call("weave_tree", { project });
+      const base = current?.head as { revision: number };
+      assert.equal(base.revision, 3);
+      assert.equal((await call("weave_read", { project, base, path: "moved" }))?.data, "dirty");
+      const entries = (await call("weave_list", { project, base }))?.items as {
+        path: string;
+        size: number;
+      }[];
+      assert.equal(entries.find((e) => e.path === "moved-large")?.size, big.length);
+      assert.ok(!entries.some((e) => e.path === "input" || e.path === "large"));
+      assert.equal(f.launches, 0);
+    },
+  );
+
+test("a helper can still send and receive legacy JSON pages without reuse", withSync, async (t) => {
+  const { p, f } = await fixture(t, true, false, true, legacyTransfer);
+  const { call } = await personalSession(t, p);
+  const { root, git, prepareRun, resume, observations } = await gitWorktree(t, p.origin);
+  const transfer = async () => {
+    const { request } = await prepareRun();
+    await call("weave_worktree_run", { request, computer: "offline", command });
+    const r = await resume(request, 1, "--progress", "json");
+    assert.equal(r.phase, "launch");
+    const wire = observations.find((o) => o.value.phase === "launch")!.value.wire as Record<string, number>;
+    assert.equal(wire.binaryRequests, 0);
+    assert.equal(wire.binaryResponses, 0);
+    await resume(request, 0, "--discard");
+    return (await call("weave_worktree_status", { request }))?.project;
+  };
+  const project = await transfer();
+  assert.ok(project);
+  const { head } = (await call("weave_tree", { project }))!;
+  await call("weave_write", { project, base: head, path: "remote", data: "received", key: "remote" });
+  await git(root, "mv", "input", "other");
+  assert.equal(await transfer(), project);
+  assert.equal(await readFile(join(root, "remote"), "utf8"), "received");
+  assert.equal(f.launches, 0);
+});
+
 test("a packed worktree recovers a lost pack across both process restarts", withSync, async (t) => {
   const { p, f } = await fixture(t, true, false, true, losePack);
   const { call, auth, creds, sdk } = await personalSession(t, p);
@@ -1267,42 +1357,83 @@ test("one-way recovery fills only the missing first pack of a concurrent pair", 
   assert.equal(f.launches, 0);
 });
 
-test(
-  "packed synthetic initial worktree benchmark",
-  {
-    skip: withSync.skip || process.env.WEAVE_TEST_PACKED !== "1",
-    timeout: 550000,
-  },
-  async (t) => {
-    const { p, f } = await fixture(t, true, false, true);
-    const { call } = await personalSession(t, p);
-    const { root, git, prepareRun, resume, observations } = await gitWorktree(t, p.origin);
-    await git(root, "rm", "-fq", "--", ".gitignore", "input", "obsolete", "build.sh");
-    generate(join(root, "fixture"));
-    await git(root, "add", "--", "fixture");
-    const { request, selection } = await prepareRun();
-    assert.equal(selection.tracked, fileCount);
-    await call("weave_worktree_run", { request, computer: "offline", command });
-    const result = await resume(request, 1, "--progress", "json");
-    const milestones = observations.filter((o, i) => o.value.phase !== observations[i - 1]?.value.phase);
-    t.diagnostic(JSON.stringify(milestones));
-    const last = observations.filter((o) => o.value.phase === "upload").at(-1);
-    assert.equal(last?.value.completedFiles, fileCount);
-    assert.equal(last?.value.completedBytes, byteCount);
-    assert.equal(result.phase, "launch");
-    await resume(request, 0, "--discard");
-    await writeFile(join(root, "fixture/area-000/group-000/module-00000.bin"), "one local edit");
-    const next = await prepareRun();
-    await call("weave_worktree_run", { request: next.request, computer: "offline", command });
-    const edited = await resume(next.request, 1, "--progress", "json");
-    assert.equal(edited.phase, "launch");
-    const delta = observations.filter((o) => o.value.phase === "upload").at(-1);
-    assert.equal(delta?.value.completedFiles, 1);
-    assert.equal(delta?.value.completedBytes, 14);
-    t.diagnostic(JSON.stringify({ incremental: observations }));
-    assert.equal(f.launches, 0);
-  },
-);
+for (const content of ["random", "source"] as const)
+  test(
+    `packed synthetic initial worktree benchmark (${content})`,
+    {
+      skip: withSync.skip || process.env.WEAVE_TEST_PACKED !== "1",
+      timeout: 550000,
+    },
+    async (t) => {
+      const { p, f } = await fixture(t, true, false, true);
+      const { call } = await personalSession(t, p);
+      const { root, git, prepareRun, resume, observations, prepare, publish } = await gitWorktree(
+        t,
+        p.origin,
+      );
+      await git(root, "rm", "-fq", "--", ".gitignore", "input", "obsolete", "build.sh");
+      generate(join(root, "fixture"), content);
+      await git(root, "add", "--", "fixture");
+      const { request, selection } = await prepareRun();
+      assert.equal(selection.tracked, fileCount);
+      await call("weave_worktree_run", { request, computer: "offline", command });
+      const result = await resume(request, 1, "--progress", "json");
+      const milestones = observations.filter((o, i) => o.value.phase !== observations[i - 1]?.value.phase);
+      t.diagnostic(JSON.stringify(milestones));
+      const last = observations.filter((o) => o.value.phase === "upload").at(-1);
+      assert.equal(last?.value.completedFiles, fileCount);
+      assert.equal(last?.value.completedBytes, byteCount);
+      const wire = milestones.find((o) => o.value.phase === "published")?.value.wire as Record<
+        string,
+        number
+      >;
+      assert.ok(wire.binaryRequests > 0);
+      if (content === "random")
+        assert.ok(wire.requestBytes >= byteCount && wire.requestBytes < byteCount * 1.1);
+      else assert.ok(wire.requestBytes < byteCount / 3);
+      assert.equal(result.phase, "launch");
+      await resume(request, 0, "--discard");
+      await writeFile(join(root, "fixture/area-000/group-000/module-00000.bin"), "one local edit");
+      const next = await prepareRun();
+      await call("weave_worktree_run", { request: next.request, computer: "offline", command });
+      const edited = await resume(next.request, 1, "--progress", "json");
+      assert.equal(edited.phase, "launch");
+      const delta = observations.filter((o) => o.value.phase === "upload").at(-1);
+      assert.equal(delta?.value.completedFiles, 1);
+      assert.equal(delta?.value.completedBytes, 14);
+      t.diagnostic(JSON.stringify({ incremental: observations }));
+      await resume(next.request, 0, "--discard");
+      const unchanged = await prepareRun();
+      await call("weave_worktree_run", { request: unchanged.request, computer: "offline", command });
+      assert.equal((await resume(unchanged.request, 1, "--progress", "json")).phase, "launch");
+      assert.ok(!observations.some((o) => o.value.phase === "upload"));
+      const warm = observations.find((o) => o.value.phase === "launch")?.value.wire as Record<string, number>;
+      assert.equal(warm.binaryRequests, 0);
+      assert.ok(warm.requestBytes < 16384 && warm.responseBytes < 16384);
+      t.diagnostic(JSON.stringify({ unchanged: observations }));
+      await resume(unchanged.request, 0, "--discard");
+      if (content === "random") {
+        for (const changes of [1, 0]) {
+          if (changes)
+            await writeFile(join(root, "fixture/area-000/group-000/module-00000.bin"), "publish change");
+          const start = performance.now();
+          const { request } = await prepare();
+          const previewMs = Math.round(performance.now() - start);
+          await call("weave_publish", { request });
+          const accepted = performance.now();
+          const receipt = await publish(request);
+          assert.equal(receipt.changes, changes);
+          assert.equal(receipt.revision, 4);
+          t.diagnostic(
+            JSON.stringify({
+              oneWay: { changes, previewMs, authorizedMs: Math.round(performance.now() - accepted) },
+            }),
+          );
+        }
+      }
+      assert.equal(f.launches, 0);
+    },
+  );
 
 test("a worktree request only authorizes its own upload under a live personal link", withCli, async (t) => {
   const { p, f } = await fixture(t, true, false, true);

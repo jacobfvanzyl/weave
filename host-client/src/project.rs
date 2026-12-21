@@ -1,5 +1,7 @@
 //! Authenticated file transfer for a named Project. Paired devices sign each
 //! page. The local worktree helper uses separate upload and run proofs.
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -27,6 +29,7 @@ pub mod folder;
 pub mod ledger;
 mod progress;
 pub mod sync;
+mod wire;
 
 pub fn hash(data: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(data.as_ref()))
@@ -45,6 +48,8 @@ pub struct Project {
     id: String,
     binding: String,
     packed: bool,
+    reuse: bool,
+    binary: AtomicBool,
     tracker: progress::Tracker,
 }
 
@@ -102,6 +107,8 @@ impl Project {
             id: id.to_owned(),
             binding,
             packed: false,
+            reuse: false,
+            binary: AtomicBool::new(false),
             tracker: progress::Tracker::default(),
         })
     }
@@ -157,7 +164,14 @@ impl Project {
         ))?)
     }
 
-    pub async fn call(&self, request: Value) -> Result<Value> {
+    pub async fn call(&self, mut request: Value) -> Result<Value> {
+        if request["kind"] == "part" && request.get("sourcePath").is_some() {
+            ensure!(
+                self.reuse,
+                "Dispatcher does not support local content references."
+            );
+            request["kind"] = json!("reusePart");
+        }
         let mut page = json!({"project": self.id});
         page["request"] = request;
         if let Some(snapshot) = self.tracker.snapshot() {
@@ -171,7 +185,11 @@ impl Project {
     }
 
     async fn post(&self, value: Value) -> Result<Value> {
-        let body = serde_json::to_vec(&value)?;
+        let read = matches!(
+            value["request"]["kind"].as_str(),
+            Some("readPack" | "readFiles")
+        );
+        let (content_type, body) = wire::encode(value, self.binary.load(Ordering::Relaxed))?;
         ensure!(
             body.len() <= 6 << 20,
             "This transfer page exceeds the limit."
@@ -179,11 +197,13 @@ impl Project {
         let digest = hash(&body);
         let mut auth = self.authorization(&digest)?;
         auth.set_sensitive(true);
+        self.tracker.sending(body.len(), content_type == wire::MIME);
         let mut response = self
             .client
             .post(self.url.clone())
             .header("authorization", auth)
-            .header("content-type", "application/json")
+            .header("content-type", content_type)
+            .header("accept", wire::MIME)
             .header("x-weave-content", digest)
             .header("accept-encoding", "identity")
             .body(body)
@@ -209,6 +229,18 @@ impl Project {
                 "Could not confirm the transfer. Keep the source and retry the same operation."
             ),
         }
+        let binary = response
+            .headers()
+            .get("content-type")
+            .is_some_and(|v| v == wire::MIME);
+        ensure!(!binary || read, "Unexpected binary reply.");
+        if response
+            .headers()
+            .get("weave-transfer")
+            .is_some_and(|v| v == "binary-v1")
+        {
+            self.binary.store(true, Ordering::Relaxed);
+        }
         let mut data = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             ensure!(
@@ -217,6 +249,11 @@ impl Project {
             );
             data.extend_from_slice(&chunk);
         }
-        Ok(serde_json::from_slice(&data)?)
+        self.tracker.received(data.len(), binary);
+        if binary {
+            wire::decode(&data)
+        } else {
+            Ok(serde_json::from_slice(&data)?)
+        }
     }
 }

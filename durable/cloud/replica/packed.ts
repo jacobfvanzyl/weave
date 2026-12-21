@@ -5,7 +5,7 @@ import { z } from "zod";
 import { blockSize } from "../../compute/sprites/stream.ts";
 import type { Base } from "../checkout.ts";
 import { hash, path, type Block, type Range, type Change } from "./store.ts";
-import { decode, importBase, importRequest } from "./import.ts";
+import { decode, importBase, importRequest, reuse } from "./import.ts";
 
 type Scope = { base: Base; operation: string };
 type PackChange = Exclude<Change, { kind: "copy" }>;
@@ -21,6 +21,7 @@ const operation = z.string().regex(/^sync-[0-9a-f]{64}$/);
 const index = z.int().min(0).max(127);
 const change = z.union([
   importRequest.options[2].shape.changes.element,
+  reuse,
   z.strictObject({ kind: z.literal("delete"), path }),
 ]);
 const withinPaths = (items: { path: string }[]) =>
@@ -67,6 +68,7 @@ export function applyPacked(store: Partial<PackedStore>, message: PackedWrite) {
       if (!store.stagePack) throw Error("Packed upload unavailable");
       let size = 0;
       const changes = message.changes.map((c) => {
+        if (c.kind === "reuse" && (size += c.size) > blockSize) throw Error("Pack too large");
         if (c.kind !== "put") return c;
         const bytes = decode(c.data);
         if ((size += bytes.length) > blockSize) throw Error("Pack too large");

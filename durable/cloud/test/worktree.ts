@@ -9,6 +9,80 @@ import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 import type { privateTree } from "./private.ts";
 
+// Read only the header in the fault injector, before production validates it.
+const inspectPage = `
+async function envelope(req) {
+  const body = await req.clone().arrayBuffer();
+  if (req.headers.get("content-type")==="application/json")
+    return JSON.parse(new TextDecoder().decode(body));
+  const n = new DataView(body).getUint32(0);
+  return JSON.parse(new TextDecoder().decode(new Uint8Array(body, 4, n))).page;
+}
+`;
+
+// The second publication renames a regular and a split file at the
+// exact previous head. Reject re-sending a body or asking the Worker to
+// enumerate files for a one-way publication with known full coverage.
+export function renames(): Fault {
+  return (config) => {
+    const modules = config.manifest!.modules;
+    modules["production.mjs"] = modules["pilot.mjs"];
+    modules["pilot.mjs"] = {
+      type: "esm",
+      contents: `
+      import worker from "./production.mjs";
+      ${inspectPage}
+      export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
+      let regular=false;
+      let parts=new Set();
+      export default { async fetch(req, env, ctx) {
+        if (new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
+        const a = (await envelope(req)).request;
+        if(a?.base?.revision===2){
+          if(a.kind==="part" || a.kind==="manifest") return new Response(null,{status:400});
+          if(a.kind==="reusePart" && a.path==="moved-large" && a.sourcePath==="large" && !("data" in a))
+            parts.add(a.index);
+          for(const c of a.changes ?? []){
+            if(c.kind==="put") return new Response(null,{status:400});
+            if(c.kind==="reuse" && c.path==="moved" && c.sourcePath==="input" && !("data" in c)) regular=true;
+          }
+          if(a.kind==="publish" && !(regular && parts.has(0) && parts.has(1))) return new Response(null,{status:400});
+        }
+        return worker.fetch(req,env,ctx);
+      }};
+    `,
+    };
+  };
+}
+
+// An existing packed Dispatcher predates binary pages and source references.
+// Keep the real auth and commit paths but suppress only the new capabilities.
+export const legacyTransfer: Fault = (config) => {
+  const modules = config.manifest!.modules;
+  modules["production.mjs"] = modules["pilot.mjs"];
+  modules["pilot.mjs"] = {
+    type: "esm",
+    contents: `
+   import worker from "./production.mjs";
+   export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
+   export default { async fetch(req,env,ctx){
+     if(new URL(req.url).pathname!=="/mcp/worktree")return worker.fetch(req,env,ctx);
+     if(req.headers.get("Content-Type")!=="application/json")return new Response(null,{status:400});
+     const p=await req.clone().json();
+     if(p.request?.kind==="reusePart"||p.request?.changes?.some(c=>c.kind==="reuse"))
+       return new Response(null,{status:400});
+     const altered=new Request(req);
+     altered.headers.set("Accept","application/json");
+     const response=await worker.fetch(altered,env,ctx);
+     if(!response.ok)return response;
+     const data=await response.json();
+     if(data.features)delete data.features.reuse;
+     return Response.json(data);
+   }};
+ `,
+  };
+};
+
 // Lose the original command result after Compute has accepted the launch.
 // A renewed transfer after a Worker restart must observe the same job.
 export const loseLaunch: NonNullable<Parameters<typeof privateTree>[1]> = (config) => {
@@ -18,10 +92,11 @@ export const loseLaunch: NonNullable<Parameters<typeof privateTree>[1]> = (confi
     type: "esm",
     contents: `
       import worker from "./production.mjs";
+      ${inspectPage}
       export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
       export default { async fetch(req, env, ctx) {
         if (new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
-        const step = (await req.clone().json()).request;
+        const step = (await envelope(req)).request;
         const response = await worker.fetch(req,env,ctx);
         if (response.ok && step?.kind==="command" && !step.observe) return new Response(null,{status:503});
         return response;
@@ -39,11 +114,12 @@ export const loseReplies: NonNullable<Parameters<typeof privateTree>[1]> = (conf
     type: "esm",
     contents: `
       import worker from "./production.mjs";
+      ${inspectPage}
       export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
       let staged = false, committed = false;
       export default { async fetch(req, env, ctx) {
         if (new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
-        const action = (await req.clone().json()).request?.kind;
+        const action = (await envelope(req)).request?.kind;
         const response = await worker.fetch(req,env,ctx);
         if (response.ok && action==="stage" && !staged) {
           staged = true;
@@ -68,13 +144,14 @@ function interruptedPack(deletions: boolean): Fault {
       type: "esm",
       contents: `
       import worker from "./production.mjs";
+      ${inspectPage}
       export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
       const deletions = ${deletions};
       const seen = new Set();
       let removing;
       export default { async fetch(req, env, ctx) {
         if (new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
-        const action = (await req.clone().json()).request;
+        const action = (await envelope(req)).request;
         const pack = action?.kind === "pack";
         if (deletions && pack && action.changes.every(c => c.kind === "delete")) removing = action.operation;
         const targeted = !deletions || (removing && action?.operation === removing);
@@ -104,11 +181,12 @@ export const packGap: typeof losePack = (config) => {
     type: "esm",
     contents: `
       import worker from "./production.mjs";
+      ${inspectPage}
       export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
       let retry = false;
       export default { async fetch(req, env, ctx) {
         if (new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
-        const a = (await req.clone().json()).request;
+        const a = (await envelope(req)).request;
         if (a?.kind === "probePack") retry = true;
         if (a?.kind === "pack" && a.index === (retry ? 1 : 0)) return new Response(null,{status:503});
         return worker.fetch(req,env,ctx);

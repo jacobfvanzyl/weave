@@ -24,14 +24,18 @@ export type Selection = { base: Base; staged?: { operation: string; token: strin
 export type Pending = { base: Base; operation: string; token: string };
 export type Range = { path: string; id: string; offset: number; length: number };
 export type Block = Entry & { offset: number; bytes: Uint8Array };
+export type Reuse = Entry & { kind: "reuse"; sourcePath: string };
 export type Change =
+  | Reuse
   | { kind: "delete"; path: string }
   | ({ kind: "put" } & File)
   | ({ kind: "parts"; parts: string[] } & Entry)
   | { kind: "chmod"; path: string; executable: boolean }
   | { kind: "copy"; path: string; source: Selection & { path: string; id: string } };
 export type Page = { base: Base; operation: string; previous: string | null; changes: Change[] };
-export type Part = { base: Base; operation: string; path: string; index: number; bytes: Uint8Array };
+export type Part = { base: Base; operation: string; path: string; index: number } & (
+  { bytes: Uint8Array } | { sourcePath: string; id: string; size: number }
+);
 
 export interface Store {
   current(): Promise<Base>;

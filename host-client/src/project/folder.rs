@@ -331,7 +331,7 @@ struct Transfer<'a> {
 // PandoFS requires all individual deletions before the first write. Both
 // subsequences are byte-sorted and resume by the same durable page offset.
 enum Change<'a> {
-    Delete(&'a str),
+    Delete(&'a Entry),
     Save(&'a Local),
 }
 

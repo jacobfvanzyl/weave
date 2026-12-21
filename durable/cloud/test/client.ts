@@ -60,12 +60,27 @@ export async function pair(p: Pilot, offer?: Awaited<ReturnType<Pilot["offer"]>>
     const signature = sign("sha256", Buffer.from(data), keys.privateKey).toString("base64url");
     return hello({ method: "device", deviceId, signature });
   }
-  function projectHeaders(body:string){
-    const device=paired.device.id,time=Date.now(),nonce=randomBytes(16).toString("base64url");
-    const digest=createHash("sha256").update(body).digest("hex");
-    const text=["weave-project/1",paired.id,device,time,nonce,"POST",p.origin+"/project/files",digest].join(" ");
-    const signature=sign("sha256",Buffer.from(text),keys.privateKey).toString("base64url");
-    return new Headers({"Content-Type":"application/json","X-Weave-Content":digest,"Authorization":"WeaveProject "+[device,time,nonce,signature].join(".")});
+  function projectHeaders(body: string | Uint8Array) {
+    const device = paired.device.id,
+      time = Date.now(),
+      nonce = randomBytes(16).toString("base64url");
+    const digest = createHash("sha256").update(body).digest("hex");
+    const text = [
+      "weave-project/1",
+      paired.id,
+      device,
+      time,
+      nonce,
+      "POST",
+      p.origin + "/project/files",
+      digest,
+    ].join(" ");
+    const signature = sign("sha256", Buffer.from(text), keys.privateKey).toString("base64url");
+    return new Headers({
+      "Content-Type": "application/json",
+      "X-Weave-Content": digest,
+      Authorization: "WeaveProject " + [device, time, nonce, signature].join("."),
+    });
   }
   function downloadHeaders(
     path: string,

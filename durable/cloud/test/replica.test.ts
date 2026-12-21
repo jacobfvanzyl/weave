@@ -76,7 +76,9 @@ async function fixture(t: TestContext, requests?: number, permanent = false) {
         return { ...record(path), offset, bytes };
       });
     },
-    async stagePart({ bytes }) {
+    async stagePart(input) {
+      assert.ok("bytes" in input);
+      const { bytes } = input;
       stats.pushed += bytes.length;
       parts.set(sha(bytes), Buffer.from(bytes));
       return { part: sha(bytes) };

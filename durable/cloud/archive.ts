@@ -4,6 +4,21 @@ import { Buffer } from "node:buffer";
 import { z } from "zod";
 
 export const marker = "pandofs.private";
+const revision = z.strictObject({
+  revision: z.int().positive(),
+  revisionId: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const flushInput = z.strictObject({ through: revision.optional() });
+export const archiveStatus = z.strictObject({
+  tree: z.string().regex(/^(?:working|p-[0-9a-f]{20})$/),
+  head: revision.nullable(),
+  archived: revision.nullable(),
+  pendingObjects: z.int().nonnegative(),
+  pendingBytes: z.int().nonnegative(),
+  nextAt: z.int().nonnegative(),
+  error: z.string().max(64).nullable(),
+});
+export const flushResult = archiveStatus.extend({ complete: z.boolean() });
 export const archiveKey = z
   .string()
   .regex(

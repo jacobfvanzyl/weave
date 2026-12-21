@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { importTree } from "../../scripts/tree-import.ts";
+import { flushArchive, verifyArchive } from "../../scripts/tree-backup.ts";
 import { readBlocks, sha, type Store } from "../replica/store.ts";
 import { privateTree, bootstrap } from "./private.ts";
 import { pair } from "./client.ts";
@@ -83,11 +84,30 @@ test("one signed binary stream and a pinned range survive an edit and restart", 
 
 test("a missing empty blob cannot look like a successful empty response", options, async (t) => {
   const { p, mac, get, revision } = await fixture(t, 3);
+  assert.equal((await flushArchive(p.operator, true)).revisionId, revision);
   const bucket = await p.runtime.getR2Bucket("BUCKET");
   const key = "private-v1-blob-" + sha("");
   assert.ok(await bucket.head(key));
   await bucket.delete(key);
-  assert.equal((await get(mac.downloadHeaders("empty", revision))).status, 503);
+  // Losing the archive copy cannot invalidate a verified live file. The
+  // independent audit and a cold reader must both detect the missing blob.
+  await assert.rejects(verifyArchive(p.operator));
+  const warm = await get(mac.downloadHeaders("empty", revision));
+  assert.equal(warm.status, 200);
+  assert.equal((await warm.arrayBuffer()).byteLength, 0);
+
+  const cold = await privateTree(t);
+  const copy = await cold.runtime.getR2Bucket("BUCKET");
+  const page = await bucket.list();
+  assert.equal(page.truncated, false);
+  for (const item of page.objects) await copy.put(item.key, (await bucket.get(item.key))!.body);
+  const other = await pair(cold);
+  const read = (file: string) =>
+    fetch(cold.origin + "/tree/file", { headers: other.downloadHeaders(file, revision), redirect: "error" });
+  const intact = await read(path);
+  assert.equal(intact.status, 200);
+  assert.equal((await intact.arrayBuffer()).byteLength, 3);
+  assert.equal((await read("empty")).status, 503);
 });
 
 test("download proofs are scoped, single use, short lived and revocable", options, async (t) => {

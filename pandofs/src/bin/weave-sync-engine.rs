@@ -57,6 +57,15 @@ fn main() -> Result<()> {
         )
     {
         request["packed"] = json!(true);
+        if matches!(request["kind"].as_str(), Some("sync" | "resolve")) {
+            for option in std::env::args().skip(3) {
+                match option.as_str() {
+                    "--inventory-v1" => request["inventory"] = json!(true),
+                    "--reuse-v1" => request["reuse"] = json!(true),
+                    _ => anyhow::bail!("Unsupported sync option."),
+                }
+            }
+        }
     }
     let result = pandofs::private_replica::run(&root, &state, request, |ask| {
         reply(&mut output, &json!({"ask":ask}))?;

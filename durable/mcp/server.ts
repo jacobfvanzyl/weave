@@ -238,7 +238,7 @@ export function server(
   if (files && (canRead || canEdit)) {
     projectTool(
       "weave_tree",
-      "Read the PandoFS Working Tree without starting a Computer. head is current. " +
+      "Read the PandoFS Working Tree without starting a Computer. head is live. archive.archived is the last verified R2 revision. Computers can use head immediately. " +
         (canRead ? "Pass a published revision to read its exact base. Repeat while indexing. " : "") +
         (canEdit ? "Supply a write key to recover progress. " : "") +
         guide.files,

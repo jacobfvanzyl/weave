@@ -60,11 +60,18 @@ impl Worktree<'_> {
         &self,
         project: &Project,
         mut request: Value,
+        opening: Option<Value>,
         verify: impl Fn() -> Result<()>,
         downloaded: impl FnMut(&Value) -> Result<()>,
     ) -> Result<Value> {
-        let gate =
-            guard::Gate::worktree(project, self.root, self.identity, self.id, &self.uploads)?;
+        let gate = guard::Gate::worktree(
+            project,
+            self.root,
+            self.identity,
+            self.id,
+            &self.uploads,
+            opening,
+        )?;
         let mut local = guard::local_paths(self.root, self.identity, true)?;
         local.extend(self.private.iter().cloned());
         request["binding"] = json!(self.id);
@@ -88,6 +95,10 @@ fn invoke(
     command.arg("--project-v1");
     if gate.packed() {
         command.arg("--packed-v1");
+        command.arg("--inventory-v1");
+        if gate.reuse() {
+            command.arg("--reuse-v1");
+        }
     }
     let mut child = command
         .env_clear()
@@ -121,10 +132,13 @@ fn invoke(
                 let kind = ask["kind"].as_str().context("Missing transfer kind.")?;
                 let read = kind == "readFiles";
                 let reads = kind == "batch" && ask["calls"][0]["kind"] == "readPack";
+                // Guard pages only reconstruct the locally saved selection.
+                // Recheck the Git index once at publish, before taking that
+                // selection, and before each individual transfer batch.
                 if read
                     || matches!(
                         kind,
-                        "part" | "stage" | "publish" | "batch" | "guard" | "seal" | "probePack"
+                        "part" | "stage" | "publish" | "batch" | "seal" | "probePack"
                     )
                 {
                     verify()?;

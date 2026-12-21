@@ -8,6 +8,12 @@ For example, call
 just read. A second session's selection never changes yours. Conflicts
 require a fresh read. File operations do not allocate a Computer.
 
+`weave_tree` reports the live `head` and the last independently confirmed
+R2 revision in `archive.archived`. Use the live head to read, edit and run.
+An older archive can catch up while the Computer works. The [owner
+commands](../../cloud/README.md#live-revisions-and-the-r2-archive) check
+or wait for the archive without granting the client bucket access.
+
 Call `weave_computers({})` without arguments. On every `weave_exec`, pass
 the Project ID as `tree` and the reviewed `head.revision` as `revision`.
 Weave brings that revision to the Computer before starting the command
@@ -80,6 +86,15 @@ acknowledged work recovered on restart. Speed and ETA exclude recovered
 bytes. A null value means the total or estimate is unavailable. These
 observations can lag and the local helper may disconnect before reporting
 application. Use the final local receipt to confirm success.
+
+File and byte totals count logical work. The helper sends a verified
+reference when a file at the approved revision supplies the same bytes.
+It also compresses suitable pages and sends repeated content once per page.
+Local JSON progress includes cumulative `wire` counters for this invocation.
+`requestBytes` and `responseBytes` count application bodies, including
+metadata. They exclude protocol headers, TLS and transport retries.
+These counters stay on this machine. A second run may verify files on disk
+without sending their contents.
 
 ### Resume the same command
 

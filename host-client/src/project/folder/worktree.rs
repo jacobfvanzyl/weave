@@ -47,6 +47,10 @@ struct Record {
     identity: String,
     project: Option<String>,
     previous: Files,
+    // Only set when previous described every path at this exact revision.
+    // A filtered replica or an independent save invalidates the shortcut.
+    #[serde(default)]
+    complete: Option<Base>,
     pending: Option<Pending>,
     receipt: Option<Receipt>,
     #[serde(default)]
@@ -207,6 +211,7 @@ fn load(folder: &Path, origin: &str) -> Result<(Checkout, Record)> {
             identity: random()?,
             project: None,
             previous: Files::new(),
+            complete: None,
             pending: None,
             receipt: None,
             replica: None,
@@ -285,7 +290,7 @@ fn changes<'a>(
                 current == *old,
                 "Working Tree conflict at {path:?}. Review the remote edit before deleting."
             );
-            queue.push(Change::Delete(path));
+            queue.push(Change::Delete(old));
         }
     }
     for file in &source.files {
@@ -325,6 +330,7 @@ async fn connect(
         .post(json!({"kind":"open","project":record.project}))
         .await?;
     project.packed = response["features"]["packed"] == true;
+    project.reuse = project.packed && response["features"]["reuse"] == true;
     project.tracker.share = response["features"]["progress"] == true;
     let opened: Opened = serde_json::from_value(
         response
@@ -401,7 +407,7 @@ pub async fn publish(folder: &Path, request: &str, report: fn(&Value)) -> Result
     };
     let result = finish(
         &local,
-        &record.previous,
+        &record,
         &pending.files,
         scan,
         current,
@@ -411,7 +417,8 @@ pub async fn publish(folder: &Path, request: &str, report: fn(&Value)) -> Result
     if result.is_err() {
         project.report("blocked").await;
     }
-    let result = result?;
+    let (result, complete) = result?;
+    record.complete = complete.then(|| result.clone());
     record.previous = pending.files;
     let receipt = Receipt {
         request: request.to_owned(),
@@ -429,23 +436,46 @@ pub async fn publish(folder: &Path, request: &str, report: fn(&Value)) -> Result
 
 async fn finish(
     local: &Checkout,
-    previous: &Files,
+    record: &Record,
     selected: &Files,
     source: Option<Scan>,
     current: Base,
     transfer: &mut Transfer<'_>,
-) -> Result<Base> {
+) -> Result<(Base, bool)> {
     if transfer.progress.publishing
         && let Some(confirmed) = transfer.proof().await?
     {
-        return Ok(confirmed);
+        return Ok((confirmed, false));
     }
     if current != *transfer.base {
         return conflict(transfer);
     }
+    let mut complete = false;
     if let Some(scan) = source {
-        let mut remote = manifest(transfer.project, transfer.base).await?;
-        let queue = changes(previous, &scan, &mut remote)?;
+        // This checkout was fully hashed against its prepared selection
+        // before opening the exact current revision. If it also matches
+        // the complete published manifest, there is no transfer to guard
+        // with a second scan. Still confirm the head before acknowledging.
+        if record.complete.as_ref() == Some(transfer.base)
+            && selected == &record.previous
+            && transfer.progress.at == 0
+            && transfer.progress.previous.is_none()
+            && transfer.progress.parts.is_empty()
+            && transfer.progress.packs.is_none()
+        {
+            ensure!(
+                head(transfer.project).await? == *transfer.base,
+                "Working Tree conflict. Prepare another publication."
+            );
+            return Ok((transfer.base.clone(), true));
+        }
+        let mut remote = if record.complete.as_ref() == Some(transfer.base) {
+            record.previous.clone()
+        } else {
+            manifest(transfer.project, transfer.base).await?
+        };
+        let queue = changes(&record.previous, &scan, &mut remote)?;
+        complete = remote.keys().all(|name| selected.contains_key(name));
         ensure!(
             transfer.progress.at <= queue.len(),
             "Invalid worktree checkpoint."
@@ -461,10 +491,10 @@ async fn finish(
             head(transfer.project).await? == *transfer.base,
             "Working Tree conflict. Prepare another publication."
         );
-        return Ok(transfer.base.clone());
+        return Ok((transfer.base.clone(), complete));
     }
     match transfer.commit().await? {
-        Some(confirmed) => Ok(confirmed),
+        Some(confirmed) => Ok((confirmed, complete)),
         None => conflict(transfer),
     }
 }
@@ -524,16 +554,17 @@ async fn upgrade(
     };
     finish(
         local,
-        &record.previous,
+        record,
         &selected,
         Some(scan),
         current.clone(),
         &mut transfer,
     )
     .await
+    .map(|(base, _)| base)
 }
 
-fn conflict(transfer: &mut Transfer<'_>) -> Result<Base> {
+fn conflict<T>(transfer: &mut Transfer<'_>) -> Result<T> {
     transfer.progress.publishing = false;
     transfer.save()?;
     bail!("Working Tree conflict. Review the newer revision and prepare another publication.")

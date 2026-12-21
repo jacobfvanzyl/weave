@@ -58,7 +58,7 @@ impl Context {
         Downloads::open(&self.local.state.with_extension("incoming"))
     }
 
-    fn engine(&self, request: Value) -> Result<Value> {
+    fn engine(&self, request: Value, opening: Option<&Base>) -> Result<(Value, String)> {
         self.verify()?;
         let r = self.replica()?;
         ensure!(ledger::valid(&r.id), "Invalid attachment identity.");
@@ -105,15 +105,19 @@ impl Context {
             Ok(())
         };
         verify()?;
-        let report = engine.run(&self.project, request, verify, |reply| {
-            receiving.record(reply, &engine.uploads)
-        })?;
+        let report = engine.run(
+            &self.project,
+            request,
+            opening.map(|b| json!(b)),
+            verify,
+            |reply| receiving.record(reply, &engine.uploads),
+        )?;
         verify()?;
-        Ok(report)
+        Ok((report, index))
     }
 
     pub(super) fn clean(&self, base: &Base) -> Result<bool> {
-        let status = self.engine(json!({"kind":"status"}))?;
+        let (status, _) = self.engine(json!({"kind":"status"}), None)?;
         Ok(status["state"] == "clean" && status["base"] == json!(base))
     }
 
@@ -139,7 +143,7 @@ impl Context {
             self.save()?;
         }
         if !self.replica()?.attached {
-            self.engine(json!({"kind":"attach","base":self.replica()?.initial,"mode":"match","filter":scan::rules()?}))?;
+            self.engine(json!({"kind":"attach","base":self.replica()?.initial,"mode":"match","filter":scan::rules()?}),None)?;
             self.record
                 .replica
                 .as_mut()
@@ -150,9 +154,83 @@ impl Context {
         Ok(())
     }
 
+    // A clean inventory is the exact final scan that matched PandoFS's
+    // common revision. Intersect it with this checkout's paths. Never put
+    // generated outputs in the one-way publisher's deletion baseline.
+    fn remember_inventory(&mut self, base: &Base, report: &mut Value, index: &str) -> Result<bool> {
+        let (tracked, extras) = scan::worktree_paths(&self.local.root)?;
+        let incoming = self.incoming()?;
+        let rules = scan::rules()?;
+        let r = self.replica()?;
+        let mut previous = super::super::Files::new();
+        let mut outputs = BTreeSet::new();
+        let mut bytes = 0;
+        let Value::Array(files) = report["inventory"].take() else {
+            anyhow::bail!("Invalid verified inventory.")
+        };
+        ensure!(
+            files.len() <= scan::FILES_LIMIT && report["files"] == files.len(),
+            "Incomplete verified inventory."
+        );
+        for file in files {
+            let f: Entry = serde_json::from_value(file)?;
+            scan::validate_path(&f.path)?;
+            ensure!(
+                rules.allows_file(&f.path) && ledger::valid(&f.id) && f.size <= scan::FILE_LIMIT,
+                "Invalid file in verified inventory."
+            );
+            bytes += f.size;
+            if tracked.contains(&f.path) {
+                ensure!(
+                    previous.insert(f.path.clone(), f).is_none(),
+                    "Duplicate tracked file."
+                );
+            } else {
+                if !extras.contains(&f.path)
+                    || !(r.outputs.contains(&f.path) || incoming.expected.get(&f.path) == Some(&f))
+                {
+                    return Ok(false);
+                }
+                ensure!(outputs.insert(f.path), "Duplicate output.");
+            }
+        }
+        ensure!(
+            bytes <= scan::TOTAL_LIMIT && report["bytes"] == bytes,
+            "Incomplete verified inventory."
+        );
+        self.verify()?;
+        ensure!(
+            Checkout::index_id(&self.local.root)? == index,
+            "Git index changed during sync. Resume the original request."
+        );
+        // Only a clean inventory consisting entirely of tracked files is
+        // reusable as the full manifest for a subsequent upload-only request.
+        let complete = outputs.is_empty().then(|| base.clone());
+        if r.outputs == outputs
+            && self.record.complete == complete
+            && self.record.previous == previous
+        {
+            incoming.clear()?;
+            return Ok(true);
+        }
+        self.record
+            .replica
+            .as_mut()
+            .context("Missing replica.")?
+            .outputs = outputs;
+        self.record.complete = complete;
+        self.record.previous = previous;
+        self.save()?;
+        incoming.clear()?;
+        Ok(true)
+    }
+
     // Keep the one-way publisher's baseline in step with verified syncs.
     // A local edit while this scan is in flight forces another pass.
-    fn remember(&mut self, base: &Base) -> Result<bool> {
+    fn remember(&mut self, base: &Base, report: &mut Value, index: &str) -> Result<bool> {
+        if report.get("inventory").is_some() && report["head"] == report["base"] {
+            return self.remember_inventory(base, report, index);
+        }
         let scan = Checkout::tracked(&self.local.root)?;
         let incoming = self.incoming()?;
         if !self.clean(base)? {
@@ -164,6 +242,7 @@ impl Context {
             .into_iter()
             .filter(|path| r.outputs.contains(path) || incoming.expected.contains_key(path))
             .collect();
+        self.record.complete = None;
         self.record.previous = scan
             .files
             .into_iter()
@@ -175,6 +254,12 @@ impl Context {
     }
 
     pub(super) fn reconcile(&mut self, current: Base, mut choice: Option<Value>) -> Result<Value> {
+        let mut opening = self
+            .record
+            .replica
+            .as_ref()
+            .is_some_and(|r| r.attached)
+            .then_some(&current);
         self.attach(&current)?;
         // Recovery can consume a whole engine pass. Bound catch-up if
         // another writer keeps editing instead of chasing a moving head.
@@ -182,11 +267,15 @@ impl Context {
             let action = choice.take().unwrap_or_else(
                 || json!({"kind":"sync","treeHint":self.project.id(),"browse":true}),
             );
-            let report = self.engine(action)?;
+            // The open (or post-command read) and the first sync refer to
+            // the same observation. Never reuse it after recovery or on a
+            // later pass. Always re-read head before returning clean.
+            let observed = opening.take().filter(|_| action["kind"] == "sync");
+            let (mut report, index) = self.engine(action, observed)?;
             match report["state"].as_str() {
                 Some("clean") => {
                     let base = Base::checked(report["base"].clone())?;
-                    if self.remember(&base)?
+                    if self.remember(&base, &mut report, &index)?
                         && self.rt.block_on(super::super::head(&self.project))? == base
                     {
                         return Ok(report);

@@ -9,7 +9,8 @@ import { z } from "zod";
 import { repository } from "../cloud/git/model.ts";
 import { projectId } from "../cloud/projects.ts";
 import { computer } from "./computer-admin.ts";
-import { backup, treeStatus, verifyArchive } from "./tree-backup.ts";
+import { archiveStatus } from "../cloud/archive.ts";
+import { backup, treeStatus, verifyArchive, flushArchive } from "./tree-backup.ts";
 import { importTree, ImportError } from "./tree-import.ts";
 
 process.umask(0o077);
@@ -57,7 +58,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "Prefix Project commands with --project ID, including github-status, github-authorize OWNER/NAME read|write (token on stdin), github-revoke OWNER/NAME. Expected status, tree-status, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, computer-check-unknown ID, computer-release-unknown ID, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
+  "Prefix Project commands with --project ID, including github-status, github-authorize OWNER/NAME read|write (token on stdin), github-revoke OWNER/NAME. Expected status, tree-status, tree-archive-status, tree-flush, tree-drain, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, computer-check-unknown ID, computer-release-unknown ID, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -80,7 +81,18 @@ async function run(input: string[]) {
   const [command, arg, ...rest] = project ? input.slice(2) : input;
   const github = ["github-status", "github-authorize", "github-revoke"].includes(command);
   if (github && !project) return fail(usage);
-  if (project && !github && !["tree-status", "tree-verify", "tree-backup"].includes(command))
+  if (
+    project &&
+    !github &&
+    ![
+      "tree-status",
+      "tree-archive-status",
+      "tree-flush",
+      "tree-drain",
+      "tree-verify",
+      "tree-backup",
+    ].includes(command)
+  )
     return fail(usage);
   if (
     (rest.length && !(["tree-import", "github-authorize"].includes(command) && rest.length === 1)) ||
@@ -132,6 +144,9 @@ async function run(input: string[]) {
       "github-authorize",
       "github-revoke",
       "tree-status",
+      "tree-archive-status",
+      "tree-flush",
+      "tree-drain",
       "tree-backup",
       "tree-preview",
       "tree-import",
@@ -163,7 +178,10 @@ async function run(input: string[]) {
       signal: AbortSignal.timeout(
         method === "model/check" || method === "model/complete"
           ? 100000
-          : method === "tree/import" || method === "compute/rescue-page" || method === "compute/keep-both"
+          : method === "tree/flush" ||
+              method === "tree/import" ||
+              method === "compute/rescue-page" ||
+              method === "compute/keep-both"
             ? 300000
             : method === "compute/authorize"
               ? 60000
@@ -240,6 +258,17 @@ async function run(input: string[]) {
       throw Error("Wrong Working Tree");
     return body;
   };
+  if (command === "tree-archive-status") {
+    const status = archiveStatus.parse(await archiveCall("tree/archive-status"));
+    if (status.tree !== (project ?? "working")) return fail("Unexpected Working Tree.");
+    console.log(JSON.stringify(status));
+    return;
+  }
+  if (command === "tree-flush" || command === "tree-drain") {
+    const head = await flushArchive(archiveCall, command === "tree-drain");
+    console.log(JSON.stringify(head));
+    return;
+  }
   if (command === "tree-verify") {
     try {
       const head = await verifyArchive(archiveCall);

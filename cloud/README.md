@@ -142,12 +142,55 @@ after an interrupted initialization. On success it returns the **current**
 head. Do not run it to recover missing data. Normal reads, deployment and
 restarts never create a tree.
 
+### Live revisions and the R2 archive
+
+A successful save names the **live** revision in the Working Tree's
+Durable Object. A device, Pi, a trusted client or a Computer can use it
+immediately. An alarm copies objects to R2 and checks the results before
+advancing the archive marker. A Working Tree can have a newer revision
+than its independent backup. Reads never switch to an older head. An
+uncached object can still require R2.
+
+Use the owner terminal in `cloud/` to check one Project. Omit
+`--project "$project"` for the original Working Tree.
+
+```sh
+npm run --silent owner -- --project "$project" tree-archive-status
+npm run --silent owner -- --project "$project" tree-flush
+```
+
+Compare `head` and `archived` by both revision number and ID. A null
+`archived` means the archive has no confirmed revision yet. `pendingBytes`
+and `pendingObjects` include staged uploads. `nextAt` is the earliest
+retry time in Unix milliseconds, or zero. `error` reports the last
+archive failure. `tree-flush` captures the current live head once, waits
+for that exact revision and prints it. Other writers may continue. The
+command is safe to repeat, though a new invocation selects a new target.
+
+Before an export or a change of writer, pause all writers to this tree
+and run `npm run --silent owner -- --project "$project" tree-drain`.
+This also flushes uncommitted staging. Check for zero pending objects and
+matching heads. Repeat for every Project and the original tree before
+changing the installation's storage writer. Keep the existing Worker and
+Durable Object identities. An older R2-only Worker cannot see a queued
+revision. Even after draining, a second writer can fork the two histories.
+
+During an outage the alarm retries with backoff. The live tree can
+continue accepting edits that fit in the durable queue. If the queue
+fills, keep the original checkout and operation receipts and wait for
+space. For a conflict or an unexpected archive marker, stop writers and
+preserve **both** stores. Do not initialize another history or discard
+the live state. See [ADR 0051](../docs/adr/0051-live-working-tree.md).
+
+### Check the retained history
+
 Run `tree-verify` on the trusted owner Mac after building `cloud/`. The
 operator downloads the object index and streams retained contents into
 the pinned PandoFS verifier in memory. Each read checks the listed ETag
 and uses at most 512 KiB per request. This can take minutes. Devices can
 continue reading. An edit during verification invalidates the result.
-The check writes no local export. For histories beyond the verifier's
+Verification and backup both drain the queue first and fail on a changed
+head. The check writes no local export. For histories beyond the verifier's
 bounds, use [independent recovery](#independent-recovery).
 
 Keep a separate record of the last
@@ -403,8 +446,8 @@ npm run --silent owner -- tree-import "$project" "$approval"
 weave tree ls
 ```
 
-Preview reads the source locally and compares it with a retained R2
-revision. It sends no source contents. A Git root contributes the working
+Preview reads the source locally and compares it with a retained
+Working Tree revision. It sends no source contents. A Git root contributes the working
 bytes of **tracked files**, including dirty edits. Untracked files, Git
 history and submodules stay out. For an ordinary directory the selection
 includes hidden files as well as visible ones. Review the [path
@@ -416,7 +459,7 @@ cannot be published. Empty directories have no independent identity.
 Import places the approved files at the Working Tree root. A replacement
 overwrites the path shown in preview. Other remote files stay in place.
 This is a one-time import. Editing the source folder later does not update
-R2 automatically. Repeating an import requires a fresh preview for any
+the Working Tree automatically. Repeating an import requires a fresh preview for any
 new selection. A preview with no changes needs no upload.
 
 For a lost reply, keep the original directory unchanged and use the same
@@ -429,11 +472,11 @@ leave unreferenced private objects in the bucket.
 
 ### Independent recovery
 
-Before the first incremental publication, export the original bucket and
-verify that the pinned reader can restore it. The new reader handles both
-PFSP1 and PFSP2. Once PFSP2 is published, keep using a compatible Worker
-and reader. Restoring the previous Worker in place would strand newer
-revisions.
+An independent restore recovers the **archived** prefix. First compare the
+[archive status](#live-revisions-and-the-r2-archive) and the trusted live
+revision. If the latest acknowledged edit is missing from R2, retain the
+Durable Object and recover its queue before restoring. Use a compatible
+Worker and reader for PFSP1, PFSP2 and packed history.
 
 Pause all writers and choose a new directory in private storage. Only the
 owner terminal can request a flat archive. The Worker reads objects with
@@ -526,9 +569,10 @@ reader cannot open a repository after the first packed publication.
 
 The [generated checkout](../durable/cloud/test/worktree-fixture.ts) has
 10,957 files and 137,698,154 bytes, including two files larger than one
-pack. The test publishes it, changes one file and checks that the next
-upload contains just 14 bytes. It uses local Git, the MCP client, workerd
-and an isolated bucket. Its Computer is offline. No command starts.
+pack. The test runs twice, with deterministic high-entropy bytes and
+generated source text. It publishes each selection, changes one file to
+14 bytes and checks an unchanged run. It uses local Git, the MCP client,
+workerd and an isolated bucket. Its Computer is offline. No command starts.
 
 After installing the build dependencies, run from the repository root.
 Use optimized binaries when comparing times.
@@ -549,7 +593,8 @@ Each timer starts with the authorized `--request` invocation. Compare the
 first `upload` event with `seal` for packed transfer time. Use `published`
 for the acknowledged revision and `launch` for readiness after verification.
 The initial Git preview, authorization, remote installation and execution
-are outside those timers. Live R2 latency can differ substantially.
+are outside those timers. Compare the local `wire.requestBytes` counter
+with the logical transfer size. Measure the archive barrier separately.
 
 ### Owner setup and renewal
 
@@ -618,7 +663,7 @@ reference](../protocol/api/README.md#compute) for exact retries and controls.
 The personal Sprite has a persistent working directory and a fresh home
 directory for each command. On first use Weave places the approved files
 on its disk. On reuse it checks the entire local selection and transfers
-only missing content. Renames can reuse local files and verified R2
+only missing content. Renames can reuse local files and verified PandoFS
 objects. A stale approval cannot silently select a newer revision.
 The cold checkout and later verification both take time on large trees.
 See the [live measurements and local load tests](../docs/research/2026-12-18-incremental-working-trees.md).
@@ -629,8 +674,8 @@ before it launches the command. During publication, it resumes the stopped
 copy at a verified page boundary. A successful checkpoint keeps the original
 reservation. An unconfirmed launch never authorizes a second execution.
 
-A command owns this directory until it exits. Direct edits from devices
-continue against R2. A running shell sees the files it started with plus
+A command owns this directory until it exits. Devices can still edit the
+live Working Tree. A running shell sees the files it started with plus
 its own changes. A conflicting device save leaves the stopped selection
 available for recovery. Keep project files in the initial working directory.
 
@@ -648,11 +693,11 @@ grants still use small snapshots.
 
 For Pi, narrow searches to a subtree with at most 4,096 files and 32 MiB
 of input. Globs and subtree moves can examine up to 16,384 descendants.
-These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/36ed6ec6faadbe82e6131794e7592f8502c362f5/docs/service/private.md).
+These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1/docs/service/private.md).
 For a broader search you can approve a shell on the Computer.
 
 Budget for retained history as well as the current tree. This [storage
-format](https://github.com/jacobfvanzyl/pandofs/blob/36ed6ec6faadbe82e6131794e7592f8502c362f5/docs/service/private.md)
+format](https://github.com/jacobfvanzyl/pandofs/blob/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1/docs/service/private.md)
 retains at most 16,384 revisions including genesis. Plan a verified export
 and migration before reaching that limit. The online audit has its own
 bounds including 9,000 verification reads and 512 MiB of distinct file
@@ -670,8 +715,9 @@ Keep credentials out of commands, logs and project files.
 Even after a nonzero exit or cancellation, Weave requires a confirmed exit,
 stops the machine cold, starts the collector alone, compares two scans and
 stops it again. The Compute object records the approved base, operation,
-digest, page position and private receipts. File bodies stay on disk and
-in R2. Weave commits only a complete selection and checks its exact proof.
+digest, page position and private receipts. Files stay on the Computer
+while PandoFS saves the changes in SQLite and archives them to R2.
+Weave commits only a complete selection and checks its exact proof.
 Unchanged commands reuse the original revision. A private helper removes
 only the per-lease home, then confirms a cold stop. The replica, ID, spending
 limit and sealed grant survive. No wake is scheduled while idle. After

@@ -160,6 +160,9 @@ pub(super) struct Gate<'a> {
     log: PathBuf,
     id: &'a str,
     selection: packed::Selection,
+    // The worktree's authenticated open already returned an exact head.
+    // Consume only for the first query of this pass, never after a write.
+    opening: Option<Value>,
 }
 impl<'a> Gate<'a> {
     pub fn new(project: &'a Project, review: &'a Review, id: &'a str) -> Result<Self> {
@@ -169,6 +172,7 @@ impl<'a> Gate<'a> {
             identity: review.identity,
             git: review.git,
             uploads: None,
+            opening: None,
             selection: packed::Selection::default(),
             id,
             log: registry::dir()?.join(format!("{id}.staged")),
@@ -180,6 +184,7 @@ impl<'a> Gate<'a> {
         identity: (u64, u64),
         id: &'a str,
         uploads: &'a BTreeSet<String>,
+        opening: Option<Value>,
     ) -> Result<Self> {
         ensure!(
             matches!(project.authority, super::super::Authority::Run(_)),
@@ -191,6 +196,7 @@ impl<'a> Gate<'a> {
             identity,
             git: true,
             uploads: Some(uploads),
+            opening,
             selection: packed::Selection::default(),
             id,
             log: registry::dir()?.join(format!("{id}.staged")),
@@ -302,12 +308,32 @@ impl<'a> Gate<'a> {
         self.project.packed
     }
 
+    pub fn reuse(&self) -> bool {
+        self.project.reuse
+    }
+
+    fn source<'s>(&self, entry: &'s Value) -> Result<Option<&'s str>> {
+        if entry["kind"] == "reuse" || entry.get("sourcePath").is_some() {
+            ensure!(
+                self.reuse() && entry.get("data").is_none(),
+                "Unexpected content reference."
+            );
+            return Ok(Some(field(entry, "sourcePath")?));
+        }
+        Ok(None)
+    }
+
     pub async fn call(&mut self, mut request: Value) -> Result<Value> {
         self.active()?;
         ensure!(
             !registry::stopping(self.id)?,
             "Sync paused. The current operation is retained."
         );
+        if let Some(head) = self.opening.take()
+            && request == serde_json::json!({"kind":"head"})
+        {
+            return Ok(head);
+        }
         let kind = field(&request, "kind")?.to_owned();
         let mut staged = vec![];
         match kind.as_str() {
@@ -340,20 +366,22 @@ impl<'a> Gate<'a> {
                     .iter()
                     .map(|item| field(item, "path"))
                     .collect::<Result<Vec<_>>>()?;
-                self.check(paths.iter().copied())?;
+                let mut sources = Vec::new();
                 if kind == "stage" {
                     for change in request[key].as_array().context("Missing changes.")? {
+                        sources.extend(self.source(change)?);
                         if change["kind"] != "delete" {
                             self.selected(field(change, "path")?)?;
                         }
                     }
-                    staged = paths.into_iter().map(str::to_owned).collect();
+                    staged = paths.iter().map(|s| (*s).to_owned()).collect();
                 }
+                self.check(paths.into_iter().chain(sources))?;
             }
             "part" => {
                 let path = field(&request, "path")?;
                 self.selected(path)?;
-                self.check(std::iter::once(path))?;
+                self.check(std::iter::once(path).chain(self.source(&request)?))?;
             }
             "publish" => self.publish(&request)?,
             _ => bail!("Unsupported sync operation."),

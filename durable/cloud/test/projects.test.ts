@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { privateTree, bootstrap } from "./private.ts";
 import { pair } from "./client.ts";
 import type { TreeAction } from "../../../protocol/thread/v2.ts";
-import { verifyArchive } from "../../scripts/tree-backup.ts";
+import { verifyArchive, flushArchive } from "../../scripts/tree-backup.ts";
 import { simulatedAccount } from "./subscription.ts";
 
 const options = { skip: process.env.WEAVE_TEST_PRIVATE !== "1", timeout: 60000 };
@@ -97,6 +97,7 @@ test(
           ...(project ? { project } : {}),
         })
       ).entries.map((e) => e.key);
+    assert.deepEqual(await flushArchive(p.operator, true), first);
     const originalKeys = await index();
     assert.ok(originalKeys.includes("pandofs.private"));
     assert.ok(originalKeys.every((k) => !k.includes("/")));

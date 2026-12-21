@@ -37,6 +37,7 @@ security-framework-sys = { workspace = true }
 
 [target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
 anyhow = { workspace = true }
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 rustix = { version = "1.1", features = ["fs", "process"] }
 tempfile = { workspace = true }
 unicode-normalization = "0.1"

@@ -70,16 +70,50 @@ impl Timings {
     }
 }
 
+// Pathless, local-only diagnostics in --progress json. Logical bytes can
+// include a resumed range or a reused file. Count actual request bodies
+// separately, excluding headers, TLS and transport retries.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Wire {
+    requests: u64,
+    request_bytes: u64,
+    binary_requests: u64,
+    response_bytes: u64,
+    binary_responses: u64,
+}
+
 #[derive(Default)]
 pub(super) struct Tracker {
     report: Option<fn(&Value)>,
     pub share: bool,
     timings: Mutex<Timings>,
+    wire: Mutex<Wire>,
 }
 impl Tracker {
     pub fn begin(&mut self, report: fn(&Value)) {
         self.report = Some(report);
         self.phase("preparing");
+    }
+
+    pub fn sending(&self, size: usize, binary: bool) {
+        if let Ok(mut w) = self.wire.lock() {
+            w.requests += 1;
+            w.request_bytes += size as u64;
+            w.binary_requests += u64::from(binary);
+        }
+    }
+    pub fn received(&self, size: usize, binary: bool) {
+        if let Ok(mut w) = self.wire.lock() {
+            w.response_bytes += size as u64;
+            w.binary_responses += u64::from(binary);
+        }
+    }
+    fn render(&self, report: fn(&Value), mut event: Value) {
+        if let Ok(w) = self.wire.lock() {
+            event["wire"] = json!(*w);
+        }
+        report(&event);
     }
 
     pub fn snapshot(&self) -> Option<Value> {
@@ -91,7 +125,7 @@ impl Tracker {
 
     pub fn phase(&self, phase: &str) {
         if let Some(report) = self.report {
-            report(&json!({"phase":phase}));
+            self.render(report, json!({"phase":phase}));
         }
     }
 
@@ -137,7 +171,7 @@ impl Tracker {
                 .ok()
                 .and_then(|mut t| t.measure(sample, Instant::now()));
             if let Some(v) = value {
-                report(&v);
+                self.render(report, v);
             }
         }
         Ok(())

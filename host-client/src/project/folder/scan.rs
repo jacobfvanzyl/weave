@@ -9,6 +9,10 @@ use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::mpsc::SyncSender;
+use std::sync::mpsc::sync_channel;
+use std::thread;
 
 use anyhow::Context as _;
 use anyhow::Result;
@@ -194,8 +198,45 @@ struct Index {
 // Recheck the index between transfers without hashing the entire tree.
 // PandoFS verifies working bytes and executable bits during reconciliation.
 pub(super) fn worktree_paths(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
-    let git = index(root)?.context("Select a complete Git worktree.")?;
-    Ok((git.tracked, git.extra))
+    // The supervisor checks branch, commit and the full index separately.
+    // Include stages and untracked paths in one NUL-delimited listing so
+    // a path is never classified using two different views of the index.
+    let metadata = root.join(".git").symlink_metadata()?;
+    ensure!(
+        metadata.is_file() || metadata.is_dir(),
+        "Select a complete Git worktree."
+    );
+    let list = git(
+        root,
+        &[
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--stage",
+            "-t",
+            "-z",
+        ],
+    )?;
+    ensure!(
+        list.status.success() && list.stdout.len() <= 128 << 20,
+        "Unable to inspect this Git worktree."
+    );
+    let mut tracked = BTreeSet::new();
+    let mut extra = BTreeSet::new();
+    for row in std::str::from_utf8(&list.stdout)?.split_terminator('\0') {
+        if let Some(path) = row.strip_prefix("? ") {
+            extra.insert(path.to_owned());
+        } else {
+            let (stage, path) = row.split_once('\t').context("Invalid Git index entry.")?;
+            ensure!(
+                stage.starts_with("H ") && stage.ends_with(" 0") && !stage.starts_with("H 160000 "),
+                "Resolve unmerged Git entries and remove skip-worktree entries or submodules before sync."
+            );
+            tracked.insert(path.to_owned());
+        }
+    }
+    Ok((tracked, extra))
 }
 
 pub(in crate::project) fn git_command(root: &Path) -> Command {
@@ -293,19 +334,80 @@ pub struct Scan {
     pub identity: (u64, u64),
 }
 
+// Enumerate and apply the selection policy in order. Only selected files
+// enter the bounded read queues. A queued name is relative to an already
+// open parent, never a path to resolve again from the root.
+struct Selected {
+    dir: Arc<File>,
+    name: String,
+    path: String,
+    size: u64,
+    inode: u64,
+}
+impl Selected {
+    fn read(self, page: &mut Vec<u8>) -> Result<Local> {
+        let mut source = file(&self.dir, &self.name)?;
+        let meta = source.metadata()?;
+        ensure!(
+            meta.ino() == self.inode && meta.len() == self.size,
+            "Source changed before reading."
+        );
+        let mut sum = Sha256::new();
+        let mut parts = Vec::new();
+        let mut left = self.size as usize;
+        while left != 0 {
+            let n = left.min(BLOCK);
+            if page.len() < n {
+                page.resize(n, 0);
+            }
+            let data = &mut page[..n];
+            source.read_exact(data)?;
+            left -= n;
+            sum.update(&*data);
+            if self.size > BLOCK as u64 {
+                parts.push(hash(&*data));
+            }
+        }
+        let after = source.metadata()?;
+        ensure!(
+            source.read(&mut [0])? == 0
+                && meta.modified()? == after.modified()?
+                && after.len() == self.size
+                && after.nlink() == 1
+                && after.mode() == meta.mode(),
+            "Source changed while scanning."
+        );
+        Ok(Local {
+            entry: Entry {
+                path: self.path,
+                id: format!("{:x}", sum.finalize()),
+                size: self.size,
+                executable: meta.mode() & 0o111 != 0,
+            },
+            parts,
+        })
+    }
+}
+
 struct Scanner {
     index: Option<Index>,
     rules: Rules,
     dirs: BTreeSet<String>,
     seen: BTreeSet<String>,
     include: bool,
+    selected: usize,
     scan: Scan,
 }
 
 impl Scanner {
-    fn visit(&mut self, dir: &File, prefix: &str) -> Result<()> {
+    fn visit(
+        &mut self,
+        dir: Arc<File>,
+        prefix: &str,
+        readers: &[SyncSender<Selected>],
+    ) -> Result<()> {
         let mut names = Vec::new();
-        for raw in Dir::read_from(dir)? {
+        for raw in Dir::read_from(&*dir)? {
             let raw = raw?;
             let name = raw.file_name().to_str()?;
             if !matches!(name, "." | "..") {
@@ -319,7 +421,7 @@ impl Scanner {
         names.sort();
         for name in names {
             let path = format!("{prefix}{name}");
-            let st = statat(dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)?;
+            let st = statat(&*dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)?;
             let kind = FileType::from_raw_mode(st.st_mode);
             let folder = kind == FileType::Directory;
             if self.rules.skip(&name, folder) {
@@ -353,52 +455,52 @@ impl Scanner {
                 "Two selected paths have equivalent names."
             );
             if folder {
-                self.visit(&directory(dir, &name)?, &format!("{path}/"))?;
+                self.visit(
+                    Arc::new(directory(&dir, &name)?),
+                    &format!("{path}/"),
+                    readers,
+                )?;
                 continue;
             }
             ensure!(
                 kind == FileType::RegularFile && st.st_nlink == 1,
                 "Unsupported file or link at {path:?}. Remove it from the selection."
             );
-            let mut source = file(dir, &name)?;
-            let meta = source.metadata()?;
-            let size = meta.len();
+            self.selected += 1;
+            let size = u64::try_from(st.st_size)?;
+            ensure!(
+                size <= FILE_LIMIT,
+                "Select regular files up to 256 MiB without links."
+            );
             self.scan.bytes += size;
             ensure!(
-                self.scan.files.len() < FILES_LIMIT && self.scan.bytes <= TOTAL_LIMIT,
+                self.selected <= FILES_LIMIT && self.scan.bytes <= TOTAL_LIMIT,
                 "Working Tree capacity exceeded."
             );
-            let mut sum = Sha256::new();
-            let mut parts = Vec::new();
-            let mut left = size as usize;
-            while left != 0 {
-                let mut page = vec![0; left.min(BLOCK)];
-                source.read_exact(&mut page)?;
-                left -= page.len();
-                sum.update(&page);
-                if size > BLOCK as u64 {
-                    parts.push(hash(&page));
-                }
+            if !readers.is_empty() {
+                readers[self.selected % readers.len()]
+                    .send(Selected {
+                        dir: dir.clone(),
+                        name,
+                        path,
+                        size,
+                        inode: st.st_ino,
+                    })
+                    .map_err(|_| anyhow::anyhow!("A file reader stopped."))?;
             }
-            ensure!(
-                source.read(&mut [0])? == 0 && meta.modified()? == source.metadata()?.modified()?,
-                "Source changed while scanning."
-            );
-            self.scan.files.push(Local {
-                entry: Entry {
-                    path,
-                    id: format!("{:x}", sum.finalize()),
-                    size,
-                    executable: meta.mode() & 0o111 != 0,
-                },
-                parts,
-            });
         }
         Ok(())
     }
 }
 
-pub fn scan(root: &Path, include: bool) -> Result<Scan> {
+// Counts are never used as a file list or as input to a publication.
+pub(super) fn run_counts(root: &Path) -> Result<(usize, usize, usize)> {
+    let s = visit(root, false, &[])?;
+    ensure!(s.scan.git, "Choose the root of a Git worktree.");
+    Ok((s.selected, s.scan.untracked.len(), s.scan.ignored.len()))
+}
+
+fn visit(root: &Path, include: bool, readers: &[SyncSender<Selected>]) -> Result<Scanner> {
     let dir = root_file(root)?;
     let meta = dir.metadata()?;
     let index = index(root)?;
@@ -422,6 +524,7 @@ pub fn scan(root: &Path, include: bool) -> Result<Scan> {
         index,
         seen: BTreeSet::new(),
         include,
+        selected: 0,
         scan: Scan {
             git,
             head,
@@ -433,7 +536,47 @@ pub fn scan(root: &Path, include: bool) -> Result<Scan> {
             bytes: 0,
         },
     };
-    scanner.visit(&dir, "")?;
+    scanner.visit(Arc::new(dir), "", readers)?;
+    Ok(scanner)
+}
+
+pub fn scan(root: &Path, include: bool) -> Result<Scan> {
+    let scanner = thread::scope(|scope| -> Result<Scanner> {
+        // At most four active reads with four queued files each. Dropping
+        // the senders also releases readers on a failed directory scan.
+        let width = thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(4);
+        let mut workers = vec![];
+        let mut readers = vec![];
+        for _ in 0..width {
+            let (tx, rx) = sync_channel::<Selected>(4);
+            workers.push(thread::Builder::new().spawn_scoped(scope, move || {
+                let mut buffer = vec![];
+                rx.into_iter()
+                    .map(|job| job.read(&mut buffer))
+                    .collect::<Result<Vec<_>>>()
+            })?);
+            readers.push(tx);
+        }
+        let scanned = visit(root, include, &readers);
+        drop(readers);
+        let mut files = vec![];
+        for worker in workers {
+            files.extend(
+                worker
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("File reader failed."))??,
+            );
+        }
+        let mut scanner = scanned?;
+        ensure!(
+            files.len() == scanner.selected,
+            "Incomplete file selection."
+        );
+        scanner.scan.files = files;
+        Ok(scanner)
+    })?;
     let mut scan = scanner.scan;
     scan.files.sort_by(|a, b| a.entry.path.cmp(&b.entry.path));
     if let Some(git) = scanner.index {
@@ -452,4 +595,97 @@ pub fn scan(root: &Path, include: bool) -> Result<Scan> {
             .collect();
     }
     Ok(scan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn selection_includes_tracked_ignored_names_and_excludes_private_extras() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        ensure!(git(&root, &["init", "-q"])?.status.success());
+        fs::write(root.join(".gitignore"), "*.bin\n")?;
+        for name in ["selected.bin", "private.bin", "? extra\tfile", "tracked"] {
+            fs::write(root.join(name), b"")?;
+        }
+        ensure!(
+            git(&root, &["add", "-f", "--", "selected.bin", "tracked"])?
+                .status
+                .success()
+        );
+        let selected = worktree_paths(&root)?;
+        let old = index(&root)?.context("Missing Git index")?;
+        assert_eq!(selected, (old.tracked, old.extra));
+        ensure!(
+            git(&root, &["update-index", "--skip-worktree", "tracked"])?
+                .status
+                .success()
+        );
+        assert!(worktree_paths(&root).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_queued_read_rejects_replacement_links_and_changed_identity() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let directory = tmp.path().canonicalize()?;
+        let root = directory.as_path();
+        let path = root.join("input");
+        let old = root.join("old");
+        fs::write(&path, b"old")?;
+        let original = path.metadata()?;
+        let queued = || -> Result<Selected> {
+            Ok(Selected {
+                dir: Arc::new(root_file(root)?),
+                name: "input".into(),
+                path: "input".into(),
+                size: original.len(),
+                inode: original.ino(),
+            })
+        };
+        let mut page = vec![];
+        let selected = queued()?;
+        fs::rename(&path, &old)?;
+        fs::write(&path, b"new")?;
+        assert!(selected.read(&mut page).is_err());
+        fs::remove_file(&path)?;
+        symlink(&old, &path)?;
+        assert!(queued()?.read(&mut page).is_err());
+        fs::remove_file(&path)?;
+        fs::hard_link(&old, &path)?;
+        assert!(queued()?.read(&mut page).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn bounded_reads_keep_order_parts_and_private_files_out() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let directory = tmp.path().canonicalize()?;
+        let root = directory.as_path();
+        fs::write(root.join(".env"), "excluded")?;
+        for i in (0..40).rev() {
+            let body = vec![i; usize::from(i) * 2];
+            fs::write(root.join(format!("item-{i:02}")), body)?;
+        }
+        let split = vec![7; BLOCK + 1];
+        fs::write(root.join("split"), &split)?;
+        let s = scan(root, true)?;
+        assert_eq!(s.files.len(), 41);
+        assert_eq!(s.ignored, vec![".env"]);
+        for i in 0..40u8 {
+            let entry = &s.files[usize::from(i)].entry;
+            assert_eq!(entry.path, format!("item-{i:02}"));
+            assert_eq!(entry.id, hash(vec![i; usize::from(i) * 2]));
+        }
+        assert_eq!(s.files[40].entry.id, hash(&split));
+        assert_eq!(
+            s.files[40].parts,
+            vec![hash(&split[..BLOCK]), hash(&split[BLOCK..])]
+        );
+        Ok(())
+    }
 }

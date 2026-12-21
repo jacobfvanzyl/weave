@@ -1,11 +1,11 @@
 // Only the native pairing can submit exact, signed transfer pages.
 // Each request selects an admitted Project, never a namespace or bucket.
 import { z } from "zod";
-import { Buffer } from "node:buffer";
+import { BadPage, binaryPage, transferBody, transferReply } from "./replica/wire.ts";
 import type { Devices } from "./devices.ts";
 import { projectId } from "./projects.ts";
 import { sha, hash, path, type Store } from "./replica/store.ts";
-import { importRequest, applyPage, importBase } from "./replica/import.ts";
+import { importRequest, applyPage, importBase, reuse, reusePart } from "./replica/import.ts";
 import { packedRead, packedWrites, applyPacked, ranges, type PackedStore } from "./replica/packed.ts";
 export const projectRoute = "/project/files";
 const limit = 6 * 1024 * 1024;
@@ -36,7 +36,7 @@ export function transferPost(request: Request, scheme: "WeaveProject" | "WeaveWo
     !h.has("Origin") &&
     !h.has("Upgrade") &&
     !h.has("Content-Encoding") &&
-    h.get("Content-Type") === "application/json" &&
+    (h.get("Content-Type") === "application/json" || h.get("Content-Type") === binaryPage) &&
     h.get("Authorization")?.startsWith(scheme + " ") &&
     Number.isSafeInteger(n) &&
     n > 0 &&
@@ -64,17 +64,14 @@ export async function projectRequest(
     const body = new Uint8Array(await request.arrayBuffer());
     if (body.byteLength !== Number(request.headers.get("Content-Length")) || sha(body) !== digest.data)
       return invalid(400);
-    const input = paired.parse(
-      JSON.parse(new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(body)),
-    );
+    const input = paired.parse(transferBody(request, body));
     if (!active()) return invalid(403);
     const store = resolve(input.project);
     const value = await filePage(store, input.request);
     if (!active()) return invalid(403);
-    // DO RPC values can be disposable proxies. Only return public JSON.
-    return Response.json({ value }, { headers: { "Cache-Control": "private, no-store" } });
+    return transferReply(request, value, input.request);
   } catch (error) {
-    return invalid(error instanceof z.ZodError ? 400 : 503);
+    return invalid(error instanceof z.ZodError || error instanceof BadPage ? 400 : 503);
   }
 }
 
@@ -101,10 +98,13 @@ const sync = z.string().regex(/^sync-[0-9a-f]{64}$/);
 const [, part, stage, commit] = importRequest.options;
 export const syncRequest = z.discriminatedUnion("kind", [
   part.extend({ operation: sync }),
+  reusePart,
   stage.extend({
     operation: sync,
     changes: z
-      .array(z.union([stage.shape.changes.element, z.strictObject({ kind: z.literal("delete"), path })]))
+      .array(
+        z.union([stage.shape.changes.element, reuse, z.strictObject({ kind: z.literal("delete"), path })]),
+      )
       .min(1)
       .max(128),
   }),
@@ -130,11 +130,7 @@ export async function filePage(store: ProjectStore, raw: unknown, syncOnly = fal
   }
   if (kind === "readFiles" || kind === "readPack") {
     const { base, requests } = (kind === "readPack" ? packedRead : reads).parse(raw);
-    const blocks =
-      kind === "readPack"
-        ? await store.readPack!({ base, requests })
-        : await store.readFiles({ base, requests });
-    return blocks.map(({ bytes, ...file }) => ({ ...file, data: Buffer.from(bytes).toString("base64") }));
+    return kind === "readPack" ? store.readPack!({ base, requests }) : store.readFiles({ base, requests });
   }
   const request =
     (syncOnly && kind !== "manifest") ||

@@ -90,7 +90,17 @@ pub async fn prepare_run(folder: &Path, origin: &str) -> Result<Value> {
             "next":format!("Resume weave projects run . --request {request}. Renew the identical weave_worktree_run authorization if needed. Do not start a different command.")}),
         );
     }
-    let scan = local.scan().await?;
+    let root = local.root.clone();
+    let (tracked, untracked, ignored) = tokio::task::spawn_blocking(move || {
+        let counts = scan::run_counts(&root)?;
+        Checkout::index_id(&root)?;
+        Ok::<_, anyhow::Error>(counts)
+    })
+    .await??;
+    ensure!(
+        Checkout::id(&local.root)? == local.id,
+        "The Git worktree changed during review."
+    );
     let attempt = Run {
         nonce: random()?,
         branch: branch(&local.root)?,
@@ -103,7 +113,7 @@ pub async fn prepare_run(folder: &Path, origin: &str) -> Result<Value> {
     ledger::save(&local.state, &record)?;
     Ok(
         json!({"kind":"prepared","request":request,"tree":record.project,
-        "selection":{"tracked":scan.files.len(),"untracked":scan.untracked.len(),"ignored":scan.ignored.len()},
+        "selection":{"tracked":tracked,"untracked":untracked,"ignored":ignored},
         "next":format!("Call weave_worktree_run with this public request, computer and command. Then run weave projects run . --request {request} here. It will sync both ways. Do not also call weave_exec.")}),
     )
 }
@@ -173,9 +183,11 @@ pub async fn run(
         );
         return discarded(&local, &mut record, request);
     }
-    record.project = Some(project.id().to_owned());
     sync::check_worktree(&project, &local.root)?;
-    ledger::save(&local.state, &record)?;
+    if record.project.as_deref() != Some(project.id()) {
+        record.project = Some(project.id().to_owned());
+        ledger::save(&local.state, &record)?;
+    }
     let choice =
         choice.map(|(conflict, side)| json!({"kind":"resolve","conflict":conflict,"choice":side}));
     let request = request.to_owned();

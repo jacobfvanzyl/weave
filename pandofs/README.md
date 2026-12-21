@@ -1,9 +1,10 @@
 # PandoFS Working Trees (WVE-293 and WVE-322)
 
 The Rust adapter and TypeScript client resolve the same
-[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/36ed6ec6faadbe82e6131794e7592f8502c362f5).
+[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1).
 The [personal deployment](../cloud/README.md) uses PandoFS's private
-service with a dedicated R2 binding. The service can read every version.
+service with a durable SQLite store per Working Tree and a dedicated
+R2 binding for archived history. The service can read every version.
 Client-side encryption and key recovery remain separate in WVE-328.
 
 [Mac folder sync](../cloud/README.md#sync-a-mac-folder) also uses this pin.
@@ -26,6 +27,25 @@ verifier](cloud/audit.ts) against this same pin. The protected archive
 endpoint serves conditional ranges, so the verifier can check the whole
 history across many Worker requests. The R2 binding stays on Cloudflare.
 
+## Live revisions and recovery
+
+The existing [Tree object](cloud/production.ts) opens PandoFS's
+`openPrivateWriteback` with its storage, private bucket namespace,
+stable tree ID and last independently confirmed revision. All repository
+operations use the returned bucket adapter, including genesis. Never
+initialize a replacement on a read failure. The [alarm](cloud/archive.ts)
+moves up to 32 objects or 16 MiB per step. It paces marker changes and
+backs off on failure. A stalled archive can limit new writes without
+changing the published head.
+
+At this pin each tree allows up to 32,768 pending objects or 1 GiB of
+queued data. Separately, its verified SQLite cache holds up to 8,192
+objects or 256 MiB. These are working limits. A large import can require
+the archive to make progress before all its pages will fit. Retain the
+original request, receipts and files to resume. Keep the live state
+alongside R2 and use the [archive commands](../cloud/README.md#live-revisions-and-the-r2-archive)
+before backup or a change of writer.
+
 ## Packed worktree transfers
 
 Install the matching Worker and recovery tools first. The new Worker
@@ -40,9 +60,26 @@ the helper negotiates support at open. Each transfer sends up to two
 independent requests at once. Each carries at most 512 changes, 4 MiB of
 file data and 128 KiB of UTF-8 paths. A seal combines up to 128 receipts.
 A large initial checkout can use this path for up to 16,384 files and
-8,192 directories subject to the [other packing bounds](https://github.com/jacobfvanzyl/pandofs/blob/36ed6ec6faadbe82e6131794e7592f8502c362f5/docs/storage/private-packed.md#limits-and-recovery).
+8,192 directories subject to the [other packing bounds](https://github.com/jacobfvanzyl/pandofs/blob/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1/docs/storage/private-packed.md#limits-and-recovery).
 Small edits and selections outside those bounds use incremental staging.
 Only the conditional commit advances the public revision.
+
+The Dispatcher advertises `Weave-Transfer: binary-v1`. A binary page
+uses `application/vnd.weave.page-v1` and starts with a big-endian 32-bit
+byte count followed by at most 1 MiB of UTF-8 JSON. The header contains
+the codec (`raw` or `zlib`) and the original page with each file body
+replaced by its SHA-256 and length. The payload concatenates each distinct
+range once in first-use order. Receivers verify the ranges and enforce the
+4 MiB logical limit even with repeated ranges or compression. Device
+signatures cover the transmitted bytes. Earlier clients keep using JSON.
+
+When the pinned base already contains a matching file, the helper can
+name a source path and size instead of sending bytes. Verify that source
+within this Project at the exact revision, including for split files.
+No global hash lookup is exposed. A clean engine inventory can supply
+the next local baseline. The supervisor still checks the Git worktree,
+index, branch and private paths. Older engines and oversized inventories
+use a fresh verified scan.
 
 The native engine saves receipts in the private sibling. Upload-only
 publication uses the local worktree journal without an engine. After
@@ -500,7 +537,7 @@ files have no shared backup. Never use real credentials in this preview.
   initial attachment reply leaves a `creating` record for inspection.
   `discard(id)` only clears that record when neither path exists.
 
-A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/36ed6ec6faadbe82e6131794e7592f8502c362f5/docs/storage/replicas.md#keeping-selected-entries-local)
+A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1/docs/storage/replicas.md#keeping-selected-entries-local)
 keeps common directories in place and moves changed entries atomically,
 one at a time. A reader can observe a partial update before verification.
 After a crash, PandoFS checks both sides of every move before continuing.
@@ -587,7 +624,7 @@ provider. Disposable and brokered Git jobs keep exclusive access.
    local-only collision, displaced edit or unsupported path change blocks
    progress. Preserve the working directory, private sibling and journal.
    Reopen the original reservation and verify its receipts before capture
-   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/36ed6ec6faadbe82e6131794e7592f8502c362f5/docs/storage/live.md).
+   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1/docs/storage/live.md).
 4. A non-final exit publishes a checkpoint. After every writer stops,
    the final exit releases the live reservation, reconciles the queue and
    checks publication. A lost reply reuses that receipt. A retained

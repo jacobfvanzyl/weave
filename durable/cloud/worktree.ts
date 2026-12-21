@@ -7,6 +7,7 @@ import type { Sql } from "../native/types.ts";
 import { publication, worktreeRun, type Publisher, type Permit } from "../mcp/worktree.ts";
 import { importRequest, applyPage, importBase } from "./replica/import.ts";
 import { applyPacked } from "./replica/packed.ts";
+import { BadPage, transferBody, transferReply } from "./replica/wire.ts";
 import { sha, same } from "./replica/store.ts";
 import { projectId, type projects } from "./projects.ts";
 import { transferPost, proof, syncRequest, filePage, type ProjectStore } from "./project-files.ts";
@@ -36,7 +37,6 @@ const transfer = z.strictObject({
 });
 const headers = { "Cache-Control": "private, no-store" };
 const refused = (status: number) => new Response(null, { status, headers });
-const reply = (value: unknown, features?: object) => Response.json({ value, features }, { headers });
 
 export type WorktreeCommand = {
   who: Permit;
@@ -165,10 +165,8 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
     try {
       const body = await req.arrayBuffer();
       if (body.byteLength !== Number(req.headers.get("Content-Length"))) return refused(400);
-      const input: unknown = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body),
-      );
       if (!(await port.allowed(who))) return refused(403);
+      const input = transferBody(req, new Uint8Array(body));
       const opening = open.safeParse(input);
       const page = opening.success ? null : runPage.parse(input);
       // Only an admitted operation gets time to finish. The grant/version
@@ -190,7 +188,7 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
         const action = (page.request as { kind?: unknown } | null)?.kind;
         if (
           typeof action === "string" &&
-          ["pack", "stage", "seal", "publish", "part", "readPack", "readFiles"].includes(action)
+          ["pack", "stage", "seal", "publish", "part", "reusePart", "readPack", "readFiles"].includes(action)
         )
           tracker.receiving(ctx, project.id, page.progress);
       }
@@ -216,7 +214,7 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
             sql("UPDATE worktree_runs SET pin=? WHERE request=? AND pin IS NULL", pin, request);
           }
           const [current] = sql("SELECT pin FROM worktree_runs WHERE request=?", request);
-          if (!current?.pin && observe && !discard) return reply({ kind: "absent" });
+          if (!current?.pin && observe && !discard) return transferReply(req, { kind: "absent" });
           if ((!discard && current?.pin !== pin) || typeof row.script !== "string") return refused(409);
           value = await port.command(project, {
             who,
@@ -251,9 +249,14 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
       }
       if (!(await port.allowed(who))) return refused(403);
       if (page) tracker.record(ctx, project.id, page.request, value, page.progress);
-      return reply(value, page ? undefined : { progress: true, packed: !!store.stagePack });
+      return transferReply(
+        req,
+        value,
+        page?.request,
+        page ? undefined : { progress: true, packed: !!store.stagePack, reuse: !!store.stagePack },
+      );
     } catch (e) {
-      return refused(e instanceof z.ZodError || e instanceof SyntaxError ? 400 : 503);
+      return refused(e instanceof z.ZodError || e instanceof BadPage || e instanceof SyntaxError ? 400 : 503);
     }
   }
   return { authorize, status, handle };

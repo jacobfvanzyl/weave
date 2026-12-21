@@ -177,8 +177,11 @@ is a one-time copy. Turn on [Folder sync](cloud/README.md#sync-a-mac-folder)
 to keep working in the same directory on your Mac.
 
 See [Cloudflare setup and recovery](cloud/README.md) for pairing, private
-Working Trees, a reusable Fly Sprite and the separate inference gate. The private PandoFS service uses one R2 bucket. It can
-serve files while all Computers are offline. See the
+Working Trees, a reusable Fly Sprite and the separate inference gate. Each
+Working Tree publishes to its own SQLite-backed Durable Object and
+[archives verified history](cloud/README.md#live-revisions-and-the-r2-archive)
+to private R2 in the background. It can serve files while all Computers
+are offline. See the
 [incremental Working Tree measurements](docs/research/2026-12-18-incremental-working-trees.md)
 for project sizes, transfer times, recovery and costs, and the
 [installation checks](docs/research/2026-12-18-personal-compute.md)

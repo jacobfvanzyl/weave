@@ -87,8 +87,10 @@ function observe(action: unknown, reply: unknown, report?: Progress): Observatio
     case "stage":
     case "pack":
     case "part":
+    case "reusePart":
     case "seal":
-      receipt = kind + ":" + (answer?.token ?? answer?.part ?? answer?.pack);
+      receipt =
+        (kind === "reusePart" ? "part" : kind) + ":" + (answer?.token ?? answer?.part ?? answer?.pack);
       phase = kind === "seal" ? "seal" : "upload";
       break;
     case "readFiles":

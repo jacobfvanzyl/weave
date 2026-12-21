@@ -26,7 +26,7 @@ type Remote = BTreeMap<String, Entry>;
 impl Change<'_> {
     fn path(&self) -> &str {
         match self {
-            Self::Delete(path) => path,
+            Self::Delete(old) => &old.path,
             Self::Save(file) => &file.entry.path,
         }
     }
@@ -116,17 +116,32 @@ fn pages(queue: &[Change<'_>], remote: &Remote, packed: bool, start: usize) -> V
     ends
 }
 
-struct Meter {
+struct Meter<'a> {
+    // Only explicit paths verified in this exact base are candidates. The
+    // page digest and logical progress stay identical on retry without reuse.
+    sources: BTreeMap<&'a str, &'a Entry>,
     offsets: Vec<u64>,
     counts: Counters,
 }
-impl Meter {
-    fn new(queue: &[Change<'_>], remote: &Remote, p: &Progress) -> Self {
+impl<'a> Meter<'a> {
+    fn new(queue: &[Change<'a>], remote: &'a Remote, p: &Progress, reuse: bool) -> Self {
+        let mut sources = BTreeMap::new();
+        if reuse {
+            // changes() removed each authorized deletion from the projected
+            // layout, but its contents are still readable at the pinned base.
+            for source in remote.values().chain(queue.iter().filter_map(|c| match c {
+                Change::Delete(old) => Some(*old),
+                Change::Save(_) => None,
+            })) {
+                sources.entry(source.id.as_str()).or_insert(source);
+            }
+        }
         let mut offsets = vec![0];
         for change in queue {
             offsets.push(offsets[offsets.len() - 1] + change.size(remote));
         }
         let mut meter = Self {
+            sources,
             counts: Counters {
                 phase: Phase::Upload,
                 total_files: queue.len() as u64,
@@ -156,6 +171,31 @@ impl Meter {
             completed_files: transfer.progress.at as u64,
             ..self.counts
         })
+    }
+}
+
+// Reuse reads obey the packed reader's path and directory budgets. Once
+// full, send the original bytes without changing any page boundaries.
+#[derive(Default)]
+struct Sources<'a> {
+    bytes: usize,
+    directories: BTreeSet<&'a str>,
+}
+impl<'a> Sources<'a> {
+    fn admit(&mut self, path: &'a str) -> bool {
+        if self.bytes + path.len() > 128 << 10 || self.directories.len() >= 512 {
+            return false;
+        }
+        for (i, _) in path.rmatch_indices('/') {
+            if !self.directories.insert(&path[..i]) {
+                break;
+            }
+        }
+        if self.directories.len() >= 512 {
+            return false;
+        }
+        self.bytes += path.len();
+        true
     }
 }
 
@@ -196,7 +236,7 @@ impl Transfer<'_> {
         queue: &[Change<'_>],
         remote: &Remote,
         ends: &mut std::vec::IntoIter<usize>,
-        meter: &mut Meter,
+        meter: &mut Meter<'_>,
     ) -> Result<()> {
         ensure!(
             self.progress.outstanding.len() <= 2,
@@ -244,36 +284,50 @@ impl Transfer<'_> {
         &mut self,
         changes: &[Change<'_>],
         remote: &Remote,
-        meter: &Meter,
+        meter: &Meter<'_>,
     ) -> Result<Vec<Value>> {
         let mut entries = Vec::with_capacity(changes.len());
+        let mut budget = Sources::default();
         for change in changes {
             let local = match change {
-                Change::Delete(path) => {
-                    entries.push(json!({"kind":"delete","path":path}));
+                Change::Delete(old) => {
+                    entries.push(json!({"kind":"delete","path":old.path}));
                     continue;
                 }
                 Change::Save(local) => *local,
             };
             let f = &local.entry;
+            let source = meter
+                .sources
+                .get(f.id.as_str())
+                .filter(|s| s.size == f.size && budget.admit(&s.path));
             if remote.get(&f.path).is_some_and(|e| e.id == f.id) {
                 entries.push(json!({"kind":"chmod","path":f.path,"executable":f.executable}));
             } else if local.parts.is_empty() {
-                entries.push(json!({"kind":"put","path":f.path,"executable":f.executable,"data":chunk(self.root,local,0)?}));
+                if let Some(source) = source {
+                    entries.push(
+                        json!({"kind":"reuse","path":f.path,"sourcePath":source.path,"id":f.id,
+                        "size":f.size,"executable":f.executable}),
+                    );
+                } else {
+                    entries.push(json!({"kind":"put","path":f.path,"executable":f.executable,"data":chunk(self.root,local,0)?}));
+                }
             } else {
                 ensure!(
                     changes.len() == 1 && self.progress.parts.len() <= local.parts.len(),
                     "Invalid part receipt."
                 );
                 for index in self.progress.parts.len()..local.parts.len() {
-                    let data = chunk(self.root, local, index)?;
-                    let receipt = self
-                        .project
-                        .call(
-                            json!({"kind":"part","operation":self.operation,"path":f.path,
-                        "index":index,"base":self.base,"data":data}),
-                        )
-                        .await?;
+                    let mut part = json!({"kind":"part","operation":self.operation,"path":f.path,
+                        "index":index,"base":self.base});
+                    if let Some(source) = source {
+                        part["sourcePath"] = json!(source.path);
+                        part["id"] = json!(f.id);
+                        part["size"] = json!(f.size);
+                    } else {
+                        part["data"] = json!(chunk(self.root, local, index)?);
+                    }
+                    let receipt = self.project.call(part).await?;
                     self.progress.parts.push(token(&receipt, "part")?);
                     self.save()?;
                     meter.emit(self, Phase::Upload)?;
@@ -321,7 +375,7 @@ impl Transfer<'_> {
             );
         }
         let mut ends = ends.into_iter();
-        let mut meter = Meter::new(queue, remote, &self.progress);
+        let mut meter = Meter::new(queue, remote, &self.progress, self.project.reuse);
         meter.emit(self, Phase::Upload)?;
         self.recover(queue, remote, &mut ends, &mut meter).await?;
         let mut ends = ends.peekable();
@@ -391,7 +445,7 @@ impl Transfer<'_> {
         meter.emit(self, Phase::Publish)
     }
 
-    fn accept_pack(&mut self, end: usize, receipt: &Value, meter: &Meter) -> Result<()> {
+    fn accept_pack(&mut self, end: usize, receipt: &Value, meter: &Meter<'_>) -> Result<()> {
         let pack = token(receipt, "pack")?;
         ensure!(ledger::valid(&pack), "Invalid pack receipt.");
         self.progress
@@ -403,7 +457,7 @@ impl Transfer<'_> {
         self.accept(end, meter)
     }
 
-    fn accept(&mut self, end: usize, meter: &Meter) -> Result<()> {
+    fn accept(&mut self, end: usize, meter: &Meter<'_>) -> Result<()> {
         self.progress.at = end;
         self.progress.parts.clear();
         self.save()?;

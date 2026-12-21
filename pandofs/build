@@ -14,6 +14,7 @@ jq -n --arg root "$source_dir" '{
   compilerOptions:{noUnusedParameters:false,erasableSyntaxOnly:false,module:"ESNext",moduleResolution:"Bundler",types:["node"],
     typeRoots:["../../durable/node_modules/@types","../../durable/node_modules"],paths:{
       "@pandofs/contracts/private":[($root+"/service/private/index.ts")],
+      "@pandofs/contracts/private/writeback":[($root+"/service/private/writeback.ts")],
       "@pandofs/contracts/sdk":[($root+"/sdk/index.ts")],
       "@pandofs/contracts":[($root+"/contracts/snapshot.ts")],
       "@pandofs/contracts/revisions":[($root+"/contracts/revisions.ts")],

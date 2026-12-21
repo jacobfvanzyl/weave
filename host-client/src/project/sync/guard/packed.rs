@@ -128,6 +128,9 @@ impl Gate<'_> {
                 if upload && item["kind"] != "delete" {
                     self.selected(path)?;
                 }
+                if upload {
+                    paths.extend(self.source(item)?);
+                }
                 paths.push(path);
             }
         }

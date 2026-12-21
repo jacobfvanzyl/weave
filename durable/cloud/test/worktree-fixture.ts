@@ -105,7 +105,20 @@ const groups = [
 export const fileCount = 10957;
 export const byteCount = 137698154;
 
-export function generate(root: string) {
+// Separately exercise the compressible path with generated source text.
+// Keep every file distinct, with the same lengths, paths and part boundaries
+// as the high-entropy fixture. Neither case estimates a particular project.
+function source(file: number, length: number) {
+  const bytes = Buffer.allocUnsafe(length);
+  let offset = 0;
+  for (let row = 0; offset < length; row++) {
+    const line = `export function item${file}_${row}(n: number) { return (n * ${row + 3} + ${file}) % 65537; }\n`;
+    offset += bytes.write(line, offset);
+  }
+  return bytes;
+}
+
+export function generate(root: string, content: "random" | "source" = "random") {
   mkdirSync(root, { mode: 0o700 });
   let files = 0;
   let bytes = 0;
@@ -117,9 +130,12 @@ export function generate(root: string) {
       if (j < children) mkdirSync(folder, { recursive: true });
       const length = Math.floor(total / count) + (j < total % count ? 1 : 0);
       const path = join(folder, "module-" + String(files++).padStart(5, "0") + ".bin");
-      const data = createHash("shake256", { outputLength: length })
-        .update("Weave fixture " + files)
-        .digest();
+      const data =
+        content === "source"
+          ? source(files, length)
+          : createHash("shake256", { outputLength: length })
+              .update("Weave fixture " + files)
+              .digest();
       writeFileSync(path, data, { flag: "wx" });
       bytes += data.length;
     }
@@ -129,6 +145,8 @@ export function generate(root: string) {
 }
 
 if (import.meta.main) {
-  if (process.argv.length !== 3) throw Error("Specify a new directory for the synthetic checkout.");
-  generate(process.argv[2]);
+  const content = process.argv[3] ?? "random";
+  if (process.argv.length < 3 || process.argv.length > 4 || !["source", "random"].includes(content))
+    throw Error("Specify a new directory and optionally random or source.");
+  generate(process.argv[2], content === "source" ? "source" : "random");
 }

@@ -8,7 +8,20 @@ export function projectPrefix(id: string): string {
 }
 
 export function projectBucket(bucket: R2Bucket, id: string): PrivateBucket {
-  if (id === original) return bucket;
+  if (id === original)
+    return {
+      get: (key) => bucket.get(key),
+      put: (key, bytes, options) => bucket.put(key, bytes, options),
+      async list({ limit }) {
+        // A named tree can flush its genesis before the flat tree does.
+        // Exclude only the reserved sibling namespace when proving emptiness.
+        const page = await bucket.list({ limit: limit + 1, delimiter: "/" });
+        return {
+          objects: page.objects,
+          truncated: page.truncated || page.delimitedPrefixes.some((p) => p !== "weave-projects/"),
+        };
+      },
+    };
   const prefix = projectPrefix(id);
   return {
     get: (key) => bucket.get(prefix + key),

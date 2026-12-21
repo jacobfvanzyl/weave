@@ -1,4 +1,6 @@
 import { test } from "node:test";
+import { deflateSync, inflateSync } from "node:zlib";
+import { binaryPage } from "../replica/wire.ts";
 import assert from "node:assert/strict";
 import { privateTree, bootstrap } from "./private.ts";
 import { pair } from "./client.ts";
@@ -77,6 +79,40 @@ test(
     };
     const files = await rpc(read, red, b);
     assert.equal(atob(files[0].data), text);
+    // A source must exist at this revision in this Project. A digest
+    // alone is never authority to import another Project's bytes.
+    const reference = {
+      kind: "reuse",
+      path: "renamed.txt",
+      sourcePath: path,
+      id: sha(text),
+      size: text.length,
+      executable: true,
+    };
+    const copy = {
+      kind: "stage",
+      base: outcome.head,
+      previous: null,
+      operation: "sync-" + sha("rename"),
+      changes: [reference],
+    };
+    const missed = { ...copy, base: await rpc(head, blue) };
+    assert.notEqual((await send(encode(missed, blue))).status, 200);
+    for (const patch of [
+      { sourcePath: ".env" },
+      { sourcePath: "../other" },
+      { project: red },
+      { data: btoa(text) },
+    ])
+      assert.equal((await send(encode({ ...copy, changes: [{ ...reference, ...patch }] }))).status, 400);
+    for (const patch of [{ sourcePath: "missing" }, { id: sha("unrelated") }, { size: text.length - 1 }])
+      assert.notEqual((await send(encode({ ...copy, changes: [{ ...reference, ...patch }] }))).status, 200);
+    const reused = await rpc(copy);
+    assert.deepEqual(
+      await rpc({ ...copy, changes: [{ ...put, path: reference.path, executable: true }] }),
+      reused,
+    );
+    assert.deepEqual(await rpc(head), outcome.head);
     const sync = {
       kind: "stage",
       operation: "sync-" + sha("remove"),
@@ -140,14 +176,94 @@ test(
     assert.deepEqual(await rpc({ ...verified, kind: "readPack" }, red, b), files);
     assert.deepEqual(await rpc(verified, red, b), files);
     assert.deepEqual(await rpc(read, red, b), files);
-    assert.deepEqual(
-      await verifyArchive((method, data) => p.operator(method, { ...data, project: red })),
-      { tree: red, ...accepted.head },
-    );
+    assert.deepEqual(await verifyArchive((method, data) => p.operator(method, { ...data, project: red })), {
+      tree: red,
+      ...accepted.head,
+    });
     assert.notEqual(await reject({ ...verified, kind: "readPack", base: current }), 200);
     assert.equal(
       await reject({ ...verified, kind: "readPack", requests: [{ ...read.requests[0], path: ".env" }] }),
       400,
     );
+  },
+);
+
+test(
+  "binary Project pages keep signatures, byte bounds, deduplication and scoped receipts",
+  options,
+  async (t) => {
+    const p = await privateTree(t);
+    await p.operator("tree/initialize", bootstrap);
+    const device = await pair(p);
+    const result = await device.catalog({ kind: "createProject", key: "binary", name: "Binary" });
+    assert.equal(result.kind, "project");
+    const project = result.project.id;
+    const send = (data: Buffer, binary = true, headers = device.projectHeaders(data)) => {
+      headers.set("Content-Type", binary ? binaryPage : "application/json");
+      headers.set("Accept", binaryPage);
+      return fetch(p.origin + "/project/files", { method: "POST", headers, body: data, redirect: "error" });
+    };
+    const rpc = async (request: object) => {
+      const r = await send(Buffer.from(JSON.stringify({ project, request })), false);
+      assert.equal(r.headers.get("weave-transfer"), "binary-v1");
+      assert.equal(r.status, 200);
+      return ((await r.json()) as { value: any }).value;
+    };
+    const base = await rpc({ kind: "head" });
+    const operation = "sync-" + sha("binary");
+    const bytes = Buffer.alloc(2 << 20, 47);
+    const data = { id: sha(bytes), length: bytes.length };
+    const first = { kind: "put", path: "a", executable: true, data };
+    const second = { ...first, path: "b", executable: false };
+    const zero = { ...second, path: "c", data: { id: sha(""), length: 0 } };
+    const pack = { kind: "pack", index: 0, operation, base, changes: [first, second, zero] };
+    const compressed = deflateSync(bytes);
+    const frame = (payload = compressed, request: object = pack, codec = "zlib") => {
+      const header = Buffer.from(JSON.stringify({ codec, page: { project, request } }));
+      const size = Buffer.alloc(4);
+      size.writeUInt32BE(header.length);
+      return Buffer.concat([size, header, payload]);
+    };
+    const body = frame();
+    assert.equal((await send(frame(bytes, pack, "raw"), true, device.projectHeaders(body))).status, 400);
+    for (const bad of [
+      Buffer.from([255, 255, 255, 255]),
+      body.subarray(0, -1),
+      Buffer.concat([body, Buffer.from([0])]),
+      frame(compressed, pack, "other"),
+      frame(Buffer.from([0]), pack, "raw"),
+      frame(deflateSync(Buffer.alloc((4 << 20) + 1))),
+      frame(deflateSync(Buffer.alloc(2 << 20, 48))),
+      frame(compressed, { ...pack, changes: [first, second, { ...second, path: "c" }] }),
+      frame(compressed, { ...pack, changes: [{ ...first, path: ".git/config" }] }),
+      frame(compressed, { ...pack, changes: [{ ...first, data: { ...data, source: "hidden" } }] }),
+      frame(compressed, { kind: "head" }),
+    ])
+      assert.equal((await send(bad)).status, 400);
+    const response = await send(body);
+    assert.equal(response.status, 200);
+    const { value } = (await response.json()) as { value: { pack: string } };
+    const retry = await send(frame(bytes, pack, "raw"));
+    assert.deepEqual(((await retry.json()) as { value: unknown }).value, value);
+    assert.deepEqual(await rpc({ kind: "head" }), base);
+    const { token } = await rpc({ kind: "seal", operation, base, packs: [value.pack] });
+    const { head } = await rpc({ kind: "publish", operation, base, token });
+    const read = {
+      kind: "readPack",
+      base: head,
+      requests: pack.changes.map(({ path, data }) => ({ path, ...data, offset: 0 })),
+    };
+    const download = await send(Buffer.from(JSON.stringify({ project, request: read })), false);
+    assert.equal(download.headers.get("Content-Type"), binaryPage);
+    const wire = Buffer.from(await download.arrayBuffer());
+    assert.ok(wire.length < 32000);
+    const start = 4 + wire.readUInt32BE(0);
+    const meta = JSON.parse(wire.subarray(4, start).toString());
+    assert.equal(meta.codec, "zlib");
+    assert.deepEqual(
+      meta.page.value.map((v: { data: unknown }) => v.data),
+      [data, data, zero.data],
+    );
+    assert.deepEqual(inflateSync(wire.subarray(start)), bytes);
   },
 );
