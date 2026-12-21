@@ -301,7 +301,11 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
             Operation::Submit {
                 key,
                 generation,
-                mutation: Mutation::Owner(Change::UseResources { choice, expected }),
+                mutation: Mutation::Owner(Change::UseResources {
+                    choice,
+                    expected,
+                    tree: None,
+                }),
             },
         ),
         Call::TemplateList {}
@@ -643,7 +647,7 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
                 view.send(Body::Resource {
                     key: key.clone(),
                     generation: head.generation.clone(),
-                    action: ResourceAction::Resources {},
+                    action: ResourceAction::Resources { tree: None },
                 })
                 .await?;
                 loop {

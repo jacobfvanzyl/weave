@@ -328,6 +328,11 @@ export function openDirectory(
     reserveApplication(key: string, scope: string, template: string, parent?: Parent, clients?: string[]) {
       return reserve(key, parent?.threadId ?? "", parent?.generation ?? "app/" + scope, template, clients);
     },
+    // The enclosing transaction also records this tree's identity and
+    // request receipt. It may not yield to an initialization call.
+    reserveTree(key: string, tree: string, template?: string | null) {
+      return reserve(key, "", "", template, undefined, tree);
+    },
     createInProject(key: string, project: string, template?: string | null) {
       return atomic(() => reserve(key, "", "", template, undefined, project));
     },

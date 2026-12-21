@@ -473,6 +473,12 @@
             "kind": {
               "type": "string",
               "const": "useResources"
+            },
+            "tree": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "additionalProperties": false,
@@ -1033,6 +1039,12 @@
             "kind": {
               "type": "string",
               "const": "resources"
+            },
+            "tree": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "additionalProperties": false,

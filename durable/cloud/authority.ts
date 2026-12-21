@@ -56,7 +56,7 @@ export abstract class CloudThread extends DurableObject<Env> {
       threadId: row.id,
       grant: deployment.grant,
       ...botOptions(row, (turn) => dispatcher(env).standing(row.id, turn)),
-      report: (head, summary) => dispatcher(env).report(row.id, head, summary),
+      report: (head, summary, tree) => dispatcher(env).report(row.id, head, summary, tree),
       resources: deployment.resources,
       initialTemplate: row.template,
       resolveTemplate: (id) => dispatcher(env).template(id, !row.parent),
@@ -104,6 +104,11 @@ export abstract class CloudThread extends DurableObject<Env> {
     }
   }
 
+  async fileTarget() {
+    const { row, thread } = await this.ready();
+    if (row.parent || row.generation.startsWith("app/")) throw Error("Not a personal Thread");
+    return thread.fileTarget();
+  }
   async receive(state: Connection, frame: unknown) {
     const { row, thread } = await this.ready();
     // Uploads live only on the originating authenticated connection.

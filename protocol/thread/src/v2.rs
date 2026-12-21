@@ -265,7 +265,10 @@ pub enum ResourceSource {
     deny_unknown_fields
 )]
 pub enum ResourceAction {
-    Resources {},
+    Resources {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tree: Option<String>,
+    },
     Visual {
         #[serde(deserialize_with = "safe_integer")]
         #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
@@ -560,6 +563,8 @@ pub enum Change {
     UseResources {
         choice: String,
         expected: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tree: Option<String>,
     },
     SetHome {
         session_id: String,
@@ -663,7 +668,7 @@ pub enum DecisionKind {
     Approval,
 }
 
-/// A personal cloud Project has a dedicated tree. The original Working Tree remains the default.
+/// Legacy projections address one Working Tree. New Projects are optional groups.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -1404,6 +1409,161 @@ pub enum CommandResult {
     },
 }
 
+/// Project membership never grants access to files or Computers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TreeGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub created_at: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub version: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct HostedTree {
+    pub id: String,
+    pub name: String,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub created_at: u64,
+    pub project: Option<String>,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub version: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TreeLink {
+    pub thread_id: String,
+    pub tree: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum TreeLibraryAction {
+    List {},
+    Head {
+        tree: String,
+    },
+    CreateProject {
+        key: String,
+        name: String,
+    },
+    RenameProject {
+        key: String,
+        project: String,
+        name: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        expected: u64,
+    },
+    RemoveProject {
+        key: String,
+        project: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        expected: u64,
+    },
+    CreateTree {
+        key: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+    },
+    ForkTree {
+        key: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        source: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        revision: u64,
+        revision_id: String,
+    },
+    RenameTree {
+        key: String,
+        tree: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        expected: u64,
+        name: String,
+    },
+    Organize {
+        key: String,
+        tree: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        expected: u64,
+        project: Option<String>,
+    },
+    Thread {
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tree: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        template: Option<String>,
+    },
+    ThreadFiles {
+        thread_id: String,
+        action: TreeAction,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum TreeLibraryResult {
+    List {
+        projects: Vec<TreeGroup>,
+        trees: Vec<HostedTree>,
+        links: Vec<TreeLink>,
+    },
+    Head {
+        tree: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        revision: u64,
+        revision_id: String,
+    },
+    Tree {
+        tree: HostedTree,
+    },
+    Project {
+        project: TreeGroup,
+    },
+    Removed {
+        project: String,
+    },
+    Thread {
+        thread_id: String,
+        tree: Option<String>,
+    },
+    Files {
+        result: Box<TreeResult>,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -1413,6 +1573,9 @@ pub enum CommandResult {
     deny_unknown_fields
 )]
 pub enum DirectoryRequest {
+    Library {
+        action: TreeLibraryAction,
+    },
     Command {
         action: CommandAction,
     },
@@ -1498,6 +1661,9 @@ pub enum DirectoryRequest {
     deny_unknown_fields
 )]
 pub enum DirectoryReply {
+    Library {
+        result: TreeLibraryResult,
+    },
     Command {
         result: Box<CommandResult>,
     },

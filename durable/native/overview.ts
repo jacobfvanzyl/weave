@@ -33,7 +33,7 @@ export function reporter(root: Conversation, report: NonNullable<Options["report
     } while (cursor);
     scanned = head;
   }
-  return async (state: Snapshot, question: boolean) => {
+  return async (state: Snapshot, question: boolean, tree?: string | null) => {
     const { head, closed, pending, active, queued } = state;
     await first(head.entryId);
     const decision: OverviewUpdate["decision"] =
@@ -45,7 +45,7 @@ export function reporter(root: Conversation, report: NonNullable<Options["report
     // partial token updates must not cause directory writes.
     const key = JSON.stringify([head, activity, decision]);
     if (key === sent) return;
-    await report(head, { activity, decision, title: title ?? null });
+    await report(head, { activity, decision, title: title ?? null }, tree);
     sent = key;
   };
 }

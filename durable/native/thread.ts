@@ -250,6 +250,9 @@ export class Thread {
     return this.#serial(async () => (await this.#publish()).head);
   }
 
+  fileTarget() {
+    return this.#serial(() => this.#edit((s) => selectFiles(s, this.services)?.tree ?? null));
+  }
   promotionPoint() {
     return this.#serial(() =>
       this.#edit((s) => (s.application || s.closed ? null : { active: s.turn?.id ?? null })),
@@ -284,7 +287,7 @@ export class Thread {
   // The watermark and the replacement view come from the same Pi commit.
   // The separate directory summary can never supply a replay cursor.
   async #publish() {
-    const { state, question } = await this.pi.commit((tx) => snapshot(tx, this.root), context);
+    const { state, question, selectedTree } = await this.pi.commit((tx) => snapshot(tx, this.root), context);
     if (JSON.stringify(this.#last) !== JSON.stringify(state)) {
       if (this.#last?.head.generation === state.head.generation)
         await this.#history(this.#last.head.entryId, state.head, this.broadcast);
@@ -293,7 +296,11 @@ export class Thread {
     }
     if (this.#report) {
       try {
-        await this.#report(state, question);
+        await this.#report(
+          state,
+          question,
+          state.closed ? null : (selectedTree ?? this.services.defaults?.tree),
+        );
         this.#retryReport = false;
       } catch {
         // Reconcile on the next wake. A missing index must not abort
@@ -331,7 +338,9 @@ export class Thread {
         if (this.scope || !transfers || generation !== this.#last?.head.generation) return reply(unavailable);
         if (action.kind === "resources") {
           await this.services.refreshResources?.();
-          const choices = await this.#edit((s) => threadChoices(s, this.services)).catch(() => null);
+          const choices = await this.#edit((s) => threadChoices(s, this.services, action.tree)).catch(
+            () => null,
+          );
           return reply(choices ? { kind: "resources", choices } : unavailable);
         }
         if (action.kind === "related") {

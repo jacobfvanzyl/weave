@@ -93,7 +93,7 @@ export type Services = {
   // Only explicit offers from the trusted service may be selected by the person.
   /** Refresh an optional remote inventory before a person reads or changes it. */
   refreshResources?(): Promise<void>;
-  resources?(): readonly ResourceOption[];
+  resources?(selected?: string | null, focus?: string | null): readonly ResourceOption[];
   defaults?: Selection;
   session(id: string): Selection | null;
   preview?: import("./publications.ts").Previewer;
@@ -136,7 +136,7 @@ export type AgentScope = {
   reserve(tokens: number): boolean;
 };
 export type Options = {
-  report?: (head: Cursor, summary: OverviewUpdate) => MaybeAsync<void>;
+  report?: (head: Cursor, summary: OverviewUpdate, tree?: string | null) => MaybeAsync<void>;
   scope?: AgentScope;
   initialTemplate?: TemplateVersion;
   resources?: Selection;

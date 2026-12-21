@@ -58,7 +58,8 @@ export default {
     )
       return refuse();
     const origin = request.headers.get("origin");
-    if(url.pathname===projectRoute) return isProjectPost(request)?dispatcher(env).fetch(request):refuse();
+    if (url.pathname === projectRoute)
+      return isProjectPost(request) ? dispatcher(env).fetch(request) : refuse();
     if (url.pathname === downloadRoute) {
       if (
         request.method !== "GET" ||
@@ -280,17 +281,28 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   protected project(_id: string): CloudProject {
     throw unsupported();
   }
+  protected threadProject(id: string): CloudProject {
+    return this.project(id);
+  }
+  // Private RPCs for the authority. No caller-supplied folder or Project
+  // can select the destination of a pending operation.
+  treeOffers(_thread: string): CloudProject[] {
+    return [];
+  }
+  async materialized(_thread: string, _tree: string, _write: boolean): Promise<boolean> {
+    throw unsupported();
+  }
   lookup(object: string) {
     const row = this.catalog.lookup(object);
     if (!row || row.generation.startsWith("app/")) throw Error("Unknown Thread");
     const heads = this.transport.subscribers(row.id).flatMap((s) => (s.head ? [s.head] : []));
     return {
       row,
-      project: row.projectId ? this.project(row.projectId) : undefined,
+      project: row.projectId ? this.threadProject(row.projectId) : undefined,
       after: heads.sort((a, b) => a.entryId - b.entryId)[0],
     };
   }
-  report(id: string, head: Cursor, summary: OverviewUpdate) {
+  report(id: string, head: Cursor, summary: OverviewUpdate, _tree?: string | null) {
     this.catalog.report(id, head, summary);
   }
   standing(id: string, turn: string) {
@@ -316,8 +328,10 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
     return this.transport.owner(method, params);
   }
   fetch(request: Request) {
-    if(new URL(request.url).pathname===projectRoute)
-      return this.projectStore ? projectRequest(request,this.devices,id=>this.projectStore!(id)) : new Response(null,{status:404});
+    if (new URL(request.url).pathname === projectRoute)
+      return this.projectStore
+        ? projectRequest(request, this.devices, (id) => this.projectStore!(id))
+        : new Response(null, { status: 404 });
     if (new URL(request.url).pathname === downloadRoute)
       return this.openFile
         ? download(request, this.devices, this.openFile)

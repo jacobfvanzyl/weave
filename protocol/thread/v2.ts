@@ -76,7 +76,7 @@ import type { ResourceChoices } from "../../compute/contract/resources.ts";
 export type * from "../../compute/contract/resources.ts";
 
 export type ResourceAction =
-  | { kind: "resources" }
+  | { kind: "resources"; tree?: string | null }
   | { kind: "visual"; entryId: number; handle: string; revision: number; sha256: string }
   | { kind: "attachment"; entryId: number; id: string; offset: number }
   | {
@@ -160,7 +160,7 @@ export type TurnOutcome =
 
 /** Owner-only changes are independent of any turn. */
 export type Change =
-  | { kind: "useResources"; choice: string; expected: string }
+  | { kind: "useResources"; choice: string; expected: string; tree?: string | null }
   | { kind: "setHome"; sessionId: string }
   | { kind: "detachHome" }
   | { kind: "useTemplate"; template: string; expected: string | null }
@@ -194,7 +194,7 @@ export type ThreadOverview = {
 export type ThreadActivity = "idle" | "running" | "closed" | "waiting";
 export type DecisionRef = { generation: string; requestId: string; kind: DecisionKind };
 export type DecisionKind = "question" | "approval";
-/** A personal cloud Project has a dedicated tree. The original Working Tree remains the default. */
+/** Legacy projections address one Working Tree. New Projects are optional groups. */
 export type CloudProject = { id: string; name: string; createdAt: number };
 export type ProjectThread = { project: string; threadId: string };
 /** Repository controls belong to the paired person. No bearer, local path or arbitrary URL. */
@@ -267,7 +267,33 @@ export type GitResult =
 import type { CommandAction, CommandResult, ComputeAction, ComputeResult } from "../../compute/contract/commands.ts";
 export type * from "../../compute/contract/commands.ts";
 
+/** Project membership never grants access to files or Computers. */
+export type TreeGroup = { id: string; name: string; createdAt: number; version: number };
+export type HostedTree = { id: string; name: string; createdAt: number; project: string | null; version: number };
+export type TreeLink = { threadId: string; tree: string };
+export type TreeLibraryAction =
+  | { kind: "list" }
+  | { kind: "head"; tree: string }
+  | { kind: "createProject"; key: string; name: string }
+  | { kind: "renameProject"; key: string; project: string; name: string; expected: number }
+  | { kind: "removeProject"; key: string; project: string; expected: number }
+  | { kind: "createTree"; key: string; name: string; project?: string | null }
+  | { kind: "forkTree"; key: string; name: string; project?: string | null; source: string; revision: number; revisionId: string }
+  | { kind: "renameTree"; key: string; tree: string; expected: number; name: string }
+  | { kind: "organize"; key: string; tree: string; expected: number; project: string | null }
+  | { kind: "thread"; key: string; tree?: string | null; template?: string | null }
+  | { kind: "threadFiles"; threadId: string; action: TreeAction };
+export type TreeLibraryResult =
+  | { kind: "list"; projects: TreeGroup[]; trees: HostedTree[]; links: TreeLink[] }
+  | { kind: "head"; tree: string; revision: number; revisionId: string }
+  | { kind: "tree"; tree: HostedTree }
+  | { kind: "project"; project: TreeGroup }
+  | { kind: "removed"; project: string }
+  | { kind: "thread"; threadId: string; tree: string | null }
+  | { kind: "files"; result: TreeResult };
+
 export type DirectoryRequest =
+  | { kind: "library"; action: TreeLibraryAction }
   | { kind: "command"; action: CommandAction }
   | { kind: "compute"; action: ComputeAction }
   | { kind: "projectGit"; project: string; action: GitAction }
@@ -290,6 +316,7 @@ export type DirectoryRequest =
   | { kind: "turnIntoBot"; threadId: string; key: string; name: string; instructions: string }
   | { kind: "bots" };
 export type DirectoryReply =
+  | { kind: "library"; result: TreeLibraryResult }
   | { kind: "command"; result: CommandResult }
   | { kind: "compute"; result: ComputeResult }
   | { kind: "projectGit"; project: string; result: GitResult }

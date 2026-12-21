@@ -145,7 +145,7 @@ export async function admit(
     if (change.kind === "close") close(s, pi);
     else if (change.kind === "useResources") {
       if (!owner?.resources) return reject("forbidden");
-      const menu = await threadChoices(s, owner).catch(() => null);
+      const menu = await threadChoices(s, owner, change.tree).catch(() => null);
       if (!menu || change.expected !== menu.revision) return reject("invalid");
       if (change.choice === "inherit") delete s.selected;
       else {
@@ -259,5 +259,5 @@ export async function snapshot(tx: Tx, root: Conversation) {
     pending: c?.requestId && !c.answer && !s.turn!.cancel ? c.requestId : null,
     partial: visible(live.generation?.message),
   };
-  return { state, question: c?.name === "weave_ask" };
+  return { state, question: c?.name === "weave_ask", selectedTree: s.selected?.tree };
 }
