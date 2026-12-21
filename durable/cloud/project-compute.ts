@@ -2,8 +2,8 @@ import { TransferPending } from "../../compute/engine/receipts.ts";
 import { attachments, type Checkpoint, type Mount } from "./attachments.ts";
 import { command, parseCommand, refused } from "../../compute/commands.ts";
 import type { CommandAction, CommandResult } from "../../protocol/thread/v2.ts";
-import { local } from "./scope.ts";
-import { Fly, personal, type Scope } from "./fly.ts";
+import { local, personal, type Scope } from "./scope.ts";
+import type { ComputerFleet } from "./fleet.ts";
 import { projectId } from "./projects.ts";
 import { checked } from "../../compute/processes/contract.ts";
 import { digest } from "../../compute/engine/proposal.ts";
@@ -19,13 +19,12 @@ import type { WorktreeCommand, WorktreeResult } from "./worktree.ts";
 import type { Computers } from "./machines.ts";
 import { database } from "../../compute/cloud.ts";
 
-// A single Fly grant and scheduler cover all Projects. Each tree keeps a
-// separate disk root. Release an idle manager before changing stores.
+// Resolve authorization here. The Computer registry owns per-tree backing
+// directories. A selection never tears down or replaces this scheduler.
 export class ProjectCompute {
-  private fly: Fly;
+  private readonly fleet: ComputerFleet;
   private storage: DurableObjectStorage;
   private grants: ComputeGrants;
-  private open: (scope: Scope) => Fly;
   private calls = 0;
   private changing = false;
   private submitting = new Set<string>();
@@ -33,13 +32,12 @@ export class ProjectCompute {
   private machines?: Computers;
   constructor(
     storage: DurableObjectStorage,
-    open: (scope: Scope, grants: ComputeGrants) => Fly,
+    open: (scope: Scope, grants: ComputeGrants) => ComputerFleet,
     machines?: Computers,
   ) {
     this.machines = machines;
     this.storage = storage;
     this.grants = new ComputeGrants(database(storage), Date.now, (tree) => this.stored(tree).name);
-    this.open = (scope) => open(scope, this.grants);
     storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS fly_scopes (id TEXT PRIMARY KEY, name TEXT NOT NULL, selected INTEGER NOT NULL)",
     );
@@ -47,7 +45,9 @@ export class ProjectCompute {
     const [record] = storage.sql
       .exec<{ id: string; name: string }>("SELECT id,name FROM fly_scopes WHERE selected=1")
       .toArray();
-    this.fly = this.open(record ?? personal);
+    // Keep the pre-upgrade default receipt store bound to its original
+    // checkout. New requests never mutate this pointer.
+    this.fleet = open(record ?? personal, this.grants);
   }
 
   private stored(id: string) {
@@ -58,43 +58,23 @@ export class ProjectCompute {
       .one();
   }
 
-  private async run<T>(scope: Scope | undefined, work: (fly: Fly) => Promise<T>, computer?: string) {
+  private async run<T>(
+    scope: Scope | undefined,
+    work: (fleet: ComputerFleet) => Promise<T>,
+    computer?: string,
+  ) {
     if (this.changing) throw Error("Computer changing");
-    // A permanent Computer has its own durable checkout per tree. Its
-    // directory must never depend on the currently selected Sprite disk.
-    if (scope && computer && computer !== "fly-sprite") {
-      if (!this.machines?.list().some((row) => row.registration.id === computer && !row.revoked))
-        throw Error("Unknown Computer");
-      this.storage.sql.exec("INSERT OR IGNORE INTO fly_scopes VALUES(?,?,0)", scope.id, scope.name);
-      scope = undefined;
-    }
-    if (scope && scope.id !== this.fly.scope.id) {
-      if (this.calls) throw Error("Computer busy");
-      this.changing = true;
-      try {
-        const rebind = await this.fly.releaseScope(scope);
-        this.storage.transactionSync(() => {
-          rebind?.();
-          this.storage.sql.exec("UPDATE fly_scopes SET selected=0 WHERE selected=1");
-          this.storage.sql.exec(
-            "INSERT INTO fly_scopes VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET selected=1",
-            scope.id,
-            scope.name,
-          );
-        });
-        this.fly = this.open(scope);
-      } catch (error) {
-        // If idle handover closed a manager but its transaction rolled back,
-        // rebuild from the still-selected durable route.
-        if (!this.calls && this.fly.released) this.fly = this.open(this.fly.scope);
-        throw error;
-      } finally {
-        this.changing = false;
-      }
+    if (scope) {
+      if (computer && !this.fleet.registered(computer)) throw Error("Unknown Computer");
+      this.storage.sql.exec(
+        "INSERT INTO fly_scopes VALUES(?,?,0) ON CONFLICT(id) DO UPDATE SET name=excluded.name WHERE name<>excluded.name",
+        scope.id,
+        scope.name,
+      );
     }
     this.calls++;
     try {
-      return await work(this.fly);
+      return await work(this.fleet);
     } finally {
       this.calls--;
     }
@@ -127,7 +107,11 @@ export class ProjectCompute {
     const g = this.grants.decide(action);
     if (g) {
       const { info } = this.grants.jobs.read(action.id, true);
-      await this.run(this.stored(info.tree), (fly) => fly.approve(g.id, action, info.tree), info.computer);
+      await this.run(
+        this.stored(info.tree),
+        (fleet) => fleet.approve(g.id, action, info.tree),
+        info.computer,
+      );
     }
     return { kind: "decision", id: action.id, allow: action.allow };
   }
@@ -189,7 +173,8 @@ export class ProjectCompute {
     }
     const result = await this.run(
       action.kind === "plan" || action.kind === "start" || action.kind === "resources" ? scope : undefined,
-      (fly) => fly.external(g.id, constraints ? { ...action, requirements: constraints } : action, scope.id),
+      (fleet) =>
+        fleet.external(g.id, constraints ? { ...action, requirements: constraints } : action, scope.id),
     );
     if (this.grants.active(g.id).version !== g.version) throw Error("Permission changed");
     return result;
@@ -217,7 +202,7 @@ export class ProjectCompute {
     try {
       const revision = await this.run(
         selected,
-        (fly) => fly.sync(computer, request.id, request.pin, action.revision ?? undefined, current, tree),
+        (fleet) => fleet.sync(computer, request.id, request.pin, action.revision ?? undefined, current, tree),
         computer,
       );
       if (!current()) throw Error();
@@ -240,7 +225,7 @@ export class ProjectCompute {
     ) {
       // A missing lease or a failure in observation must not drop a
       // command receipt. The next status can refresh these counters.
-      const copy = await this.fly
+      const copy = await this.fleet
         .copyProgress(result.info.id, result.info.state === "starting" ? "install" : "capture")
         .catch(() => undefined);
       if (copy) return { ...result, copy };
@@ -329,7 +314,7 @@ export class ProjectCompute {
       const restricted = g && !g.personal;
       if (action.kind === "inventory") {
         if (g && !g.policy.permissions.includes("inspect")) throw Error();
-        const computers = (await this.fly.inventory()).filter((c) => canSee(c.id));
+        const computers = (await this.fleet.inventory()).filter((c) => canSee(c.id));
         if (!current()) throw Error();
         return { kind: "inventory", computers };
       }
@@ -353,9 +338,9 @@ export class ProjectCompute {
           return refused("This key already belongs to a different Working Tree.");
         if (prior && g?.personal && action.tree && action.revision == null)
           action.revision = prior.info.revision;
-        if (!prior?.approved && this.fly.attaching(action.computer))
+        if (!prior?.approved && this.fleet.attaching(action.computer))
           return refused("The selected Computer is attaching a Working Tree. Wait for it to finish.");
-        if (!prior && !(await this.fly.inventory()).some((c) => c.id === action.computer && c.available))
+        if (!prior && !(await this.fleet.inventory()).some((c) => c.id === action.computer && c.available))
           return refused("The named Computer is offline or unavailable. No other Computer was selected.");
       } else if ("id" in action) {
         const job = this.grants.jobs.read(action.id, true);
@@ -372,8 +357,8 @@ export class ProjectCompute {
         // Existing commands have an immutable provider receipt. Reading a
         // previous log must never switch the currently attached Sprite.
         action.kind === "exec" ? scope : undefined,
-        (fly) =>
-          command(fly, action, g, checkout, () => {
+        (fleet) =>
+          command(fleet, action, g, checkout, () => {
             submitted = true;
           }),
         computer,
@@ -397,15 +382,15 @@ export class ProjectCompute {
       if (this.changing || this.calls || this.mounting) throw Error("Computer busy");
       this.changing = true;
       try {
-        return await this.fly.owner(method, data);
+        return await this.fleet.owner(method, data);
       } finally {
         this.changing = false;
       }
     }
-    return this.run(undefined, (fly) => fly.owner(method, data));
+    return this.run(undefined, (fleet) => fleet.owner(method, data));
   }
   alarm() {
-    return this.run(undefined, (fly) => fly.alarm());
+    return this.run(undefined, (fleet) => fleet.alarm());
   }
   async person(raw: ProcessAction, project?: Scope) {
     const action = checked(raw);
@@ -415,11 +400,11 @@ export class ProjectCompute {
       if (action.kind === "plan" && action.tree != null && action.tree !== scope.id)
         throw Error("Conflicting Project");
     } else if (action.kind === "start") {
-      const id = await this.run(undefined, (fly) => fly.plannedTree(action.id));
+      const id = await this.run(undefined, (fleet) => fleet.plannedTree(action.id));
       if (!id || (project && project.id !== id)) throw Error("Unknown Process");
       scope = this.stored(id);
     }
-    return this.run(scope, (fly) => fly.person(action));
+    return this.run(scope, (fleet) => fleet.person(action, undefined, scope?.id));
   }
   // The Dispatcher supplies the Thread and its Project. Discovery cannot
   // grant a different tree or bypass a saved Files only selection.
@@ -437,7 +422,7 @@ export class ProjectCompute {
     if (!offered || !key || !id || id === "person" || tree !== scope.id) throw Error();
     const allowed = () => typeof computer === "string" && offered.includes(computer) && args.tree === tree;
     if (!lookup && !allowed()) throw Error();
-    const list = await this.fly.inventory();
+    const list = await this.fleet.inventory();
     const target = list.find((c) => c.id === computer);
     if (!lookup && (!target || (name === "weave_attach" && !target.available))) throw Error();
     const revision =
@@ -445,7 +430,7 @@ export class ProjectCompute {
       (name === "weave_attach"
         ? await this.run(
             scope,
-            (fly) => fly.currentRevision(tree),
+            (fleet) => fleet.currentRevision(tree),
             typeof computer === "string" ? computer : undefined,
           )
         : undefined);
@@ -507,7 +492,7 @@ export class ProjectCompute {
         r.computer !== computer ||
         !r.offered?.includes(computer) ||
         (args.tree != null && (r.tree !== scope.id || args.tree !== scope.id)) ||
-        !(await this.fly.inventory()).some((c) => c.id === computer && c.available)
+        !(await this.fleet.inventory()).some((c) => c.id === computer && c.available)
       )
         throw Error("Computer unavailable");
       target = computer;
@@ -532,9 +517,9 @@ export class ProjectCompute {
         scope = this.stored(job.info.tree);
         target = job.info.computer;
       } else if (name === "weave_api") {
-        scope = this.fly.scope;
+        scope = this.fleet.scope;
       }
     }
-    return this.run(name === "weave_api" ? undefined : scope, (fly) => fly.agent(id, request), target);
+    return this.run(name === "weave_api" ? undefined : scope, (fleet) => fleet.agent(id, request), target);
   }
 }

@@ -23,3 +23,6 @@ export function scratch(db: Database, installation: string) {
   if (!/^[a-f0-9-]{36}$/.test(id)) throw Error("Invalid private Computer directory");
   return id;
 }
+
+export type Scope = { id: string; name: string };
+export const personal: Scope = { id: "working", name: "Working Tree" };

@@ -28,7 +28,8 @@ import type { FileFailure, FileRequest, FileStream } from "../../durable/cloud/f
 import type { Base, Copies, Publication } from "../../durable/cloud/checkout.ts";
 import type { Store, Page, Part, Pending } from "../../durable/cloud/replica/store.ts";
 import { filesOnly, selection } from "../../durable/native/selection.ts";
-import { Fly, personal, type Scope } from "../../durable/cloud/fly.ts";
+import { ComputerFleet } from "../../durable/cloud/fleet.ts";
+import { personal, type Scope } from "../../durable/cloud/scope.ts";
 import { verifier } from "../../compute/processes/grants/index.ts";
 import { ownerAction } from "../../compute/processes/grants/ledger.ts";
 import type { CommandAction, CommandResult, ComputeAction } from "../../protocol/thread/v2.ts";
@@ -135,7 +136,7 @@ function compute(env: Partial<Live>) {
 }
 
 export class Compute extends DurableObject<Live> {
-  private fly: ProjectCompute;
+  private commands: ProjectCompute;
   private machines: Computers;
   async fetch(request: Request) {
     try {
@@ -161,10 +162,10 @@ export class Compute extends DurableObject<Live> {
     if (!env.COMPUTE || !env.MODEL_SEAL || !ctx.id.equals(env.COMPUTE.idFromName("personal")))
       throw Error("Unavailable");
     this.machines = new Computers(ctx, env.PUBLIC_URL);
-    this.fly = new ProjectCompute(
+    this.commands = new ProjectCompute(
       ctx.storage,
       (scope, grants) =>
-        new Fly(
+        new ComputerFleet(
           ctx.storage,
           (tree: string) => ({
             current: () => binding(env, tree).current(),
@@ -190,40 +191,40 @@ export class Compute extends DurableObject<Live> {
     );
   }
   manage(action: ComputeAction, project?: Scope, verifier?: string) {
-    return this.fly.manage(action, project, verifier);
+    return this.commands.manage(action, project, verifier);
   }
   access(fingerprint: string, redeemFor?: string) {
-    return this.fly.access(fingerprint, redeemFor);
+    return this.commands.access(fingerprint, redeemFor);
   }
   fileScope(who: FileIdentity, status: boolean) {
-    return this.fly.fileScope(who, status);
+    return this.commands.fileScope(who, status);
   }
   uploadDeadline(who: Permit) {
-    return this.fly.uploadDeadline(who);
+    return this.commands.uploadDeadline(who);
   }
   canPublish(who: Permit) {
-    return this.fly.canPublish(who);
+    return this.commands.canPublish(who);
   }
   worktreeCommand(scope: Scope, run: WorktreeCommand) {
-    return this.fly.worktreeCommand(scope, run);
+    return this.commands.worktreeCommand(scope, run);
   }
   command(action: CommandAction, project?: Scope, fingerprint?: string) {
-    return this.fly.command(action, project, fingerprint);
+    return this.commands.command(action, project, fingerprint);
   }
   external(fingerprint: string, action: unknown, project?: Scope) {
-    return this.fly.external(fingerprint, action, project);
+    return this.commands.external(fingerprint, action, project);
   }
   owner(method: string, data: unknown) {
-    return this.fly.owner(method, data);
+    return this.commands.owner(method, data);
   }
   person(action: ProcessAction, project?: CloudProject) {
-    return this.fly.person(action, project);
+    return this.commands.person(action, project);
   }
   agent(id: string, request: AgentRequest, project?: CloudProject) {
-    return this.fly.agent(id, request, project);
+    return this.commands.agent(id, request, project);
   }
   alarm() {
-    return this.fly.alarm();
+    return this.commands.alarm();
   }
 }
 

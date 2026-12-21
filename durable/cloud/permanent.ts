@@ -1,5 +1,6 @@
-// One permanent, private checkout per Computer and Project. No authority
+// One permanent, private checkout per Computer and Working Tree. No authority
 // over attached user folders, no Sprite dependency and no deletion on release.
+import { receipts } from "./ledger.ts";
 import { attachments } from "./attachments.ts";
 import { local, scratch } from "./scope.ts";
 import { Buffer } from "node:buffer";
@@ -58,23 +59,6 @@ export function permanentOptions(
         info.id,
       ])[1];
     });
-}
-
-// Receipts is a single-installation ledger. Prefix its private table and
-// trigger identifiers only. The pool, jobs, and staging tables stay shared.
-// These statements are static SQL from Receipts. Data only uses parameters.
-function receipts(db: Database, key: string): Database {
-  const prefix = "pc_" + digest(key).slice(0, 32) + "_";
-  const scope = (q: string) =>
-    q.replace(
-      /\b(host|preparation|computer|computer_source|forget_installation|leases|output|scrollback)\b/g,
-      prefix + "$1",
-    );
-  return {
-    exec: (q) => db.exec(scope(q)),
-    prepare: (q) => db.prepare(scope(q)),
-    transactionSync: db.transactionSync,
-  };
 }
 
 class Permanent extends MachineProvider {

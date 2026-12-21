@@ -92,16 +92,18 @@ export class ComputerPool {
     this.#computers.set(id, offer);
   }
 
-  // Only an already registered permanent Computer can supply a second
+  // Only an already registered Computer can supply a second
   // checkout. Never substitute the current checkout for a historical receipt.
   #offer(id: string, tree?: string | null) {
     const offer = this.#computers.get(id);
     if (!tree || !offer?.checkout) return offer;
     const provider = offer.checkout.tree(tree);
-    const { placement } = provider.inventory();
+    const { placement, exclusive } = provider.inventory();
+    const original = offer.provider.inventory();
     if (
       placement.computer.id !== id ||
-      placement.computer.lifetime !== "permanent" ||
+      digest(placement.computer) !== digest(original.placement.computer) ||
+      digest(exclusive) !== digest(original.exclusive) ||
       placement.tree !== tree
     )
       throw Error("Wrong Computer checkout");
@@ -301,7 +303,7 @@ export class ComputerPool {
             request,
             (request.computer
               ? [this.#offer(request.computer, request.tree)]
-              : [...this.#computers.values()]
+              : [...this.#computers.keys()].map((id) => this.#offer(id, request.tree))
             ).filter((offer): offer is Offer => !!offer && this.#queue.owns(offer.provider.inventory())),
             busy,
             this.#queue.remaining,

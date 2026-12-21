@@ -44,20 +44,31 @@ export function linux(tree: string, label: string, computer: string) {
     grants?: ComputeGrants,
     hosts: () => RegisteredComputer[] = () => [],
     permanentHead?: (tree: string) => Pick<Copies, "forLaunch">,
+    managedHead?: (tree: string) => Pick<Copies, "forLaunch">,
+    name: (id: string) => string = (id) => id,
   ) {
+    const managed = (checkout: string) => {
+      if (!valid()) return null;
+      if (checkout === tree) return { offer, placement, copies };
+      if (!managedHead) return null;
+      const selected = linux(checkout, name(checkout), computer);
+      return { ...selected, copies: managedHead(checkout) };
+    };
     const resources = (checkout = tree) => ({
       options: [
-        ...(checkout === tree && valid() ? offer.options : []),
-        ...permanentOptions(checkout, checkout === tree ? label : checkout, hosts()),
+        ...(managed(checkout)?.offer.options ?? []),
+        ...permanentOptions(checkout, checkout === tree ? label : name(checkout), hosts()),
       ],
-      defaults: offer.defaults,
+      defaults: managed(checkout)?.offer.defaults ?? offer.defaults,
     });
     // An automatic selection may only use the managed grant. A permanent
     // Computer requires its own concrete option and local-account approval.
     function route(id?: string, requested?: string | null) {
       const checkout = requested ?? tree;
-      if (!id || id === computer)
-        return checkout === tree && valid() ? { placement, grant, cost: runMicros, copies } : null;
+      if (!id || id === computer) {
+        const view = managed(checkout);
+        return view ? { placement: view.placement, grant, cost: runMicros, copies: view.copies } : null;
+      }
       const info = hosts().find((h) => !h.revoked && h.registration.id === id);
       if (!info || (!permanentHead && checkout !== tree)) return null;
       return {

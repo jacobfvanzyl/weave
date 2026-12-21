@@ -3,7 +3,7 @@
 import type { CommandAction, CommandResult, TreeAttachment } from "../../protocol/thread/v2.ts";
 import type { Database } from "../../compute/engine/database.ts";
 import { digest } from "../../compute/engine/proposal.ts";
-import type { Scope } from "./fly.ts";
+import type { Scope } from "./scope.ts";
 
 export type Mount = Extract<CommandAction, { kind: "attachments" | "attach" | "detach" }>;
 // Only between the Dispatcher or Pi and the Compute Durable Object.

@@ -221,6 +221,7 @@ export class Processes implements Context, Access {
     return this.#serial("plan-" + digest([caller, request.key]), async () => {
       const existing = this.store.prior(caller, action.key);
       if (existing) {
+        if (checkout && existing.info.tree !== checkout) throw Error(inaccessible);
         if (!existing.approved && this.now() - existing.info.createdAt > planLifetime)
           throw new ProcessRequestError(expired);
         if (caller.startsWith(clientPrefix) && !this.allowed(caller, existing)) throw Error(inaccessible);
@@ -256,6 +257,13 @@ export class Processes implements Context, Access {
             "Resource choice changed or unavailable. Review the current options.",
           );
         request = { ...request, ...selection(option) };
+      }
+      // A directory supplied by the authenticated transport is independent
+      // of the registration's first checkout. Apply it after hashing the
+      // original request so an accepted key survives an upgrade.
+      if (checkout) {
+        if (request.tree != null && request.tree !== checkout) throw Error(inaccessible);
+        request = { ...request, tree: checkout };
       }
       const resolved = await this.#options.select(caller, request);
       if (!resolved || (request.tree && resolved.tree !== request.tree)) throw Error(inaccessible);
@@ -518,7 +526,8 @@ export class Processes implements Context, Access {
       )
         throw Error(inaccessible);
     }
-    if (action.kind === "resources") return { kind: "resources", choices: await this.#resources(caller) };
+    if (action.kind === "resources")
+      return { kind: "resources", choices: await this.#resources(caller, origin.checkout) };
     if (action.kind === "plan") {
       const { key, tree, choice, expected, kind: _, ...args } = action;
       const request = {

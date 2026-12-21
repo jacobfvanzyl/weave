@@ -396,14 +396,22 @@ test("two Project plans share one Sprite and publish only to the original Projec
     f.run = () => started.resolve();
     await p.restart();
     await control(mac).action(run.action);
-    await started.promise;
+    const timer = setTimeout(() => started.reject(Error("Missing launch for " + run.project)), 12000);
+    try {
+      await started.promise;
+    } finally {
+      clearTimeout(timer);
+    }
     try {
       const attempt = await ipad.catalog({
         kind: "projectProcess",
         project: run === a ? b.project : a.project,
         action: { kind: "resources" },
       });
-      assert.equal(attempt.kind, "error");
+      // Inventory can be read without replacing the active Computer.
+      assert.ok(attempt.kind === "process" && attempt.result.kind === "resources", JSON.stringify(attempt));
+      assert.deepEqual(attempt.result.choices.options, []);
+      assert.equal(f.launches, run === a ? 1 : 2);
     } finally {
       f.release();
     }

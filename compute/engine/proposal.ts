@@ -12,7 +12,7 @@ export type Offer = Readonly<{
   price: Price & { monthlyLimitMicros?: number };
   // Cached control-plane observation. Must not probe or wake a Computer.
   online(): boolean;
-  // A permanent registration may own multiple private checkout directories.
+  // A Computer registration may own multiple private checkout directories.
   // Each one has its own receipt database, but shares the same queue and price.
   checkout?: {
     tree(tree: string): LeasedProvider;
