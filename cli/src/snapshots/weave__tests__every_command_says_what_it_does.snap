@@ -893,6 +893,7 @@ Usage: weave compute [OPTIONS] <COMMAND>
 
 Commands:
   list         Show named Computers, including managed ones, without waking them
+  direct       Use the independent local Compute registry. Try direct list or direct status ID
   exec         Run once on a named Computer. Example: weave compute exec macbook -- uname -sm
   attach       Synchronize a Working Tree to this Computer, without executing project code
   detach       Disconnect an idle Working Tree. Its files stay in Weave
@@ -942,6 +943,22 @@ Options:
   -h, --help
           Print help
 
+$ weave compute direct --help
+Use the independent local Compute registry. Try direct list or direct status ID
+
+Usage: weave compute direct [OPTIONS] <ARGS>...
+
+Arguments:
+  <ARGS>...
+          Standalone Compute arguments, passed literally
+
+Options:
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
 $ weave compute exec --help
 Run once on a named Computer. Example: weave compute exec macbook -- uname -sm
 
@@ -955,8 +972,14 @@ Arguments:
           Literal program and arguments after --. For shell syntax use -- sh -c '...'
 
 Options:
+      --here
+          Sync this folder with a Computer from direct list. Uses the local Compute registry
+
+      --continuous
+          Continue syncing while the program runs on a supported direct Computer
+
       --tree <TREE>
-          Working Tree ID from weave projects. Omit to use private Computer storage
+          Working Tree ID from weave trees ls. Omit to use private Computer storage
 
       --revision <REVISION>
           Require this exact published Working Tree revision

@@ -176,6 +176,12 @@ async fn read<T: serde::de::DeserializeOwned>(wire: &mut Carried) -> anyhow::Res
 // time and discard the connection on error, including a timeout.
 pub(super) struct Directory(Carried);
 
+struct DirectoryTarget {
+    via: Via,
+    stream: bool,
+    library: bool,
+}
+
 pub(super) enum FileSource {
     Stream(Via),
     Paged(Directory),
@@ -183,11 +189,11 @@ pub(super) enum FileSource {
 
 impl Directory {
     pub(super) async fn connect() -> anyhow::Result<Self> {
-        let (via, _) = Self::target().await?;
+        let DirectoryTarget { via, .. } = Self::target().await?;
         Self::open(&via).await
     }
 
-    async fn target() -> anyhow::Result<(Via, bool)> {
+    async fn target() -> anyhow::Result<DirectoryTarget> {
         let (api, via) = timeout(WAIT, connect()).await??;
         ensure!(
             api.hello().features.iter().any(|s| s == NATIVE_DIRECTORY),
@@ -198,14 +204,19 @@ impl Directory {
             .features
             .iter()
             .any(|s| s == weave_host_client::download::FEATURE);
+        let library = api.hello().features.iter().any(|f| f == "treeLibraryV1");
         api.shutdown().await;
-        Ok((via, stream))
+        Ok(DirectoryTarget {
+            via,
+            stream,
+            library,
+        })
     }
 
     // Preserve local Dispatcher precedence and verify the remote identity
     // before disclosing a path. Never fall back after a refused download.
     pub(super) async fn file_source() -> anyhow::Result<FileSource> {
-        let (via, stream) = Self::target().await?;
+        let DirectoryTarget { via, stream, .. } = Self::target().await?;
         if stream && matches!(via, Via::Paired { .. }) {
             Ok(FileSource::Stream(via))
         } else {
@@ -409,11 +420,9 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
                 Call::ThreadCreate { key, template } => {
                     // Negotiate on the same authenticated connection. Never
                     // downgrade a rejected creation or lose a retry receipt.
-                    let (api, via) = timeout(WAIT, connect()).await??;
-                    let supports = api.hello().features.iter().any(|f| f == "treeLibraryV1");
-                    api.shutdown().await;
-                    let mut directory = Directory::open(&via).await?;
-                    if supports {
+                    let target = Directory::target().await?;
+                    let mut directory = Directory::open(&target.via).await?;
+                    if target.library {
                         return super::library::thread_on(&mut directory, key, None, template)
                             .await;
                     }

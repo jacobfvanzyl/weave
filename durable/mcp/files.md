@@ -1,7 +1,7 @@
-# Work on a Project from T3 Code
+# Work on files from T3 Code
 
 [Link your client](README.md#connect-t3-code) once. On a personal link,
-call `weave_projects({})`, choose a Project ID, then call
+call `weave_projects({})`, choose a Working Tree ID, then call
 `weave_tree({project})`. Include the same `project` on every file call.
 For example, call
 `weave_read({project, base: head, path: "README.md"})` with the head you
@@ -15,7 +15,7 @@ commands](../../cloud/README.md#live-revisions-and-the-r2-archive) check
 or wait for the archive without granting the client bucket access.
 
 Call `weave_computers({})` without arguments. On every `weave_exec`, pass
-the Project ID as `tree` and the reviewed `head.revision` as `revision`.
+the same Working Tree ID as `tree` and the reviewed `head.revision` as `revision`.
 Weave brings that revision to the Computer before starting the command
 in the Working Tree root. Use relative paths. A personal link without
 `tree` runs on private Computer storage. `weave_attach` can prepare a
@@ -25,13 +25,30 @@ The caller's own checkout and a running shell do not receive live file
 updates through MCP. Check publication after the command exits, including
 on failure. Another Computer can then work from the published revision.
 
-## Run from a local Git worktree
+## Run directly from a directory
+
+With [standalone Compute](../../compute/README.md) and the directory adapter
+installed on the caller, check `compute list`. From the source directory,
+run `compute exec macbook --here -- make test` using a configured name.
+The equivalent Weave shortcut is `weave compute exec macbook --here -- make test`.
+The local adapter verifies the files on both sides, runs once and syncs
+changes back. Check `compute status ID` or `weave compute direct status ID`
+for the command result and the separate file receipt. This path uses
+the local Compute registration. The hosted OAuth connection grants no
+access to the caller's local filesystem or standalone registry.
+
+Use `weave trees make-available TREE .` and approve the preview to publish
+a snapshot to Weave. The older MCP tool name `weave_projects` and its
+`project` argument refer to Working Tree IDs, including ungrouped trees.
+Organizing a Project leaves each tree's ID and grant unchanged.
+
+## Run from a local Git worktree using the hosted link
 
 Use this for a build or test on a named Computer when the branch is
 checked out beside T3. The local machine needs Git, `weave` and the matching
 `weave-sync-engine` in the same bin directory. Use the existing personal
-MCP link. Each checkout has its own Project. A linked Git worktree with a
-separate root also gets its own Project.
+MCP link. Each checkout has its own hosted Working Tree. Linked Git worktrees with
+separate roots get distinct Working Trees.
 
 1. At the Git root, run `weave projects run . --origin https://YOUR-WEAVE-ORIGIN`
    using the trusted server origin without `/mcp`. If needed, use

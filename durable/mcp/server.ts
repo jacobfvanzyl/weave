@@ -28,7 +28,7 @@ export type Projects = () => { id: string; name: string }[];
 const project = z
   .string()
   .regex(/^(working|p-[0-9a-f]{20})$/)
-  .describe("Project ID from weave_projects. Use the same ID for every step of this task.");
+  .describe("Working Tree ID from weave_projects. Use the same ID for every step of this task.");
 const key = z
   .string()
   .min(1)
@@ -217,7 +217,7 @@ export function server(
   if (grant.personal && projects) {
     tool(
       "weave_projects",
-      "List Projects with PandoFS Working Trees without starting a Computer. Use the ID, never a display name. " +
+      "List PandoFS Working Trees without starting a Computer. Each projects entry refers to one tree. Use the ID, never a display name. " +
         guide.projects +
         " " +
         untrusted,

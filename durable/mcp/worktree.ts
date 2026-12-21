@@ -51,7 +51,7 @@ export function mayRun(grant: ComputeGrant) {
 
 export function runGuide(origin: string) {
   return (
-    "For a local Git checkout prefer weave_worktree_run. Select only an available Computer from weave_computers. Run `weave projects run . --origin " +
+    "For a local directory with a separately configured Compute adapter, use compute list then compute exec NAME --here -- PROGRAM [ARG...] on that machine. This hosted link cannot authorize the local adapter. For Git through this link use weave_worktree_run. Select only an available Computer from weave_computers. Run `weave projects run . --origin " +
     origin +
     "` at the checkout root (or use $HOME/.local/bin/weave). Call weave_worktree_run with its public request, computer and command. " +
     "Then run `weave projects run . --request REQUEST` there. This syncs the worktree, runs once and syncs published edits back, even on failure. " +

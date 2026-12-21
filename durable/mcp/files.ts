@@ -1,4 +1,4 @@
-// One file request names exactly one admitted Project. No caller,
+// One file request names exactly one admitted Working Tree. No caller,
 // repository, path prefix or device credential comes from a tool argument.
 import { z } from "zod";
 import type { ComputeGrant } from "../../protocol/thread/v2.ts";
@@ -7,7 +7,7 @@ const hex = z.string().regex(/^[a-f0-9]{64}$/);
 const base = z
   .strictObject({ revision: z.int().positive(), revisionId: hex })
   .describe("Copy the complete head from weave_tree or a successful save. Keep it fixed while paging.");
-const path = z.string().min(1).max(512).describe("Path relative to this Project's Working Tree.");
+const path = z.string().min(1).max(512).describe("Path relative to the selected Working Tree.");
 const cursor = z.string().min(1).max(4096).optional();
 const key = z
   .string()

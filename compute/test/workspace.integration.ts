@@ -392,5 +392,16 @@ test(
     assert.equal((await call("status", { id: command.info.id })).info.exitCode, 7);
     assert.equal(direct(7, ...args).info.id, command.info.id);
     assert.equal(read("result"), "one");
+    const noKey = spawnSync(weave!, ["compute", "--json", "exec", "desk", "--here", "--", "true"], {
+      cwd,
+      env: { ...env, WEAVE_COMPUTE_BIN: binary },
+      encoding: "utf8",
+      timeout: 18000,
+    });
+    assert.equal(noKey.status, 0, noKey.stderr);
+    const key = /Command key ([a-f0-9-]+)/.exec(noKey.stderr)?.[1];
+    assert.ok(key, "the owner needs the generated key even if the reply is lost");
+    const replay = direct(0, "exec", "desk", "--here", "--key", key, "--", "true");
+    assert.equal(replay.info.id, JSON.parse(noKey.stdout).info.id);
   },
 );

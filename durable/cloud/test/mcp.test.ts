@@ -2206,6 +2206,9 @@ test(
     assert.match(descriptions.get("weave_wait")!, /info\.published/);
     const menu = await call("weave_projects");
     assert.match(String(menu?.guidance), /project.*tree/);
+    assert.match(String(menu?.guidance), /Working Tree ID/);
+    assert.match(String(menu?.guidance), /ungrouped/);
+    assert.match(instructions, /compute exec NAME --here/);
     const project = (menu?.projects as { id: string }[])[0].id;
     const initial = await call("weave_tree", { project });
     assert.match(String(initial?.guidance), /weave_exec/);

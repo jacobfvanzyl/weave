@@ -1,6 +1,8 @@
 //! Paired Compute v1. Closing this client never sends a stop.
 use std::io::IsTerminal as _;
 use std::io::Write as _;
+use std::os::unix::process::CommandExt as _;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crate::commands::api::execute;
@@ -28,10 +30,22 @@ pub(super) enum Command {
     /// Show named Computers, including managed ones, without waking them.
     #[command(alias = "ls", alias = "inventory")]
     List,
+    /// Use the independent local Compute registry. Try direct list or direct status ID.
+    Direct {
+        /// Standalone Compute arguments, passed literally.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        args: Vec<String>,
+    },
     /// Run once on a named Computer. Example: weave compute exec macbook -- uname -sm
     Exec {
         computer: String,
-        /// Working Tree ID from weave projects. Omit to use private Computer storage.
+        /// Sync this folder with a Computer from direct list. Uses the local Compute registry.
+        #[arg(long, conflicts_with_all = ["tree", "wait_ms"])]
+        here: bool,
+        /// Continue syncing while the program runs on a supported direct Computer.
+        #[arg(long, requires = "here")]
+        continuous: bool,
+        /// Working Tree ID from weave trees ls. Omit to use private Computer storage.
         #[arg(long)]
         tree: Option<String>,
         /// Require this exact published Working Tree revision.
@@ -47,8 +61,8 @@ pub(super) enum Command {
         #[arg(long, conflicts_with = "wait_ms")]
         detach: bool,
         /// Reuse this key and identical arguments to recover a lost reply.
-        #[arg(long,default_value_t=fresh(),hide_default_value=true)]
-        key: String,
+        #[arg(long)]
+        key: Option<String>,
         /// Literal program and arguments after --. For shell syntax use -- sh -c '...'.
         #[arg(last=true,required=true,num_args=1..)]
         argv: Vec<String>,
@@ -209,11 +223,30 @@ pub(super) async fn status(id: String, json: bool) -> anyhow::Result<ExitCode> {
     show(request(Action::Status { id }).await?, json, false, false).await
 }
 
+// The registry is selected explicitly. Never let the checkout or PATH
+// substitute its own executable, or retry a direct command through a pairing.
+fn direct(json: bool, args: Vec<String>) -> anyhow::Result<ExitCode> {
+    let helper = match std::env::var_os("WEAVE_COMPUTE_BIN") {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe()?.with_file_name("compute"),
+    };
+    ensure!(
+        helper.is_absolute() && helper.is_file(),
+        "Direct Compute needs the compute executable beside weave or an absolute WEAVE_COMPUTE_BIN path."
+    );
+    let mut command = std::process::Command::new(helper);
+    if json {
+        command.arg("--json");
+    }
+    Err(command.args(args).exec()).context("starting standalone Compute")
+}
+
 pub(super) async fn run(cmd: Command, json: bool) -> anyhow::Result<ExitCode> {
     let mut result = false;
     let mut stream = false;
     let action = match cmd {
         Command::List => Action::Inventory {},
+        Command::Direct { args } => return direct(json, args),
         Command::Attach {
             computer,
             tree,
@@ -238,6 +271,8 @@ pub(super) async fn run(cmd: Command, json: bool) -> anyhow::Result<ExitCode> {
         Command::Commands { computer, before } => Action::Commands { computer, before },
         Command::Exec {
             computer,
+            here,
+            continuous,
             tree,
             revision,
             pty,
@@ -246,6 +281,26 @@ pub(super) async fn run(cmd: Command, json: bool) -> anyhow::Result<ExitCode> {
             key,
             argv,
         } => {
+            if here {
+                // Let the standalone client generate and print its own retry
+                // key before dispatch when the caller supplied none.
+                let mut args = vec!["exec".into(), computer, "--here".into()];
+                if let Some(key) = key {
+                    args.extend(["--key".into(), key]);
+                }
+                for (enabled, flag) in [
+                    (pty, "--pty"),
+                    (detach, "--detach"),
+                    (continuous, "--continuous"),
+                ] {
+                    if enabled {
+                        args.push(flag.into());
+                    }
+                }
+                args.push("--".into());
+                args.extend(argv);
+                return direct(json, args);
+            }
             result = true;
             stream = true;
             Action::Exec {
@@ -254,7 +309,7 @@ pub(super) async fn run(cmd: Command, json: bool) -> anyhow::Result<ExitCode> {
                 revision,
                 command: shell(&argv),
                 pty: Some(pty),
-                key: Some(key),
+                key: Some(key.unwrap_or_else(fresh)),
                 wait_ms: if detach { Some(0) } else { wait_ms },
             }
         }

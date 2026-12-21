@@ -1,4 +1,4 @@
-// Only describe tools this connection can discover. Project names, paths,
+// Only describe tools this connection can discover. Names, paths,
 // file contents and command output must never become server instructions.
 import type { ComputeGrant } from "../../protocol/thread/v2.ts";
 
@@ -21,10 +21,10 @@ export function guidance(
 
   const selection = personal
     ? sentences(
-        projects && "Choose a Project ID from weave_projects.",
+        projects && "Choose a Working Tree ID from weave_projects. This legacy listing includes ungrouped trees. A Project group cannot select files.",
         files && "Pass it as project on every file call.",
         launch &&
-          "Pass the same ID as tree on every weave_exec for that Project. Omit tree only for private, unsynced Computer storage.",
+          "Pass the same ID as tree on every weave_exec for that checkout. Omit tree only for private, unsynced Computer storage.",
       )
     : "This connection uses one granted Working Tree. Omit project and tree.";
   const revision = files
@@ -53,12 +53,12 @@ export function guidance(
   );
   const example =
     personal && projects && read && edit && inspect && run
-      ? "Example if both Computers are available. For Project P, call weave_tree({project:P}) and weave_edit with project=P and base=head. Test with weave_exec({computer:'fly-sprite',tree:P,revision:saved.head.revision,command:'make test',key:K1}). Follow the ID with weave_wait. After success, verify info.published is still the current head.revision, then build with weave_exec({computer:'macbook',tree:P,revision:info.published,command:'make build',key:K2}). Use fresh keys for distinct operations."
+      ? "Example if both Computers are available. For Working Tree P, call weave_tree({project:P}) and weave_edit with project=P and base=head. Test with weave_exec({computer:'fly-sprite',tree:P,revision:saved.head.revision,command:'make test',key:K1}). Follow the ID with weave_wait. After success, verify info.published is still the current head.revision, then build with weave_exec({computer:'macbook',tree:P,revision:info.published,command:'make build',key:K2}). Use fresh keys for distinct operations."
       : "";
   return {
     instructions: sentences(
       (files || launch) &&
-        "Project files live in a PandoFS Working Tree in Weave. The caller's local directory, including a VPS clone, is separate until imported or synced.",
+        "PandoFS hosts Working Trees independently of their optional Projects. The caller's local directory, including a VPS clone, is separate until imported or synced.",
       (files || launch) && selection,
       files && "Call weave_tree for the published head. File tools work without starting a Computer.",
       edit && "File saves publish directly to the shared tree.",
@@ -77,7 +77,7 @@ export function guidance(
       useFiles,
       launch &&
         (personal
-          ? "For weave_exec use this Project ID as tree."
+          ? "For weave_exec use this Working Tree ID as tree."
           : "weave_exec uses this granted Working Tree."),
       launch && revision,
     ),
