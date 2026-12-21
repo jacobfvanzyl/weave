@@ -29,7 +29,7 @@ if [[ ${1:-} == --direct ]]; then
   cargo build --locked --manifest-path "$manifest" --target-dir "$PWD/target" --bin pandofs-attach
   jq '.include=["../direct/*.ts"]' dist/tsconfig.json >dist/direct.json
   ../durable/node_modules/.bin/tsc -p dist/direct.json
-  ../durable/node_modules/.bin/esbuild direct/index.ts direct/*.test.ts --bundle --platform=node --format=esm \
+  ../durable/node_modules/.bin/esbuild direct/index.ts direct/*.test.ts direct/hosted.fixture.ts --bundle --platform=node --format=esm \
     --tsconfig=dist/direct.json --outdir=dist/direct --out-extension:.js=.mjs
   PANDOFS_ATTACH="$PWD/target/debug/pandofs-attach" node --test dist/direct/*.test.mjs
   npm run build --prefix ../compute

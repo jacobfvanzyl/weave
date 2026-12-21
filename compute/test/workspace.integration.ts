@@ -24,7 +24,7 @@ const workspace = {
   options: { binary: process.env.PANDOFS_ATTACH!, trustedLocal: true },
 };
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, authority?: string) {
   const base = realpathSync(mkdtempSync("/tmp/direct-"));
   const cwd = join(base, "folder"),
     home = join(base, "control");
@@ -44,7 +44,10 @@ async function setup(t: TestContext) {
   };
   writeFileSync(
     join(home, "config.json"),
-    JSON.stringify({ computers: [{ kind: "local", id: "desk" }], workspace }),
+    JSON.stringify({
+      computers: [{ kind: "local", id: "desk" }],
+      workspace: { ...workspace, options: { ...workspace.options, authority } },
+    }),
     { mode: 0o600 },
   );
   let close = await start();
@@ -119,6 +122,45 @@ test("CLI, daemon restart and independent MCP caller agree on failure and the re
   }
   assert.equal(cli(0, "status", first.info.id).files.executionMs, first.files.executionMs);
   console.log("Synthetic directory timings", JSON.stringify([first, second, third].map((x) => x.files)));
+});
+test("a CLI command on a hosted revision publishes once and an MCP command reads its exact result", async (t) => {
+  const { cli, home, call, write, read } = await setup(t, resolve(workspace.module, "../hosted.fixture.mjs"));
+  write("source", "local");
+  const original = JSON.parse(readFileSync(join(home, "fixture-pin"), "utf8"));
+  const args = [
+    "exec",
+    "desk",
+    "--tree",
+    original.tree,
+    "--revision",
+    String(original.revision),
+    "--revision-id",
+    original.revisionId,
+    "--key",
+    "hosted-write",
+    "--script",
+    'test "$(cat source)" = before || exit 99; printf after > source; exit 7',
+  ];
+  const result = cli(7, ...args);
+  assert.equal(result.info.revision, original.revision);
+  assert.equal(result.info.tree, original.tree);
+  assert.equal(result.info.published, 2);
+  assert.equal(result.files.published.revision, 2);
+  assert.equal(result.files.state, "applied");
+  for (const field of ["readyMs", "executionMs", "returnMs", "publicationMs"])
+    assert.ok(Number.isSafeInteger(result.files[field]) && result.files[field] >= 0);
+  assert.equal(cli(7, ...args).info.id, result.info.id);
+  const next = await call("exec", {
+    computer: "desk",
+    key: "hosted-read",
+    hosted: { tree: original.tree, ...result.files.published },
+    script: 'test "$(cat source)" = after',
+  });
+  const seen = cli(0, "follow", next.info.id);
+  assert.equal(seen.info.revision, 2);
+  assert.equal(seen.files.state, "unchanged");
+  assert.deepEqual(seen.files.published, result.files.published);
+  assert.equal(read("source"), "local");
 });
 test("continuous opt-in observes a local save before command exit and returns a new file", async (t) => {
   const { cli, call, write, read } = await setup(t);
