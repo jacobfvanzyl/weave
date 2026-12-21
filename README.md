@@ -9,7 +9,7 @@ and keeps your Projects. A Bot is a named Thread.
 - Open **Home** to see what needs you, pin work or resume a conversation.
   Choose a question or approval to check the original request in its Thread.
   A Thread can have no Session, and a command can keep running when you close its view.
-- Use **⌘K** to find Threads, commands, Projects, Sessions and local note titles.
+- Use **⌘K** to find Threads, commands, Working Trees, Projects, Sessions and local note titles.
   Try `type:thread is:waiting` or `type:command is:running`. Type `>wt` to start a
   worktree, `>ns` to start a Session or `>vd` to open a Virtual Desktop on a
   supported Mac. Press Return to choose.
@@ -56,14 +56,14 @@ stops it everywhere and keeps history readable.
 
 Open **Home → Computers** on either device. Choose the Computer by name.
 Leave **Computer only** selected for a command like `uname -sm`. Choose a
-Project's Working Tree to work on its files. **Run** attaches the tree on
+Working Tree to work on its files. **Run** attaches the tree on
 demand. **Interactive Terminal** gives the command a PTY. Open the same
 command under **Recent commands** to follow it from another device.
 
 ```sh
 weave compute list
 weave compute exec macbook -- uname -sm
-weave compute exec homelab --tree "$project" -- make test
+weave compute exec homelab --tree "$tree" -- make test
 weave compute commands
 ```
 
@@ -74,6 +74,14 @@ you reviewed, even after the Thread moves. See [Compute](protocol/api/README.md#
 for attachments, command IDs, output and stop. [Computer registration](durable/cloud/registered.md)
 makes a Mac or Linux account available alongside a private Sprite.
 Host pairing and folder sync grant no execution rights.
+
+For a checkout on another machine, the [standalone Compute CLI and MCP](compute/README.md)
+can run a command without a Weave account. Configure a Computer and the
+[optional directory adapter](pandofs/direct/README.md) once, then run
+`compute exec macbook --here -- make test` at the checkout root. The
+Computer gets a verified copy and the caller gets any edits back. Direct
+sync leaves the hosted library alone. To use this registry from Weave,
+run `weave compute direct list` or `weave compute exec macbook --here -- make test`.
 
 For an interactive reply, try “Show the change from 12 minutes to 8 as a
 Visual with a button to switch units.” Then ask to revise the second value
@@ -170,11 +178,13 @@ inherited environment and sets `PATH=/usr/bin:/bin` and `PWD`.
 
 ## Use the personal cloud installation
 
-Already paired? Open **Home → Projects & files → New Project**. Choose a
+Already paired? Open **Home → Projects & files → New Working Tree**. Choose a
 [Mac folder](cloud/README.md#import-a-mac-folder) or a [GitHub repository](cloud/README.md#github-import-and-git),
-review the files, then choose **New Thread** in that Project. A folder import
+review the files, then choose **New Thread** in that tree. A folder import
 is a one-time copy. Turn on [Folder sync](cloud/README.md#sync-a-mac-folder)
-to keep working in the same directory on your Mac.
+to keep working in the same directory on your Mac. [Projects](cloud/README.md#cloud-projects)
+optionally group Working Trees. A Thread with no selection gets its own
+Working Tree on the first file write.
 
 See [Cloudflare setup and recovery](cloud/README.md) for pairing, private
 Working Trees, a reusable Fly Sprite and the separate inference gate. Each
@@ -190,7 +200,7 @@ for the model grant and device pairings.
 To work from T3 Code, [connect Weave over MCP](durable/mcp/README.md).
 On a trusted link, [publish a Git worktree](durable/mcp/files.md#publish-a-local-git-worktree)
 from the machine with your clone and test that revision on a named Computer.
-A [Project grant](durable/mcp/files.md) can allow file access alone, or
+A [scoped grant](durable/mcp/files.md) can allow file access alone, or
 let the same client propose commands on a Sprite and a registered Mac.
 
 ## Rehearse the cloud pilot locally

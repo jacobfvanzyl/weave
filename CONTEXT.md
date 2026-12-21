@@ -137,7 +137,7 @@ _Avoid_: relay, gateway, proxy, cloud
 ### Projects, Sessions and Blocks
 
 **Project**:
-A named piece of the person's work, kept by the Dispatcher, with at most one location on each of their Hosts: a repository there, or a directory outside one.
+A named grouping of zero or more Working Trees. The Dispatcher keeps the grouping. A tree can be ungrouped. A Project gives no file or execution access. The separate Host catalog still maps a Project to at most one location on each Host.
 _Avoid_: workspace, space, repo
 
 **Session**:
@@ -226,8 +226,11 @@ _Avoid_: checkout, sandbox, workspace
 ### Working Trees and compute
 
 **Working Tree**:
-The person's project files with an identity and revision history independent of any Computer, Thread, Session or Git worktree.
+Files kept in Weave with an identity and revision history independent of their name, Project, Computer, Thread, Session or Git worktree. Multiple Threads can use the same tree. A fork starts an independent history from an exact revision.
 _Avoid_: checkout, mount, worktree
+
+**Directory attachment**:
+An authorized association between a source folder and an isolated folder on a Computer. It can synchronize before and after a command or continuously during it. A direct attachment can exist without a hosted Working Tree.
 
 **Replica**:
 A Computer's local copy of a Working Tree, with its own synchronization progress and possible unpublished changes.
@@ -248,10 +251,10 @@ _Avoid_: Environment
 A reservation of a Computer for work. Releasing one leaves other leases intact.
 
 **Compute**:
-The shared way to run, observe and stop commands on a named Computer.
+The standalone service for running, observing and stopping commands on a named Computer. Weave embeds it and applies the person's grants, approvals and spending policy.
 
 **Command**:
-One execution on a Computer, with an optional Working Tree and a durable ID. Its status, output and stop controls survive disconnection. The implementation calls its private record a Process.
+One execution on a Computer, with a durable ID and optionally a directory or a pinned Working Tree. Its status, output and stop controls survive disconnection. File delivery has a separate result. The implementation calls its private record a Process.
 
 **Terminal**:
 A command running with a pseudo-terminal. Its Terminal Block displays the screen and sends input while the command keeps its state between views.

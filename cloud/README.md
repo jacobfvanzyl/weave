@@ -6,8 +6,8 @@ dedicated ChatGPT grant. The Mac CLI, Mac app and iPad app use their usual
 signed connections. They do not need a Host to keep a Thread alive. Pairing a
 device replaces its current Dispatcher and does not migrate previous work.
 
-**Already paired?** Open **Home → Projects & files → New Project**.
-Enter a name, select a source and choose **Create Project**.
+**Already paired?** Open **Home → Projects & files → New Working Tree**.
+Enter a name, select a source and choose **Create Working Tree**.
 
 * On the Mac, select **Mac folder** and [review the local files](#import-a-mac-folder).
   Choose [**Set up sync**](#sync-a-mac-folder) after import if you also want
@@ -15,10 +15,10 @@ Enter a name, select a source and choose **Create Project**.
 * On either device, select **GitHub repository** to [review a branch](#github-import-and-git).
   Public repositories work without a login. Private access and pushes
   require an owner grant for that repository.
-* **Empty Working Tree** starts a blank Project. You can import later.
+* **Empty Working Tree** starts with no files. You can import later.
 
 Open **Files** to check the result and **New Thread** to start work in that
-Project. The original Working Tree and its Threads remain available.
+tree. The original Working Tree and its Threads remain available.
 A [command](#using-the-computer) publishes when it finishes. Wait for that
 revision before changing the same files elsewhere.
 
@@ -77,19 +77,44 @@ inference policy without opening a Thread or refreshing OAuth.
 
 ## Cloud Projects
 
-Open **Home → Projects & files → New Project**. Choose **New Thread** in
-the Project or select it in the Thread picker. Opening that Thread from a
-second device keeps its original Project, including pending approvals.
-Use **Files** to edit directly in private storage. Use **Run command** to
-select a Computer with that Project already chosen.
+**Home → Projects & files** lists every Working Tree, including those
+under **No Project**. Use **New Project** to create an optional group.
+Open a Working Tree to read or edit **Files**, **Run command** or start
+a **New Thread** on either device. Select that tree in another Thread to
+share it. A new Thread with no selected tree gets a private reservation.
+Reading it shows an empty directory. The first file write initializes the
+tree once and adds it to the library.
+
+**Rename** and **Move** change the catalog only. Removing a Project leaves
+its trees in **No Project**. Closing a Thread retains its files. **Fork**
+takes an exact source revision and starts an independent tree. Neither
+membership nor a shared name grants access. Pending approvals keep their
+original targets when a Thread changes trees.
 
 ```sh
-project=$(weave projects create Fieldwork --key fieldwork-1 | jq -er .project.id)
-weave projects
-weave tree --project "$project" ls
-weave thread create --project "$project"
-weave compute exec macbook --tree "$project" -- ls
+group=$(weave trees create-project Studio --key studio-1 | jq -er .project.id)
+tree=$(weave trees create Fieldwork --project "$group" --key fieldwork-1 | jq -er .tree.id)
+weave trees
+weave trees head "$tree"
+weave tree --tree "$tree" ls
+weave thread create --tree "$tree"
+weave compute exec macbook --tree "$tree" -- make test
 ```
+
+Omit `--project` on `weave trees create` for an ungrouped tree.
+Use `weave trees fork SOURCE NAME --revision N --revision-id ID` for
+a copy and `weave trees move TREE --ungroup --expected VERSION` to
+remove membership. Get the metadata version from `weave trees`. It changes
+independently of the file revision from `weave trees head`. After an
+interrupted request reuse its key with the original arguments.
+
+`working` is the original Working Tree. A named tree keeps its `p-` ID,
+including those previously called Projects. Group IDs start with `g-`.
+For compatibility, the old `weave projects` commands, existing MCP grants,
+owner scripts and Git controls still use the tree ID in a field named
+`project`. Use `weave trees` to manage groups and fresh names. In the older
+examples below, set `project="$tree"` for a named tree. Never use a group
+ID as a file or command target.
 
 When this Mac is paired with the cloud and its Host belongs to another
 Dispatcher, `weave projects` follows the device pairing, just like
@@ -103,12 +128,12 @@ A local Dispatcher socket takes precedence. With no local socket and no
 device pairing, the CLI lists the joined Host's Projects. A development
 `WEAVE_DISPATCHER_DIR` disables both remote choices and the personal cache.
 
-Omitting the ID keeps the original Working Tree. The original repository
+File commands without an ID address the original Working Tree. The original repository
 still uses the flat bucket keys. Each new repository uses a separate prefix
 under `weave-projects/`, with its own history and upload receipts.
-The Dispatcher holds names and Thread bindings. Include the Project ID
+The Dispatcher holds names and Thread bindings. Include the Working Tree ID
 when checking or exporting a named tree. A backup of the original tree
-does **not** include named Projects.
+excludes the named Working Trees.
 
 ```sh
 # In cloud/
@@ -117,10 +142,10 @@ npm run owner -- --project "$project" tree-backup "$new_directory"
 ```
 
 Use `--tree "$project"` with the independent reader for that copy. Retain
-the IDs from `weave api call project.list --args '{}'` with your recovery
+the IDs from `weave trees` with your recovery
 records. That inventory contains private names.
 
-The reusable Sprite has a separate checkout directory for each Project.
+The reusable Sprite has a separate checkout directory for each Working Tree.
 One grant and one monthly spend limit cover them all. A running lease,
 unpublished changes or uncertain cleanup prevent switching. Review the
 original command before trying again. Commands on the same machine share
@@ -152,7 +177,7 @@ advancing the archive marker. A Working Tree can have a newer revision
 than its independent backup. Reads never switch to an older head. An
 uncached object can still require R2.
 
-Use the owner terminal in `cloud/` to check one Project. Omit
+Use the owner terminal in `cloud/` to check one Working Tree. Omit
 `--project "$project"` for the original Working Tree.
 
 ```sh
@@ -171,7 +196,7 @@ command is safe to repeat, though a new invocation selects a new target.
 Before an export or a change of writer, pause all writers to this tree
 and run `npm run --silent owner -- --project "$project" tree-drain`.
 This also flushes uncommitted staging. Check for zero pending objects and
-matching heads. Repeat for every Project and the original tree before
+matching heads. Repeat for every named tree and the original tree before
 changing the installation's storage writer. Keep the existing Worker and
 Durable Object identities. An older R2-only Worker cannot see a queued
 revision. Even after draining, a second writer can fork the two histories.
@@ -201,7 +226,7 @@ A brand new object with no independent anchor can still accept a
 consistent older copy.
 
 Open **Projects & files** from Home or search for it with ⌘K. Choose a
-Project and **Files**, or open the original Working Tree. The Mac and
+Working Tree and open **Files**. The Mac and
 iPad can edit UTF-8 text up to 256 KiB per file. A failed save retains the
 draft in the open window. Retry the identical operation if the reply was
 lost. A conflict offers a separate copy or explicit reload.
@@ -233,7 +258,7 @@ weave tree read assets/archive.bin --revision "$revision" > archive.bin.part &&
 ```
 
 The signed directory advertises `workingTreeDownloadV1` for both the
-original `working` tree and named Projects. A download uses one binary GET at `/tree/file` on the
+original `working` tree and named Working Trees. A download uses one binary GET at `/tree/file` on the
 paired origin. Each request signs the path, revision, range and ETag with
 the paired device key. A proof works once and needs a device clock within
 one minute of the Worker. After an interruption the native clients can
@@ -251,17 +276,17 @@ are a path policy. They cannot detect a secret in a normal source file.
 
 ### Import a Mac folder
 
-In a named Project, choose **Import folder → Choose folder**. Pick a
+In a named tree, choose **Make available in Weave → Choose folder**. Pick a
 normal folder or the root of a Git checkout. The preview reads local files
-and compares them with the Project's current revision. Check additions,
+and compares them with the tree's current revision. Check additions,
 replacements, exclusions and everything that stays in place. **Import files**
 publishes one revision. Use **Files** to review it on either device.
 
 ```sh
 folder=/absolute/path/to/project
-weave projects import "$project" "$folder"
+weave trees make-available "$tree" "$folder"
 # Read the preview, then paste its approval in place of REVIEW.
-weave projects import "$project" "$folder" --approve REVIEW
+weave trees make-available "$tree" "$folder" --approve REVIEW
 ```
 
 Git selections use tracked bytes as they are on disk, including edits.
@@ -273,19 +298,26 @@ approving. Symbolic links and hard links in the selection are unsupported.
 
 The preview and transfer receipts are private to the paired Mac. No
 local contents are sent before approval. Import never writes to the
-source folder. An active sync attachment will apply Project changes
+source folder. An active sync attachment will apply Working Tree changes
 to its own folder, including changes from imports.
-Missing local files never delete Project files. An interrupted upload
+Missing local files never delete Working Tree files. An interrupted upload
 can use the same approval, even after a restart. An edit to the source
 or destination before publication requires a new preview. Importing
-a folder is a one-time copy and does not transfer Git metadata.
+a folder is a one-time copy and leaves Git metadata on the Mac.
+
+Use the same `COMPUTE_HOME` for the standalone controller and the paired
+CLI. If that folder has an outstanding command result, complete
+`compute resume ID` before handoff. Review any conflicts on the original
+machine. Once the publication is confirmed, Pi can use the hosted files
+with the source and build Computers offline. [Direct synchronization](../pandofs/direct/README.md)
+remains available separately.
 
 ### Sync a Mac folder
 
 Open **Set up sync → Preview imported folder** after importing. You can
-also open **Folder sync → Choose folder** in a named Project. Choose the
+also open **Folder sync → Choose folder** in a named tree. Choose the
 matching checkout or a new empty directory. An empty folder downloads the
-Project. If the Project has moved since the import, an exact match with the
+Working Tree. If the tree has advanced since the import, an exact match with the
 receipt lets Weave reconcile the newer edits. Otherwise match the original
 untracked setting, import first or choose a fresh directory.
 
@@ -311,7 +343,7 @@ Open **Folder sync** for the last verified pass, pending work and conflicts.
 Pause before large local changes. A request already in flight can finish.
 Retry a lost reply to check the original publication. To resolve a conflict,
 compare the exact versions, save a separate copy if you want both and choose
-the Mac or Project version. Choosing an absent version deletes the file.
+the Mac or Working Tree version. Choosing an absent version deletes the file.
 Stop the editor before preserving a displaced save. Detach retains local
 files and recovery state. Reattach by its original ID to reconcile offline
 edits. Do not delete the state folder to clear a conflict.
@@ -338,27 +370,27 @@ attachment made with the previous key.
 
 ### GitHub import and Git
 
-Choose **New Project → GitHub repository** or **Import GitHub** in a
-Project. Use `owner/name` and an optional branch. The preview reads
+Choose **New Working Tree → GitHub repository** or **Import GitHub** in a
+named tree. Use `owner/name` and an optional branch. The preview reads
 repository and tree metadata. Review the branch, exact commit, exclusions
 and changes before confirming. The service verifies the selected Git
 blobs and publishes the files together. A branch that moves during
 import needs a fresh review. You can close either client and reopen
 **Git → Inspect pending review** to continue a staged operation.
 
-If the Project contains your Mac checkout, select **Keep the current
+If the Working Tree contains your Mac checkout, select **Keep the current
 files**. This links the remote commit as a baseline without overwriting
 your edits. Absent files appear as local deletions. Review these
 carefully, especially after a partial checkout. If an existing local
 branch has the remote's name, the preview gives the name under which
-Weave will retain its old tip. A linked Project can check out a different
+Weave will retain its old tip. A linked tree can check out a different
 remote branch from the same repository into a clean Working Tree.
 
 **Git** shows changes, file diffs, local branches and unpublished commits.
 Set your name and email on the first local commit. A commit records all
 changes at the reviewed Working Tree revision. A file save or a commit
 does not update GitHub. Local branches and commit metadata live in
-the Project's Durable Object. File bytes come from retained PandoFS
+the tree's Durable Object. File bytes come from retained PandoFS
 selections. An R2 file backup alone cannot restore unpublished Git refs.
 
 **New branch** carries edits to the new branch. Switch branches with a
@@ -394,7 +426,7 @@ preparation after checking for a completed publication.
 Public imports can use anonymous GitHub access. Private repositories
 and pushes use a separate repository grant. In the owner terminal,
 obtain a dedicated fine-grained token for one repository with Contents
-read, or read and write for a Project that can push. Use the least
+read, or read and write for a Working Tree that can push. Use the least
 access required. Do not use a machine login, place a token in a command
 argument or paste it into a Thread. From `cloud/`, using a protected
 single-token file outside all shared directories, run
@@ -407,7 +439,7 @@ npm run owner -- --project "$project" github-revoke owner/repository
 
 Use `write` instead of `read` only for push access. The broker restricts
 calls to the named repository and checks its numeric identity. Sealing
-binds the grant to the Project and permission generation. Revocation
+binds the grant to the tree and permission generation. Revocation
 removes its use in Weave. Revoke the token on GitHub separately to
 invalidate it everywhere. No token goes to a paired page, agent, Sprite
 or Working Tree. Push approvals govern the built-in Git operations.
@@ -535,11 +567,11 @@ The optional [hosted MCP endpoint](../durable/mcp/README.md) lets a
 trusted client such as T3 Code use Compute without a Weave installation.
 On a paired Mac or iPad use **Home → Linked clients** to review the
 browser code. A personal link gives every session on that connection
-access to all current and future Projects and Computers until unlinked.
+access to all current and future Working Trees and Computers until unlinked.
 File changes publish immediately and ordinary commands run without review.
-Personal shells run with the OS account's permissions outside the Project too.
+Personal shells run with the OS account's permissions outside the Working Tree too.
 Use a [scoped grant](../durable/mcp/README.md#scoped-access) for a single
-Project, limited [file access](../durable/mcp/files.md) or command review.
+Working Tree, limited [file access](../durable/mcp/files.md) or command review.
 Existing connections retain their grants. Find pending requests on Home.
 Review or unlink a client without waking a Computer. The private
 Dispatcher and Process bindings stay internal. Omit `COMPUTE_MCP` to
@@ -562,7 +594,7 @@ receipt do not. After an interruption keep the checkout, private sibling
 directory and helper state together. Resume the same request.
 
 On a compatible connection, the Dispatcher authorizes a
-[direct transfer to the Project Tree](../pandofs/README.md#packed-worktree-transfers).
+[direct transfer to the hosted tree](../pandofs/README.md#packed-worktree-transfers).
 The helper renews its two-minute upload lease automatically while the
 authorization remains valid. Six pages can make progress independently.
 A lease never authorizes a read, publication or command. Unlinking a client
@@ -684,7 +716,7 @@ weave compute status "$id"
 ```
 
 With no tree selected, commands use a separate private directory on the
-Computer. These files do not sync. For Project work, `--tree` automatically
+Computer. These files do not sync. For a hosted Working Tree, `--tree` automatically
 attaches and checks the replica before launch. Use `weave compute detach`
 to remove an idle attachment. Local caches may remain. Read the [command
 reference](../protocol/api/README.md#compute) for exact retries and controls.
@@ -731,11 +763,11 @@ grants still use small snapshots.
 
 For Pi, narrow searches to a subtree with at most 4,096 files and 32 MiB
 of input. Globs and subtree moves can examine up to 16,384 descendants.
-These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/1794ac391fbc04495bda0f559bfd598a05c39b8d/docs/service/private.md).
+These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/4803f8078c627e31f084166a0c05a96ed03095e6/docs/service/private.md).
 For a broader search you can approve a shell on the Computer.
 
 Budget for retained history as well as the current tree. This [storage
-format](https://github.com/jacobfvanzyl/pandofs/blob/1794ac391fbc04495bda0f559bfd598a05c39b8d/docs/service/private.md)
+format](https://github.com/jacobfvanzyl/pandofs/blob/4803f8078c627e31f084166a0c05a96ed03095e6/docs/service/private.md)
 retains at most 16,384 revisions including genesis. Plan a verified export
 and migration before reaching that limit. The online audit has its own
 bounds including 9,000 verification reads and 512 MiB of distinct file
