@@ -358,6 +358,9 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
         } => {
             use weave_host_client::project::folder::worktree;
             let result = match (origin, request) {
+                (Some(origin), None) if matches!(progress, progress::Mode::Json) => {
+                    worktree::prepare_with_progress(&folder, &origin, progress.sink()).await?
+                }
                 (Some(origin), None) => worktree::prepare(&folder, &origin).await?,
                 (None, Some(request)) => {
                     worktree::publish(&folder, &request, progress.sink()).await?

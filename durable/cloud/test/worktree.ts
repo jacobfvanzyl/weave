@@ -258,6 +258,21 @@ export async function gitWorktree(t: TestContext, origin: string) {
   };
   const prepare = (cwd = root) => helper(cwd, "--origin", origin);
   const publish = (request: string, cwd = root) => helper(cwd, "--request", request);
+  const inspected = async (full = false) => {
+    const { stdout, stderr } = await run(
+      process.env.WEAVE_TEST_TREE_CLI!,
+      ["projects", "publish", ".", "--origin", origin, "--progress", "json"],
+      {
+        cwd: root,
+        env: full ? { ...env, WEAVE_FULL_SCAN: "1" } : env,
+        timeout: 60_000,
+      },
+    );
+    const event = JSON.parse(stderr);
+    assert.equal(event.phase, "scan");
+    assert.doesNotMatch(stderr, /input|extra|anchor|\.env|SYNTHETIC_PRIVATE/);
+    return { preview: JSON.parse(stdout), local: event.local };
+  };
   const observations: { elapsed: number; value: Record<string, unknown> }[] = [];
   async function roundTrip(args: string[], code = 0, cwd = root) {
     const started = performance.now();
@@ -311,6 +326,7 @@ export async function gitWorktree(t: TestContext, origin: string) {
     helper,
     snapshot,
     privateState,
+    inspected,
     prepareRun,
     resume,
     roundTrip,

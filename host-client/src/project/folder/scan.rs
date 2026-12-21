@@ -10,7 +10,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::mpsc::SyncSender;
 use std::sync::mpsc::sync_channel;
 use std::thread;
 
@@ -33,6 +32,8 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use super::Entry;
 use super::hash;
+use crate::project::progress::LocalReads;
+use crate::project::sync::Selection;
 
 pub const BLOCK: usize = 4 << 20;
 pub const FILE_LIMIT: u64 = 256 << 20;
@@ -316,7 +317,7 @@ fn index(root: &Path) -> Result<Option<Index>> {
     }))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Local {
     #[serde(flatten)]
     pub entry: Entry,
@@ -324,6 +325,8 @@ pub struct Local {
 }
 #[derive(Serialize)]
 pub struct Scan {
+    #[serde(skip)]
+    pub(super) reads: LocalReads,
     pub files: Vec<Local>,
     pub ignored: Vec<String>,
     pub untracked: Vec<String>,
@@ -404,7 +407,7 @@ impl Scanner {
         &mut self,
         dir: Arc<File>,
         prefix: &str,
-        readers: &[SyncSender<Selected>],
+        select: &mut impl FnMut(usize, Selected) -> Result<()>,
     ) -> Result<()> {
         let mut names = Vec::new();
         for raw in Dir::read_from(&*dir)? {
@@ -458,7 +461,7 @@ impl Scanner {
                 self.visit(
                     Arc::new(directory(&dir, &name)?),
                     &format!("{path}/"),
-                    readers,
+                    select,
                 )?;
                 continue;
             }
@@ -477,17 +480,16 @@ impl Scanner {
                 self.selected <= FILES_LIMIT && self.scan.bytes <= TOTAL_LIMIT,
                 "Working Tree capacity exceeded."
             );
-            if !readers.is_empty() {
-                readers[self.selected % readers.len()]
-                    .send(Selected {
-                        dir: dir.clone(),
-                        name,
-                        path,
-                        size,
-                        inode: st.st_ino,
-                    })
-                    .map_err(|_| anyhow::anyhow!("A file reader stopped."))?;
-            }
+            select(
+                self.selected,
+                Selected {
+                    dir: dir.clone(),
+                    name,
+                    path,
+                    size,
+                    inode: st.st_ino,
+                },
+            )?;
         }
         Ok(())
     }
@@ -495,12 +497,16 @@ impl Scanner {
 
 // Counts are never used as a file list or as input to a publication.
 pub(super) fn run_counts(root: &Path) -> Result<(usize, usize, usize)> {
-    let s = visit(root, false, &[])?;
+    let s = visit(root, false, |_, _| Ok(()))?;
     ensure!(s.scan.git, "Choose the root of a Git worktree.");
     Ok((s.selected, s.scan.untracked.len(), s.scan.ignored.len()))
 }
 
-fn visit(root: &Path, include: bool, readers: &[SyncSender<Selected>]) -> Result<Scanner> {
+fn visit(
+    root: &Path,
+    include: bool,
+    mut select: impl FnMut(usize, Selected) -> Result<()>,
+) -> Result<Scanner> {
     let dir = root_file(root)?;
     let meta = dir.metadata()?;
     let index = index(root)?;
@@ -526,6 +532,7 @@ fn visit(root: &Path, include: bool, readers: &[SyncSender<Selected>]) -> Result
         include,
         selected: 0,
         scan: Scan {
+            reads: LocalReads::default(),
             git,
             head,
             identity: (meta.dev(), meta.ino()),
@@ -536,7 +543,7 @@ fn visit(root: &Path, include: bool, readers: &[SyncSender<Selected>]) -> Result
             bytes: 0,
         },
     };
-    scanner.visit(Arc::new(dir), "", readers)?;
+    scanner.visit(Arc::new(dir), "", &mut select)?;
     Ok(scanner)
 }
 
@@ -559,7 +566,11 @@ pub fn scan(root: &Path, include: bool) -> Result<Scan> {
             })?);
             readers.push(tx);
         }
-        let scanned = visit(root, include, &readers);
+        let scanned = visit(root, include, |index, selected| {
+            readers[index % readers.len()]
+                .send(selected)
+                .map_err(|_| anyhow::anyhow!("A file reader stopped."))
+        });
         drop(readers);
         let mut files = vec![];
         for worker in workers {
@@ -574,9 +585,38 @@ pub fn scan(root: &Path, include: bool) -> Result<Scan> {
             files.len() == scanner.selected,
             "Incomplete file selection."
         );
+        scanner.scan.reads = LocalReads {
+            scans: 1,
+            hashed_files: files.len() as u64,
+            hashed_bytes: scanner.scan.bytes,
+            ..Default::default()
+        };
         scanner.scan.files = files;
         Ok(scanner)
     })?;
+    Ok(finish(scanner))
+}
+
+// Enumerate with the exact same Git, exclusion, link and size checks used
+// by the standalone reader. PandoFS may accelerate content checks only.
+pub(super) fn worktree(root: &Path, binding: &str) -> Result<Scan> {
+    let Some(selection) = Selection::available(binding)? else {
+        return scan(root, false);
+    };
+    let mut paths = Vec::new();
+    let mut scanner = visit(root, false, |_, selected| {
+        paths.push(selected.path);
+        Ok(())
+    })?;
+    ensure!(scanner.scan.git, "Choose the root of a Git worktree.");
+    paths.sort_unstable();
+    let (files, reads) = selection.capture(root, binding, &paths, scanner.scan.bytes)?;
+    scanner.scan.files = files;
+    scanner.scan.reads = reads;
+    Ok(finish(scanner))
+}
+
+fn finish(scanner: Scanner) -> Scan {
     let mut scan = scanner.scan;
     scan.files.sort_by(|a, b| a.entry.path.cmp(&b.entry.path));
     if let Some(git) = scanner.index {
@@ -594,7 +634,7 @@ pub fn scan(root: &Path, include: bool) -> Result<Scan> {
             })
             .collect();
     }
-    Ok(scan)
+    scan
 }
 
 #[cfg(test)]

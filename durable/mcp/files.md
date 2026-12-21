@@ -61,6 +61,21 @@ tracked files for secrets. Choose a complete checkout without submodules,
 selected links, sparse paths or unresolved merges. The Computer works at
 the Working Tree root without `.git`. There is no background watcher.
 
+For the next command, stay in the same Git worktree and choose the same
+Computer. Prepare a **new** request for that command. Weave finds the
+existing Project and reuses the Computer's verified directory. There is
+no need to clone or publish again first. Use the original request only to
+[resume that command](#resume-the-same-command). A second Git worktree
+gets a separate Project, even at the same commit.
+
+The helper walks the selection every time. On supported local disks it
+can reuse digests of unchanged, ordinary files. It rechecks the Git index,
+file identity, change times and policy. Keep the helper state private. If
+the checkout has writable shared mappings, its filesystem clock may have
+jumped, or the backing filesystem is uncertain, stop other writers and
+set `WEAVE_FULL_SCAN=1` for each `weave projects` invocation. This disables
+digest reuse for those invocations. Leave the saved sync state in place.
+
 ### Follow a transfer
 
 Both `weave projects run` and `weave projects publish` keep the final
@@ -93,8 +108,13 @@ It also compresses suitable pages and sends repeated content once per page.
 Local JSON progress includes cumulative `wire` counters for this invocation.
 `requestBytes` and `responseBytes` count application bodies, including
 metadata. They exclude protocol headers, TLS and transport retries.
-These counters stay on this machine. A second run may verify files on disk
-without sending their contents.
+When scan measurements are available, `local.hashedFiles` and
+`local.hashedBytes` count files and bytes the local scanner read to verify
+content. `local.reusedFiles` and `local.reusedBytes` count digest reuse.
+All four accumulate over `local.scans` verification passes. A file can
+count more than once. These counters exclude any reads to transmit bytes
+and the Computer's own checks. They stay on this machine. A publication
+preview with `--progress json` reports a single `scan` event on stderr.
 
 ### Resume the same command
 

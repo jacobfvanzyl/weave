@@ -164,7 +164,8 @@ impl Checkout {
 
     async fn scan(&self) -> Result<Scan> {
         let root = self.root.clone();
-        let result = tokio::task::spawn_blocking(move || Self::tracked(&root)).await??;
+        let binding = self.id.clone();
+        let result = tokio::task::spawn_blocking(move || Self::tracked(&root, &binding)).await??;
         ensure!(
             Self::id(&self.root)? == self.id,
             "The Git worktree changed during publication."
@@ -172,10 +173,14 @@ impl Checkout {
         Ok(result)
     }
 
-    fn tracked(root: &Path) -> Result<Scan> {
-        let result = scan::scan(root, false)?;
+    fn tracked(root: &Path, binding: &str) -> Result<Scan> {
+        let index = Self::index_id(root)?;
+        let result = scan::worktree(root, binding)?;
         ensure!(result.git, "Choose the root of a Git worktree.");
-        Self::index_id(root)?;
+        ensure!(
+            Self::index_id(root)? == index,
+            "Git index changed during publication."
+        );
         Ok(result)
     }
 
@@ -234,6 +239,14 @@ fn load(folder: &Path, origin: &str) -> Result<(Checkout, Record)> {
 }
 
 pub async fn prepare(folder: &Path, origin: &str) -> Result<Value> {
+    prepare_with_progress(folder, origin, |_| ()).await
+}
+
+pub async fn prepare_with_progress(
+    folder: &Path,
+    origin: &str,
+    report: fn(&Value),
+) -> Result<Value> {
     let (local, mut record) = load(folder, origin)?;
     record.idle()?;
     let origin = &record.origin;
@@ -262,6 +275,7 @@ pub async fn prepare(folder: &Path, origin: &str) -> Result<Value> {
         ledger::save(&local.state, &record)?;
         nonce
     };
+    report(&json!({"phase":"scan","local":scan.reads}));
     Ok(
         json!({"kind":"prepared","origin":origin,"request":record.request(&nonce),"tree":record.project,
         "selection":preview,"next":"Call weave_publish with this public request, then run weave projects publish . --request REQUEST in the same checkout."}),
@@ -387,6 +401,9 @@ pub async fn publish(folder: &Path, request: &str, report: fn(&Value)) -> Result
         Some(scan)
     };
     let (mut project, current) = open(&record, pending, request).await?;
+    if let Some(capture) = &scan {
+        project.tracker.scanned(capture.reads);
+    }
     project.tracker.begin(report);
     let base = pending.base.clone().unwrap_or_else(|| current.clone());
     record.project = Some(project.id().to_string());
@@ -481,8 +498,10 @@ async fn finish(
             "Invalid worktree checkpoint."
         );
         transfer.stage(&queue, &remote).await?;
+        let verification = local.scan().await?;
+        transfer.project.tracker.scanned(verification.reads);
         ensure!(
-            matches(selected, &local.scan().await?),
+            matches(selected, &verification),
             "The checkout changed during transfer. Prepare another publication."
         );
     }
@@ -517,6 +536,7 @@ async fn upgrade(
         return Ok(current.clone());
     };
     let scan = local.scan().await?;
+    project.tracker.scanned(scan.reads);
     if matches(&record.previous, &scan) {
         return Ok(Base {
             revision: receipt.revision,

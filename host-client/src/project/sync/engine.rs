@@ -20,6 +20,7 @@ use super::super::Project;
 use super::guard;
 use super::schedule;
 use super::selection::Review;
+use super::tracking::Proof;
 
 fn send(input: &mut impl std::io::Write, value: &Value, limit: usize) -> Result<()> {
     let bytes = serde_json::to_vec(value)?;
@@ -76,12 +77,17 @@ impl Worktree<'_> {
         local.extend(self.private.iter().cloned());
         request["binding"] = json!(self.id);
         request["localPaths"] = json!(local);
-        invoke(
+        let proof = Proof::worktree(self.id, &mut request)?;
+        let mut result = invoke(
             gate,
             json!({"root":self.root,"state":self.state,"request":request}),
             verify,
             downloaded,
-        )
+        )?;
+        if let Some(proof) = proof {
+            project.tracker.scanned(proof.confirm(&mut result)?);
+        }
+        Ok(result)
     }
 }
 
@@ -100,6 +106,43 @@ fn invoke(
             command.arg("--reuse-v1");
         }
     }
+    let runtime = tokio::runtime::Handle::current();
+    exchange(&mut command, start, 32 << 20, |ask| {
+        let kind = ask["kind"].as_str().context("Missing transfer kind.")?;
+        let read = kind == "readFiles";
+        let reads = kind == "batch" && ask["calls"][0]["kind"] == "readPack";
+        // Guard pages only reconstruct the locally saved selection.
+        // Recheck the Git index once at publish, before taking that
+        // selection, and before each individual transfer batch.
+        if read
+            || matches!(
+                kind,
+                "part" | "stage" | "publish" | "batch" | "seal" | "probePack"
+            )
+        {
+            verify()?;
+        }
+        let reply = runtime.block_on(gate.call(ask))?;
+        if read || reads {
+            verify()?;
+            if reads {
+                for page in reply.as_array().context("Invalid batch response.")? {
+                    downloaded(page)?;
+                }
+            } else {
+                downloaded(&reply)?;
+            }
+        }
+        Ok(reply)
+    })
+}
+
+pub(super) fn exchange(
+    command: &mut Command,
+    start: Value,
+    limit: usize,
+    mut respond: impl FnMut(Value) -> Result<Value>,
+) -> Result<Value> {
     let mut child = command
         .env_clear()
         .current_dir("/")
@@ -110,8 +153,8 @@ fn invoke(
     let result = (|| -> Result<Value> {
         let mut stdin = child.stdin.take().context("No sync input.")?;
         let mut output = BufReader::new(child.stdout.take().context("No sync output.")?);
-        send(&mut stdin, &start, 32 << 20)?;
-        let runtime = tokio::runtime::Handle::current();
+        send(&mut stdin, &start, limit)?;
+        drop(start);
         loop {
             let mut bytes = vec![];
             output
@@ -129,31 +172,7 @@ fn invoke(
                 .context("Invalid sync reply.")?;
             if let Some(ask) = fields.remove("ask") {
                 ensure!(bytes.len() <= 16 << 20, "Oversized sync page.");
-                let kind = ask["kind"].as_str().context("Missing transfer kind.")?;
-                let read = kind == "readFiles";
-                let reads = kind == "batch" && ask["calls"][0]["kind"] == "readPack";
-                // Guard pages only reconstruct the locally saved selection.
-                // Recheck the Git index once at publish, before taking that
-                // selection, and before each individual transfer batch.
-                if read
-                    || matches!(
-                        kind,
-                        "part" | "stage" | "publish" | "batch" | "seal" | "probePack"
-                    )
-                {
-                    verify()?;
-                }
-                let reply = runtime.block_on(gate.call(ask))?;
-                if read || reads {
-                    verify()?;
-                    if reads {
-                        for page in reply.as_array().context("Invalid batch response.")? {
-                            downloaded(page)?;
-                        }
-                    } else {
-                        downloaded(&reply)?;
-                    }
-                }
+                let reply = respond(ask)?;
                 send(&mut stdin, &json!({"reply":reply}), 16 << 20)?;
             } else if let Some(value) = fields.remove("result") {
                 return Ok(value);

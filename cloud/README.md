@@ -599,6 +599,21 @@ The initial Git preview, authorization, remote installation and execution
 are outside those timers. Compare the local `wire.requestBytes` counter
 with the logical transfer size. Measure the archive barrier separately.
 
+To measure installation too, run this before removing the temporary
+binaries above.
+
+```sh
+WEAVE_TEST_PRIVATE=1 WEAVE_TEST_SYNC=1 WEAVE_TEST_PACKED=1 \
+  WEAVE_TEST_TREE_CLI="$bin/weave" WEAVE_TEST_ATTACHMENT=1 \
+  node --test --test-name-pattern 'a trusted checkout reuses its Computer' durable/cloud/test/mcp.test.ts
+```
+
+This uses the 10,957 generated files plus four tracked fixture files,
+a local simulated Sprite and the real transfer helper. It restarts the
+Worker between cold and unchanged runs, changes one file and checks the
+returned edit on exit 7. The test counts manifest entries, changed entries
+and file bytes separately.
+
 ### Owner setup and renewal
 
 Run these commands from `cloud/` with the personal `flyctl` sign-in.
@@ -663,12 +678,20 @@ attaches and checks the replica before launch. Use `weave compute detach`
 to remove an idle attachment. Local caches may remain. Read the [command
 reference](../protocol/api/README.md#compute) for exact retries and controls.
 
-The personal Sprite has a persistent working directory and a fresh home
-directory for each command. On first use Weave places the approved files
-on its disk. On reuse it checks the entire local selection and transfers
-only missing content. Renames can reuse local files and verified PandoFS
-objects. A stale approval cannot silently select a newer revision.
-The cold checkout and later verification both take time on large trees.
+The personal Sprite keeps a directory per Working Tree and gets a fresh
+home directory for each command. On first use Weave places the approved
+files on disk. A later command rechecks the actual files. An exact match
+skips both the manifest and the file transfer. When the revision changes,
+the Tree compares directory IDs, skips identical subtrees and sends only
+the changed entries. The receiver verifies the reconstructed PandoFS root
+before applying a change. Renames and changes of executable bit can reuse
+local content. A stale approval cannot silently select a newer revision.
+
+A wide change, interrupted install or older Computer can use the paginated
+manifest. Reusing a file still requires a verified digest. Unexpected
+idle edits and failed proofs block launch. Computer checks read the files
+even when the [Git helper](../durable/mcp/files.md#follow-a-transfer)
+can skip local content reads. Both checks take time on large trees.
 See the [live measurements and local load tests](../docs/research/2026-12-18-incremental-working-trees.md).
 
 Long transfers can span multiple Worker alarms. Leave the same command open
@@ -696,11 +719,11 @@ grants still use small snapshots.
 
 For Pi, narrow searches to a subtree with at most 4,096 files and 32 MiB
 of input. Globs and subtree moves can examine up to 16,384 descendants.
-These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1/docs/service/private.md).
+These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0/docs/service/private.md).
 For a broader search you can approve a shell on the Computer.
 
 Budget for retained history as well as the current tree. This [storage
-format](https://github.com/jacobfvanzyl/pandofs/blob/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1/docs/service/private.md)
+format](https://github.com/jacobfvanzyl/pandofs/blob/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0/docs/service/private.md)
 retains at most 16,384 revisions including genesis. Plan a verified export
 and migration before reaching that limit. The online audit has its own
 bounds including 9,000 verification reads and 512 MiB of distinct file

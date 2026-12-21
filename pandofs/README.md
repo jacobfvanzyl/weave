@@ -1,7 +1,7 @@
 # PandoFS Working Trees (WVE-293 and WVE-322)
 
 The Rust adapter and TypeScript client resolve the same
-[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1).
+[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0).
 The [personal deployment](../cloud/README.md) uses PandoFS's private
 service with a durable SQLite store per Working Tree and a dedicated
 R2 binding for archived history. The service can read every version.
@@ -60,7 +60,7 @@ the helper negotiates support at open. Each transfer sends up to two
 independent requests at once. Each carries at most 512 changes, 4 MiB of
 file data and 128 KiB of UTF-8 paths. A seal combines up to 128 receipts.
 A large initial checkout can use this path for up to 16,384 files and
-8,192 directories subject to the [other packing bounds](https://github.com/jacobfvanzyl/pandofs/blob/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1/docs/storage/private-packed.md#limits-and-recovery).
+8,192 directories subject to the [other packing bounds](https://github.com/jacobfvanzyl/pandofs/blob/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0/docs/storage/private-packed.md#limits-and-recovery).
 Small edits and selections outside those bounds use incremental staging.
 Only the conditional commit advances the public revision.
 
@@ -81,10 +81,24 @@ the next local baseline. The supervisor still checks the Git worktree,
 index, branch and private paths. Older engines and oversized inventories
 use a fresh verified scan.
 
-The native engine saves receipts in the private sibling. Upload-only
-publication uses the local worktree journal without an engine. After
-interruption both check uncertain packs against their original base,
-operation, page index and content before sending missing bytes. Keep the
+The native engine saves receipts in the private sibling. For on-demand
+Git runs it also tracks ordinary local file changes there. Upload-only
+publication can use the engine for offline capture, in a separate private
+directory under the client ledger. Without a compatible engine it uses
+the original full scanner. The capability probe receives no checkout path
+or credential. After an engine starts an operation, errors stop the operation.
+
+The [helper](../host-client/src/project/sync/tracking.rs) pins each
+successful cache digest separately from the cache. Reuse requires a
+matching binding, policy, local exclusions and PandoFS proof. Missing,
+outdated or corrupted hints require fresh verification. Unsafe state paths
+and contradictory evidence block the run. An ordinary supported local
+disk, reliable change times and no surviving shared writable mappings
+are required. See [full scans and progress](../durable/mcp/files.md#run-from-a-local-git-worktree).
+Never copy these caches into a Project or between checkouts.
+
+After interruption both modes check uncertain packs against the original
+base, operation, page index and content before sending missing bytes. Keep the
 same helper state and resume the same request. The supervisor checks
 selection and Git exclusions before sending, then checks the complete
 selection again before publication. An uncertain older commit uses the
@@ -537,7 +551,7 @@ files have no shared backup. Never use real credentials in this preview.
   initial attachment reply leaves a `creating` record for inspection.
   `discard(id)` only clears that record when neither path exists.
 
-A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1/docs/storage/replicas.md#keeping-selected-entries-local)
+A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0/docs/storage/replicas.md#keeping-selected-entries-local)
 keeps common directories in place and moves changed entries atomically,
 one at a time. A reader can observe a partial update before verification.
 After a crash, PandoFS checks both sides of every move before continuing.
@@ -624,7 +638,7 @@ provider. Disposable and brokered Git jobs keep exclusive access.
    local-only collision, displaced edit or unsupported path change blocks
    progress. Preserve the working directory, private sibling and journal.
    Reopen the original reservation and verify its receipts before capture
-   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/b21b7fbe50c4ab1d66dd6b2542a22d96fa0b54e1/docs/storage/live.md).
+   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0/docs/storage/live.md).
 4. A non-final exit publishes a checkpoint. After every writer stops,
    the final exit releases the live reservation, reconciles the queue and
    checks publication. A lost reply reuses that receipt. A retained

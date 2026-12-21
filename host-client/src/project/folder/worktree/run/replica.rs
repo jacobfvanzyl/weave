@@ -231,7 +231,8 @@ impl Context {
         if report.get("inventory").is_some() && report["head"] == report["base"] {
             return self.remember_inventory(base, report, index);
         }
-        let scan = Checkout::tracked(&self.local.root)?;
+        let scan = Checkout::tracked(&self.local.root, &self.local.id)?;
+        self.project.tracker.scanned(scan.reads);
         let incoming = self.incoming()?;
         if !self.clean(base)? {
             return Ok(false);

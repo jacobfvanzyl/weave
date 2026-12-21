@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmod, mkdir, readFile, readdir, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   gitWorktree,
@@ -957,6 +957,133 @@ async function gitSprite(t: TestContext, dropReply = false) {
 }
 
 test(
+  "the same Computer keeps two identical Projects and their private paths separate",
+  withSync,
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true);
+    const { call } = await personalSession(t, p);
+    const first = await gitWorktree(t, p.origin);
+    const second = await gitWorktree(t, p.origin);
+    await p.operator("compute/authorize", f.grant);
+    const run = async (client: typeof first, label: string, prior?: string) => {
+      if (!prior) {
+        await writeFile(join(client.root, "project"), "original");
+        await client.git(client.root, "add", "--", "project");
+      }
+      const { request } = await client.prepareRun();
+      await call("weave_worktree_run", { request, command, computer: "fly-sprite" });
+      f.transfers.length = 0;
+      f.source = prior ? "result\n" : "original";
+      f.work = prior ?? "";
+      f.run = (folder) => {
+        const hidden = join(folder, ".env");
+        if (prior) assert.equal(readFileSync(hidden, "utf8"), label);
+        else {
+          assert.equal(existsSync(hidden), false);
+          writeFileSync(hidden, label);
+        }
+      };
+      const result = await client.resume(request, 1);
+      assert.equal(result.info?.exitCode, 7, JSON.stringify(result));
+      assert.equal(await readFile(join(client.root, ".env"), "utf8"), "SYNTHETIC_PRIVATE");
+      assert.equal(
+        f.transfers.some((r) => r.kind === "manifest"),
+        !prior,
+      );
+      return { directory: f.work, tree: result.tree };
+    };
+    const a = await run(first, "a");
+    const b = await run(second, "b");
+    assert.notEqual(a.tree, b.tree);
+    assert.notEqual(a.directory, b.directory);
+    assert.deepEqual(await run(first, "a", a.directory), a);
+    assert.equal(f.launches, 3);
+  },
+);
+
+test(
+  "a trusted checkout reuses its Computer through restart and applies just one changed file",
+  { ...withSync, timeout: 270_000 },
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true);
+    const link = await personalSession(t, p);
+    const { root, git, snapshot, prepareRun, resume, observations } = await gitWorktree(t, p.origin);
+    const large = process.env.WEAVE_TEST_ATTACHMENT === "1";
+    const folder = join(root, "fixture");
+    if (large) generate(folder);
+    else {
+      await mkdir(folder);
+      for (let i = 0; i < 1100; i++) writeFileSync(join(folder, "π-" + i), "sample-" + i);
+    }
+    await writeFile(join(root, "project"), "original");
+    await git(root, "add", "--", "fixture", "project");
+    const before = await snapshot();
+    await p.operator("compute/authorize", f.grant);
+    const input = large ? "fixture/area-000/group-000/module-00000.bin" : "fixture/π-1088";
+    const file = join(root, input);
+    const source = await readFile(file);
+    let call = link.call;
+    for (const mode of ["cold", "unchanged", "edited"]) {
+      const edited = mode === "edited";
+      if (edited) await writeFile(file, "local edit");
+      f.run = (work) => {
+        const attached = join(work, input);
+        assert.deepEqual(readFileSync(attached), edited ? Buffer.from("local edit") : source);
+        if (edited) writeFileSync(attached, "from the Sprite");
+      };
+      f.transfers.length = 0;
+      const { request } = await prepareRun();
+      await call("weave_worktree_run", { request, command, computer: "fly-sprite" });
+      const completed = await resume(request, 1, "--progress", "json");
+      assert.equal(completed.info?.exitCode, 7, JSON.stringify(completed));
+      assert.equal(completed.applied.revision, edited ? 5 : 3);
+      const scans = observations.at(-1)?.value.local as Record<string, number>;
+      assert.ok(scans.scans >= 2, JSON.stringify(scans));
+      assert.doesNotMatch(JSON.stringify(observations), /anchor|π-|module-|\.env|\.git/);
+      if (mode === "unchanged" && scans.reusedFiles) assert.equal(scans.hashedBytes, 0);
+      const measure = (name: string) => f.transfers.filter((r) => r.kind === name);
+      const manifests = measure("manifest");
+      const patches = measure("overlay");
+      const bytes = measure("write").reduce((a, b) => a + b.bytes, 0);
+      const entries = manifests.reduce((a, b) => a + b.entries, 0);
+      if (mode === "cold") {
+        assert.equal(entries, (large ? fileCount : 1100) + 4);
+        assert.ok(manifests.length < Math.ceil(entries / 512));
+        assert.ok(bytes >= (large ? byteCount : 8000));
+      } else {
+        assert.equal(entries, 0);
+        assert.equal(bytes, edited ? 10 : 0);
+      }
+      assert.deepEqual(
+        patches.map((r) => r.entries),
+        edited ? [1] : [],
+      );
+      assert.deepEqual(await readFile(file), edited ? Buffer.from("from the Sprite") : source);
+      assert.deepEqual((await snapshot()).index, before.index);
+      if (large)
+        t.diagnostic(
+          JSON.stringify({
+            mode,
+            entries,
+            patches,
+            bytes,
+            scans,
+            phases: observations.filter((o, i) => observations[i - 1]?.value.phase !== o.value.phase),
+          }),
+        );
+      assert.deepEqual(await resume(request, 1), completed);
+      if (mode === "cold") {
+        f.source = "result\n";
+        await p.restart();
+        call = (await session(t, p.origin, link.creds.access_token)).call;
+      }
+    }
+    assert.equal(f.launches, 3);
+    assert.equal(f.phase, "cold");
+  },
+);
+
+test(
   "a Git round trip isolates overlapping Sprite and local saves until an exact resolution",
   withSync,
   async (t) => {
@@ -1618,6 +1745,66 @@ test("a worktree request only authorizes its own upload under a live personal li
   assert.equal((await post(open)).status, 403);
   assert.deepEqual(f.events, []);
 });
+
+test(
+  "the publication helper verifies Git selection again and rebuilds untrusted scan hints",
+  withSync,
+  async (t) => {
+    const { p } = await fixture(t, true, false, true);
+    const { root, home, inspected, git, snapshot, privateState } = await gitWorktree(t, p.origin);
+    const before = await snapshot();
+    const first = await inspected();
+    const warm = await inspected();
+    assert.deepEqual(warm.preview, first.preview);
+    const { files, bytes } = first.preview.selection;
+    assert.deepEqual(first.local, {
+      scans: 1,
+      hashedFiles: files,
+      hashedBytes: bytes,
+      reusedFiles: 0,
+      reusedBytes: 0,
+    });
+    await privateState();
+    const state = join(home, "weave/client/worktrees");
+    const names = await readdir(state);
+    const cache = join(
+      state,
+      names.find((n) => n.endsWith(".selection"))!,
+      "private-tracking-v1",
+    );
+    const proof = names.find((n) => n.endsWith(".publish-proof"));
+    // Other filesystems may only support a full read.
+    if (proof) {
+      assert.equal(warm.local.hashedFiles, 0);
+      assert.equal(warm.local.reusedFiles, files);
+      await writeFile(cache, "bad cache");
+      assert.deepEqual((await inspected()).local, first.local);
+      await writeFile(join(state, proof), "lost pin");
+      assert.deepEqual((await inspected()).local, first.local);
+    }
+    assert.deepEqual(await inspected(true), first);
+    assert.deepEqual(await inspected(), first);
+    const input = join(root, "input");
+    const original = await stat(input);
+    await writeFile(input, "DirtY");
+    await utimes(input, original.atime, original.mtime);
+    const edited = await inspected();
+    if (proof) assert.equal(edited.local.hashedBytes, 5);
+    assert.notEqual(edited.preview.request, first.preview.request);
+    assert.deepEqual((await inspected(true)).preview, edited.preview);
+    assert.deepEqual((await snapshot()).index, before.index);
+    await writeFile(join(root, "extra"), "still private");
+    assert.deepEqual((await inspected()).preview, edited.preview);
+    await git(root, "add", "--", "extra");
+    const tracked = await inspected();
+    assert.equal(tracked.preview.selection.files, files + 1);
+    assert.notEqual(tracked.preview.request, edited.preview.request);
+    await git(root, "rm", "--cached", "--", "extra");
+    await rm(input);
+    await symlink("extra", input);
+    await assert.rejects(inspected(), /link/);
+  },
+);
 
 test(
   "an unpaired Git clone publishes tracked edits and a separate linked worktree for named Compute",

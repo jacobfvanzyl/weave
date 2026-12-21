@@ -37,17 +37,29 @@ fn reply(output: &mut impl io::Write, value: &Value) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    anyhow::ensure!(
-        std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--project-v1")),
-        "Use weave projects sync."
-    );
     let mut input = io::stdin().lock();
     let mut output = io::BufWriter::new(io::stdout().lock());
+    let capture = match std::env::args().nth(1).as_deref() {
+        Some("--features") => return reply(&mut output, &json!({"tracking":1})),
+        Some("--selection-v1") => true,
+        Some("--project-v1") => false,
+        _ => anyhow::bail!("Use weave projects sync."),
+    };
     let Start {
         root,
         state,
         mut request,
-    } = serde_json::from_value(receive(&mut input, 32 << 20)?)?;
+    } = serde_json::from_value(receive(
+        &mut input,
+        if capture { 160 << 20 } else { 32 << 20 },
+    )?)?;
+    if capture {
+        // A one-way selection has no journal access and no service callbacks.
+        return finish(
+            &mut output,
+            pandofs::private_replica::capture(&root, &state, request),
+        );
+    }
     // Old supervisors and offline status stay on the original protocol.
     // An old engine ignores this optional argument and continues using v1.
     if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--packed-v1"))
@@ -74,8 +86,12 @@ fn main() -> Result<()> {
             .and_then(|obj| obj.remove("reply"))
             .context("The supervisor disconnected.")
     });
+    finish(&mut output, result)
+}
+
+fn finish(output: &mut impl io::Write, result: Result<Value>) -> Result<()> {
     match result {
-        Ok(value) => reply(&mut output, &json!({"result":value})),
-        Err(err) => reply(&mut output, &json!({"error":format!("{err:#}")})),
+        Ok(value) => reply(output, &json!({"result":value})),
+        Err(err) => reply(output, &json!({"error":format!("{err:#}")})),
     }
 }

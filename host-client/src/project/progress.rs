@@ -83,17 +83,39 @@ struct Wire {
     binary_responses: u64,
 }
 
+/// Pathless totals across all local verification passes, not unique files.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LocalReads {
+    pub scans: u64,
+    pub hashed_files: u64,
+    pub hashed_bytes: u64,
+    pub reused_files: u64,
+    pub reused_bytes: u64,
+}
+
 #[derive(Default)]
 pub(super) struct Tracker {
     report: Option<fn(&Value)>,
     pub share: bool,
     timings: Mutex<Timings>,
     wire: Mutex<Wire>,
+    local: Mutex<LocalReads>,
 }
 impl Tracker {
     pub fn begin(&mut self, report: fn(&Value)) {
         self.report = Some(report);
         self.phase("preparing");
+    }
+
+    pub fn scanned(&self, reads: LocalReads) {
+        if let Ok(mut total) = self.local.lock() {
+            total.scans += reads.scans;
+            total.hashed_files += reads.hashed_files;
+            total.hashed_bytes += reads.hashed_bytes;
+            total.reused_files += reads.reused_files;
+            total.reused_bytes += reads.reused_bytes;
+        }
     }
 
     pub fn sending(&self, size: usize, binary: bool) {
@@ -112,6 +134,11 @@ impl Tracker {
     fn render(&self, report: fn(&Value), mut event: Value) {
         if let Ok(w) = self.wire.lock() {
             event["wire"] = json!(*w);
+        }
+        if let Ok(local) = self.local.lock()
+            && local.scans > 0
+        {
+            event["local"] = json!(*local);
         }
         report(&event);
     }
