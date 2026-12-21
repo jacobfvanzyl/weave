@@ -237,9 +237,31 @@ fn select<'a>(source: &'a Scan, remote: &BTreeMap<String, Entry>) -> Result<Vec<
     Ok(queue)
 }
 
+// The optional standalone directory adapter keeps a small durable marker
+// across disconnects. Never ask a cloud authority for the source path.
+fn check_return(root: &Path) -> Result<()> {
+    let home = std::env::var_os("COMPUTE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state/compute"))
+        });
+    if let Some(home) = home {
+        let marker = home
+            .join("returns")
+            .join(hash(root.as_os_str().as_encoded_bytes()));
+        ensure!(
+            !marker.try_exists()?,
+            "This folder has outstanding Compute work. Inspect compute history and resume the original command to return its files first."
+        );
+    }
+    Ok(())
+}
+
 /// Nothing about the local selection leaves this device during preview.
 pub async fn preview(project: &Project, root: &Path, include: bool) -> Result<Value> {
     let root = scan::canonical(root)?;
+    let _worktree = worktree::handoff(&root)?;
+    check_return(&root)?;
     let base = head(project).await?;
     let (source, remote) = tokio::try_join!(capture(&root, include), manifest(project, &base))?;
     ensure!(
@@ -441,6 +463,8 @@ pub async fn approve(
     {
         return transfer.finish(base);
     }
+    let _worktree = worktree::handoff(&review.root)?;
+    check_return(&review.root)?;
     ensure!(
         head(project).await? == review.base,
         "The destination changed. Review a new import."
@@ -453,6 +477,7 @@ pub async fn approve(
         digest(&scan)? == review.source,
         "The folder changed. Review a new import."
     );
+    check_return(&review.root)?;
     let queue = select(&scan, &remote)?;
     if queue.is_empty() {
         return transfer.finish(review.base.clone());

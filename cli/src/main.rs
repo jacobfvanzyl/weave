@@ -54,10 +54,12 @@ enum Command {
     /// Publish and inspect immutable Thread configurations.
     #[command(subcommand)]
     Template(commands::api::templates::Template),
+    /// List, group, fork and share Working Trees.
+    Trees(commands::api::library::Trees),
     /// Browse and edit a Working Tree without starting a Computer.
     Tree {
-        /// Select a cloud Project ID from weave projects.
-        #[arg(long, global = true)]
+        /// Select a Working Tree ID. Omit for the original tree.
+        #[arg(long, visible_alias = "tree", global = true)]
         project: Option<String>,
         #[command(subcommand)]
         action: commands::api::tree::Tree,
@@ -163,7 +165,9 @@ async fn command(
         Command::Api(args) => logged("warn", commands::api::command(args)).await,
         Command::Thread(args) => logged("warn", commands::api::thread(args)).await,
         Command::Template(args) => logged("warn", commands::api::templates::command(args)).await,
+        Command::Trees(args) => logged("warn", commands::api::library::command(args)).await,
         Command::Tree { project, action } => {
+            let project = project.filter(|p| p != "working");
             logged("warn", commands::api::tree::command(project, action)).await
         }
         Command::Compute(args) => {

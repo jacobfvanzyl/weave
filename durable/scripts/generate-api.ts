@@ -32,7 +32,12 @@ const variants = methods.map(({ name, input, output }) => {
     if (!type) throw Error("Unknown API field type");
     return required.includes(field) ? key + ": " + type : key + ": Option<" + type + ">";
   });
-  if (output === "command") {
+  if (output === "library") {
+    const args = fields.map((s) => s.split(":")[0]).join(", ");
+    actions.push(
+      `Self::${variant}{${args}} => Some(DirectoryRequest::Library{action:TreeLibraryAction::${variant.slice(7)}{${args}}})`,
+    );
+  } else if (output === "command") {
     const args = fields.map((s) => s.split(":")[0]).join(", ");
     actions.push(
       `Self::${variant}{${args}} => Some(DirectoryRequest::Command{action:CommandAction::${variant.slice(7)}{${args}}})`,
@@ -74,6 +79,7 @@ use weave_thread_protocol::v2::GitAction;
 use weave_thread_protocol::v2::ProcessAction;
 use weave_thread_protocol::v2::TemplateDefinition;
 use weave_thread_protocol::v2::TreeAction;
+use weave_thread_protocol::v2::TreeLibraryAction;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag="method", content="args", rename_all_fields="camelCase", deny_unknown_fields)]

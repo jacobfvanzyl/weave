@@ -237,7 +237,9 @@ impl Directory {
     ) -> anyhow::Result<DirectoryReply> {
         let timeout_duration = if matches!(
             input,
-            DirectoryRequest::ProjectGit { .. }
+            DirectoryRequest::Library {
+                action: weave_thread_protocol::v2::TreeLibraryAction::ForkTree { .. }
+            } | DirectoryRequest::ProjectGit { .. }
                 | DirectoryRequest::Command {
                     action: weave_thread_protocol::v2::CommandAction::Attach { .. }
                 }
@@ -273,7 +275,7 @@ pub(super) async fn request(input: DirectoryRequest) -> anyhow::Result<Directory
 }
 
 enum Operation {
-    Resources,
+    Resources(Option<String>),
     Inspect,
     Events {
         after: Option<Cursor>,
@@ -289,9 +291,10 @@ enum Operation {
 pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
     let prompt = |text| vec![Content::Text { text }];
     let (id, op) = match call {
-        Call::ThreadResources { thread_id } => (thread_id, Operation::Resources),
+        Call::ThreadResources { thread_id, tree } => (thread_id, Operation::Resources(tree)),
         Call::ThreadUseResources {
             thread_id,
+            tree,
             choice,
             expected,
             key,
@@ -304,7 +307,7 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
                 mutation: Mutation::Owner(Change::UseResources {
                     choice,
                     expected,
-                    tree: None,
+                    tree,
                 }),
             },
         ),
@@ -404,7 +407,24 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
         Call::ThreadCreate { .. } | Call::ProjectThread { .. } => {
             let (key, creation) = match call {
                 Call::ThreadCreate { key, template } => {
-                    (key.clone(), DirectoryRequest::Create { key, template })
+                    // Negotiate on the same authenticated connection. Never
+                    // downgrade a rejected creation or lose a retry receipt.
+                    let (api, via) = timeout(WAIT, connect()).await??;
+                    let supports = api.hello().features.iter().any(|f| f == "treeLibraryV1");
+                    api.shutdown().await;
+                    let mut directory = Directory::open(&via).await?;
+                    if supports {
+                        return super::library::thread_on(&mut directory, key, None, template)
+                            .await;
+                    }
+                    let reply = directory
+                        .request(DirectoryRequest::Create {
+                            key: key.clone(),
+                            template,
+                        })
+                        .await
+                        .with_context(|| format!("retry creation with --key {key:?}"))?;
+                    return created(key, reply);
                 }
                 Call::ProjectThread {
                     project,
@@ -423,19 +443,7 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
             let reply = request(creation)
                 .await
                 .with_context(|| format!("retry creation with --key {key:?}"))?;
-            let DirectoryReply::Created {
-                key: returned,
-                thread_id,
-            } = reply
-            else {
-                bail!("expected creation receipt")
-            };
-            ensure!(
-                returned == key && is_weave_id(&ThreadId::new(thread_id.clone())),
-                "invalid creation receipt"
-            );
-            println!("{}", json!({"threadId":thread_id,"key":key}));
-            return Ok(ExitCode::SUCCESS);
+            return created(key, reply);
         }
         Call::Whoami {} | Call::ThreadList {} => {
             let (api, via) = timeout(WAIT, connect()).await??;
@@ -577,6 +585,12 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
         ),
         other => {
             match other.directory().context("unimplemented operation")? {
+                DirectoryRequest::Library { action } => {
+                    println!(
+                        "{}",
+                        serde_json::to_string(&super::library::send(action).await?)?
+                    );
+                }
                 DirectoryRequest::Command { action } => {
                     println!("{}", serde_json::to_string(&super::execute(action).await?)?)
                 }
@@ -641,13 +655,13 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
         bail!("missing Thread state")
     };
     match op {
-        Operation::Resources => {
+        Operation::Resources(tree) => {
             let key = random_id(16);
             let choices = timeout(WAIT, async {
                 view.send(Body::Resource {
                     key: key.clone(),
                     generation: head.generation.clone(),
-                    action: ResourceAction::Resources { tree: None },
+                    action: ResourceAction::Resources { tree },
                 })
                 .await?;
                 loop {
@@ -782,4 +796,20 @@ pub(super) async fn submit(
             head.generation
         ),
     }
+}
+
+fn created(key: String, reply: DirectoryReply) -> anyhow::Result<ExitCode> {
+    let DirectoryReply::Created {
+        key: returned,
+        thread_id,
+    } = reply
+    else {
+        bail!("expected creation receipt")
+    };
+    ensure!(
+        returned == key && is_weave_id(&ThreadId::new(thread_id.clone())),
+        "invalid creation receipt"
+    );
+    println!("{}", json!({"threadId":thread_id,"key":key}));
+    Ok(ExitCode::SUCCESS)
 }

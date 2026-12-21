@@ -11,6 +11,7 @@ Commands:
   api          Discover and call Weave operations
   thread       Work with native Threads by ID, through the Dispatcher
   template     Publish and inspect immutable Thread configurations
+  trees        List, group, fork and share Working Trees
   tree         Browse and edit a Working Tree without starting a Computer
   compute      Run commands, open Terminals, attach Working Trees and manage Computers
   whoami       Show your Dispatcher and authenticated device
@@ -139,13 +140,16 @@ Options:
 $ weave thread resources --help
 Show this Thread's Working Tree, Environment and Computer choices as JSON
 
-Usage: weave thread resources <THREAD_ID>
+Usage: weave thread resources [OPTIONS] <THREAD_ID>
 
 Arguments:
   <THREAD_ID>
 
 
 Options:
+      --tree <TREE>
+          Include a specific Working Tree in the selection page
+
   -h, --help
           Print help
 
@@ -168,6 +172,9 @@ Options:
       --key <KEY>
           Reuse this unique key only when retrying the same command
 
+      --tree <TREE>
+          Use the same focus as thread resources --tree
+
       --expected <EXPECTED>
           Inventory revision returned by thread resources
 
@@ -180,8 +187,11 @@ Create an independent Thread without a home or compute
 Usage: weave thread create [OPTIONS]
 
 Options:
+      --tree <TREE>
+          Start with an existing tree from weave trees. By default the first write creates one
+
       --project <PROJECT>
-          Bind the Thread to a cloud Project ID from weave projects
+          Use a legacy Project address from weave projects
 
       --template <TEMPLATE>
           Pin this exact Template revision (name@version)
@@ -510,6 +520,225 @@ Options:
   -h, --help
           Print help
 
+$ weave trees --help
+List, group, fork and share Working Trees
+
+Usage: weave trees [COMMAND]
+
+Commands:
+  ls              List all Working Trees, Projects and Thread selections
+  head            Get the exact revision and revision ID to fork
+  create          Create an empty Working Tree
+  make-available  Preview a snapshot, then make it available in Weave with --approve. Ongoing sync is separate
+  fork            Give one exact revision a new identity. Later edits stay independent
+  rename          Rename a Working Tree without changing its address
+  move            Move a Working Tree to a Project, or use --ungroup. Access is unchanged
+  create-project  Create an empty group for Working Trees
+  rename-project  Rename a group of Working Trees
+  remove-project  Remove only the group. All its Working Trees stay available
+  help            Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+$ weave trees ls --help
+List all Working Trees, Projects and Thread selections
+
+Usage: weave trees ls
+
+Options:
+  -h, --help
+          Print help
+
+$ weave trees head --help
+Get the exact revision and revision ID to fork
+
+Usage: weave trees head <TREE>
+
+Arguments:
+  <TREE>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave trees create --help
+Create an empty Working Tree
+
+Usage: weave trees create [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+
+Options:
+      --project <PROJECT>
+          Optional group ID from weave trees
+
+      --key <KEY>
+          Reuse this key only for an identical request after a lost reply
+
+  -h, --help
+          Print help
+
+$ weave trees make-available --help
+Preview a snapshot, then make it available in Weave with --approve. Ongoing sync is separate
+
+Usage: weave trees make-available [OPTIONS] <TREE> [FOLDER]
+
+Arguments:
+  <TREE>
+          Destination from weave trees create
+
+  [FOLDER]
+          Local folder or Git worktree root. Use uncommitted working bytes and keep the Git index
+
+          [default: .]
+
+Options:
+      --include-untracked
+          Also include untracked files that pass Git and Weave exclusions
+
+      --approve <APPROVE>
+          Exact approval from the preview. Repeat to recover the same publication
+
+  -h, --help
+          Print help
+
+$ weave trees fork --help
+Give one exact revision a new identity. Later edits stay independent
+
+Usage: weave trees fork [OPTIONS] --revision <REVISION> --revision-id <REVISION_ID> <SOURCE> <NAME>
+
+Arguments:
+  <SOURCE>
+
+
+  <NAME>
+
+
+Options:
+      --project <PROJECT>
+          Optional group ID from weave trees
+
+      --key <KEY>
+          Reuse this key only for an identical request after a lost reply
+
+      --revision <REVISION>
+
+
+      --revision-id <REVISION_ID>
+
+
+  -h, --help
+          Print help
+
+$ weave trees rename --help
+Rename a Working Tree without changing its address
+
+Usage: weave trees rename [OPTIONS] --expected <EXPECTED> <TREE> <NAME>
+
+Arguments:
+  <TREE>
+
+
+  <NAME>
+
+
+Options:
+      --expected <EXPECTED>
+          Metadata version shown by weave trees
+
+      --key <KEY>
+          Reuse this key only for an identical request after a lost reply
+
+  -h, --help
+          Print help
+
+$ weave trees move --help
+Move a Working Tree to a Project, or use --ungroup. Access is unchanged
+
+Usage: weave trees move [OPTIONS] --expected <EXPECTED> <TREE>
+
+Arguments:
+  <TREE>
+
+
+Options:
+      --project <PROJECT>
+
+
+      --ungroup
+
+
+      --expected <EXPECTED>
+          Metadata version shown by weave trees
+
+      --key <KEY>
+          Reuse this key only for an identical request after a lost reply
+
+  -h, --help
+          Print help
+
+$ weave trees create-project --help
+Create an empty group for Working Trees
+
+Usage: weave trees create-project [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+
+Options:
+      --key <KEY>
+          Reuse this key only for an identical request after a lost reply
+
+  -h, --help
+          Print help
+
+$ weave trees rename-project --help
+Rename a group of Working Trees
+
+Usage: weave trees rename-project [OPTIONS] --expected <EXPECTED> <PROJECT> <NAME>
+
+Arguments:
+  <PROJECT>
+
+
+  <NAME>
+
+
+Options:
+      --expected <EXPECTED>
+          Metadata version shown by weave trees
+
+      --key <KEY>
+          Reuse this key only for an identical request after a lost reply
+
+  -h, --help
+          Print help
+
+$ weave trees remove-project --help
+Remove only the group. All its Working Trees stay available
+
+Usage: weave trees remove-project [OPTIONS] --expected <EXPECTED> <PROJECT>
+
+Arguments:
+  <PROJECT>
+
+
+Options:
+      --expected <EXPECTED>
+          Metadata version shown by weave trees
+
+      --key <KEY>
+          Reuse this key only for an identical request after a lost reply
+
+  -h, --help
+          Print help
+
 $ weave tree --help
 Browse and edit a Working Tree without starting a Computer
 
@@ -525,7 +754,9 @@ Commands:
 
 Options:
       --project <PROJECT>
-          Select a cloud Project ID from weave projects
+          Select a Working Tree ID. Omit for the original tree
+
+          [alias: --tree]
 
   -h, --help
           Print help
@@ -541,7 +772,9 @@ Arguments:
 
 Options:
       --project <PROJECT>
-          Select a cloud Project ID from weave projects
+          Select a Working Tree ID. Omit for the original tree
+
+          [alias: --tree]
 
       --revision <REVISION>
 
@@ -565,7 +798,9 @@ Arguments:
 
 Options:
       --project <PROJECT>
-          Select a cloud Project ID from weave projects
+          Select a Working Tree ID. Omit for the original tree
+
+          [alias: --tree]
 
       --revision <REVISION>
           Read this revision even if another device has edited the file
@@ -587,7 +822,9 @@ Options:
           Exact revision from tree ls. A newer save causes a conflict
 
       --project <PROJECT>
-          Select a cloud Project ID from weave projects
+          Select a Working Tree ID. Omit for the original tree
+
+          [alias: --tree]
 
       --key <KEY>
           Retry only with the identical path, revision and contents
@@ -615,7 +852,9 @@ Options:
           Exact revision from tree ls. A newer save causes a conflict
 
       --project <PROJECT>
-          Select a cloud Project ID from weave projects
+          Select a Working Tree ID. Omit for the original tree
+
+          [alias: --tree]
 
       --key <KEY>
           Retry only with the identical path, revision and contents
@@ -637,7 +876,9 @@ Options:
           Exact revision from tree ls. A newer save causes a conflict
 
       --project <PROJECT>
-          Select a cloud Project ID from weave projects
+          Select a Working Tree ID. Omit for the original tree
+
+          [alias: --tree]
 
       --key <KEY>
           Retry only with the identical path, revision and contents

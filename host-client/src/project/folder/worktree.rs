@@ -107,6 +107,21 @@ fn endpoint(origin: &str) -> Result<Url> {
     Ok(url)
 }
 
+// A publication from this checkout must not silently omit a return from
+// the Computer. Hold the same local lock as the original run throughout
+// preview or delivery. Ordinary folders have no Git worktree record.
+pub(super) fn handoff(root: &Path) -> Result<Option<File>> {
+    if !root.join(".git").try_exists()? {
+        return Ok(None);
+    }
+    let local = Checkout::lock(root)?;
+    if local.state.try_exists()? {
+        let record: Record = ledger::read(&local.state)?;
+        record.idle()?;
+    }
+    Ok(Some(local._guard))
+}
+
 struct Checkout {
     root: PathBuf,
     id: String,

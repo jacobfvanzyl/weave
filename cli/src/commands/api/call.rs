@@ -10,6 +10,7 @@ use weave_thread_protocol::v2::GitAction;
 use weave_thread_protocol::v2::ProcessAction;
 use weave_thread_protocol::v2::TemplateDefinition;
 use weave_thread_protocol::v2::TreeAction;
+use weave_thread_protocol::v2::TreeLibraryAction;
 
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -73,6 +74,60 @@ pub enum Call {
     GitApply { project: String, approval: String },
     #[serde(rename = "git.abandon")]
     GitAbandon { project: String, approval: String },
+    #[serde(rename = "library.list")]
+    LibraryList {},
+    #[serde(rename = "library.head")]
+    LibraryHead { tree: String },
+    #[serde(rename = "library.createProject")]
+    LibraryCreateProject { key: String, name: String },
+    #[serde(rename = "library.renameProject")]
+    LibraryRenameProject {
+        key: String,
+        project: String,
+        name: String,
+        expected: u64,
+    },
+    #[serde(rename = "library.removeProject")]
+    LibraryRemoveProject {
+        key: String,
+        project: String,
+        expected: u64,
+    },
+    #[serde(rename = "library.createTree")]
+    LibraryCreateTree {
+        key: String,
+        name: String,
+        project: Option<String>,
+    },
+    #[serde(rename = "library.forkTree")]
+    LibraryForkTree {
+        key: String,
+        name: String,
+        project: Option<String>,
+        source: String,
+        revision: u64,
+        revision_id: String,
+    },
+    #[serde(rename = "library.renameTree")]
+    LibraryRenameTree {
+        key: String,
+        tree: String,
+        name: String,
+        expected: u64,
+    },
+    #[serde(rename = "library.organize")]
+    LibraryOrganize {
+        key: String,
+        tree: String,
+        project: Option<String>,
+        expected: u64,
+    },
+    #[serde(rename = "library.thread")]
+    LibraryThread {
+        key: String,
+        tree: Option<String>,
+        template: Option<String>,
+    },
     #[serde(rename = "project.list")]
     ProjectList {},
     #[serde(rename = "project.create")]
@@ -109,7 +164,10 @@ pub enum Call {
         key: String,
     },
     #[serde(rename = "thread.resources")]
-    ThreadResources { thread_id: String },
+    ThreadResources {
+        thread_id: String,
+        tree: Option<String>,
+    },
     #[serde(rename = "thread.useResources")]
     ThreadUseResources {
         thread_id: String,
@@ -117,6 +175,7 @@ pub enum Call {
         expected: String,
         key: String,
         generation: Option<String>,
+        tree: Option<String>,
     },
     #[serde(rename = "tree.list")]
     TreeList {
@@ -541,6 +600,96 @@ impl Call {
                 let action = GitAction::Abandon { approval };
                 Some(DirectoryRequest::ProjectGit { project, action })
             }
+            Self::LibraryList {} => Some(DirectoryRequest::Library {
+                action: TreeLibraryAction::List {},
+            }),
+            Self::LibraryHead { tree } => Some(DirectoryRequest::Library {
+                action: TreeLibraryAction::Head { tree },
+            }),
+            Self::LibraryCreateProject { key, name } => Some(DirectoryRequest::Library {
+                action: TreeLibraryAction::CreateProject { key, name },
+            }),
+            Self::LibraryRenameProject {
+                key,
+                project,
+                name,
+                expected,
+            } => Some(DirectoryRequest::Library {
+                action: TreeLibraryAction::RenameProject {
+                    key,
+                    project,
+                    name,
+                    expected,
+                },
+            }),
+            Self::LibraryRemoveProject {
+                key,
+                project,
+                expected,
+            } => Some(DirectoryRequest::Library {
+                action: TreeLibraryAction::RemoveProject {
+                    key,
+                    project,
+                    expected,
+                },
+            }),
+            Self::LibraryCreateTree { key, name, project } => Some(DirectoryRequest::Library {
+                action: TreeLibraryAction::CreateTree { key, name, project },
+            }),
+            Self::LibraryForkTree {
+                key,
+                name,
+                project,
+                source,
+                revision,
+                revision_id,
+            } => Some(DirectoryRequest::Library {
+                action: TreeLibraryAction::ForkTree {
+                    key,
+                    name,
+                    project,
+                    source,
+                    revision,
+                    revision_id,
+                },
+            }),
+            Self::LibraryRenameTree {
+                key,
+                tree,
+                name,
+                expected,
+            } => Some(DirectoryRequest::Library {
+                action: TreeLibraryAction::RenameTree {
+                    key,
+                    tree,
+                    name,
+                    expected,
+                },
+            }),
+            Self::LibraryOrganize {
+                key,
+                tree,
+                project,
+                expected,
+            } => Some(DirectoryRequest::Library {
+                action: TreeLibraryAction::Organize {
+                    key,
+                    tree,
+                    project,
+                    expected,
+                },
+            }),
+            Self::LibraryThread {
+                key,
+                tree,
+                template,
+            } => Some(DirectoryRequest::Library {
+                action: TreeLibraryAction::Thread {
+                    key,
+                    tree,
+                    template,
+                },
+            }),
             Self::TreeList {
                 project,
                 path,

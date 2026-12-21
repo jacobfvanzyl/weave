@@ -50,6 +50,24 @@ mod progress;
 #[cfg(unix)]
 mod sync;
 
+#[cfg(unix)]
+pub(super) async fn import(
+    project: &str,
+    folder: &Path,
+    include_untracked: bool,
+    approve: Option<String>,
+) -> anyhow::Result<ExitCode> {
+    use weave_host_client::project::Project;
+    use weave_host_client::project::folder as import;
+    let client = Project::paired(project)?;
+    let report = match approve {
+        Some(token) => import::approve(&client, &token, Some((folder, include_untracked))).await?,
+        None => import::preview(&client, folder, include_untracked).await?,
+    };
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(ExitCode::SUCCESS)
+}
+
 pub const LOG: &str = "warn";
 
 /// What this command says hello to Hosts as.
@@ -382,17 +400,7 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
             include_untracked,
             approve,
         } => {
-            use weave_host_client::project::Project;
-            use weave_host_client::project::folder as import;
-            let client = Project::paired(&project)?;
-            let report = match approve {
-                Some(token) => {
-                    import::approve(&client, &token, Some((&folder, include_untracked))).await?
-                }
-                None => import::preview(&client, &folder, include_untracked).await?,
-            };
-            println!("{}", serde_json::to_string_pretty(&report)?);
-            return Ok(ExitCode::SUCCESS);
+            return import(&project, &folder, include_untracked, approve).await;
         }
         ProjectsCommand::List(JsonArgs { json }) => list(json, host_locations).await,
         ProjectsCommand::Add(args) => add(args, host_locations).await,

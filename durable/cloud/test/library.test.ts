@@ -221,3 +221,120 @@ test("a full inventory cannot evict a late selection and can address a tree beyo
     ["0", "1499", "1498"],
   );
 });
+
+test(
+  "CLI hands off a dirty checkout and a second device and Pi continue with both machines gone",
+  { ...opts, skip: opts.skip || !process.env.WEAVE_TEST_TREE_CLI },
+  async (t) => {
+    const { client } = await import("./paired-cli.ts");
+    const { execFileSync } = await import("node:child_process");
+    const { createHash } = await import("node:crypto");
+    const { mkdir, writeFile, realpath, rm, unlink } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { configure, login, usage } = simulatedAccount();
+    const p = await privateTree(t, configure);
+    await p.operator("tree/initialize", bootstrap);
+    await login(p);
+    const { cli, json, dir, env } = await client(t, p);
+    const ipad = await pair(p);
+    const { threadId: empty } = await json("thread", "create", "--key", "lazy");
+    assert.equal((await json("trees")).trees.length, 1);
+    assert.equal((await json("trees")).links.length, 0);
+    const { project } = await json("trees", "create-project", "Sources");
+    const { tree } = await json("trees", "create", "Source", "--project", project.id);
+    assert.equal(tree.project, project.id);
+    const root = join(dir, "code");
+    await mkdir(root);
+    const git = (...args: string[]) =>
+      execFileSync(
+        "/usr/bin/git",
+        [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.invalid",
+          "-c",
+          "core.hooksPath=/dev/null",
+          ...args,
+        ],
+        {
+          cwd: root,
+          env: { ...env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_ALLOW_PROTOCOL: "" },
+        },
+      ).toString();
+    git("init", "-q", "-b", "work");
+    await writeFile(join(root, "main"), "staged");
+    await writeFile(join(root, ".env"), "excluded");
+    git("add", ".");
+    git("commit", "-qm", "initial");
+    await writeFile(join(root, "main"), "selected dirty bytes");
+    const handoff = ["trees", "make-available", tree.id, root];
+    const preview = await json(...handoff);
+    assert.deepEqual(
+      preview.files.map((f: { path: string }) => f.path),
+      ["main"],
+    );
+    const approve = [...handoff, "--approve", preview.approval];
+    const markers = join(dir, ".local/state/compute/returns");
+    await mkdir(markers, { recursive: true });
+    const pending = join(
+      markers,
+      createHash("sha256")
+        .update(await realpath(root))
+        .digest("hex"),
+    );
+    await writeFile(pending, "pending");
+    await cli(approve, /outstanding Compute/i);
+    await unlink(pending);
+    const published = await json(...approve);
+    assert.deepEqual(await json(...approve), published);
+    assert.equal(git("show", ":main"), "staged");
+    await rm(root, { recursive: true });
+    const { threadId } = await json("thread", "create", "--tree", tree.id);
+    const resources = await json("thread", "resources", empty, "--tree", tree.id);
+    const option = resources.options.find((o: { tree: string }) => o.tree === tree.id);
+    await json(
+      "thread",
+      "use-resources",
+      empty,
+      option.id,
+      "--tree",
+      tree.id,
+      "--expected",
+      resources.revision,
+    );
+    const base = await json("trees", "head", tree.id);
+    assert.equal(base.revisionId, published.published.revisionId);
+    const fork = await json(
+      "trees",
+      "fork",
+      tree.id,
+      "Fork",
+      "--revision",
+      String(base.revision),
+      "--revision-id",
+      base.revisionId,
+    );
+    assert.equal(
+      (await cli(["tree", "read", "main", "--tree", fork.tree.id])).toString(),
+      "selected dirty bytes",
+    );
+    await p.restart();
+    assert.equal((await list(ipad)).links.filter((l) => l.tree === tree.id).length, 2);
+    const saved = await files(ipad, threadId, { kind: "read", path: "main" });
+    assert.ok(saved.kind === "read" && atob(saved.data) === "selected dirty bytes");
+    const pi = await ipad.thread(threadId);
+    let step = 0;
+    usage.reply = () =>
+      step++ ? "Done" : { call_id: "r", name: "weave_read", arguments: JSON.stringify({ path: "main" }) };
+    await pi.submit("inspect", "Read main");
+    const { item } = await pi.until("entry", (e) => e.item.kind === "toolEnded");
+    // Private tool bytes reach Pi but stay out of the public journal.
+    assert.ok(item.kind === "toolEnded" && item.outcome === "succeeded");
+    assert.doesNotMatch(JSON.stringify(item), /selected dirty bytes/);
+    await pi.until("entry", (e) => e.item.kind === "turnEnded");
+    assert.match(JSON.stringify(usage.requests.at(-1)?.input), /selected dirty bytes/);
+    assert.deepEqual(usage.rejected, []);
+    pi.close();
+  },
+);

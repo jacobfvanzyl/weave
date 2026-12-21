@@ -26,6 +26,7 @@ import type {
   TurnOutcome,
   ProcessResult,
   TreeResult,
+  TreeLibraryResult,
   ResourceChoices,
   TemplateDefinition,
   TemplateVersion,
@@ -147,6 +148,7 @@ type Outputs = {
   projects: { projects: CloudProject[]; links: ProjectThread[] };
   project: { key: string; project: CloudProject };
   tree: TreeResult;
+  library: TreeLibraryResult;
   git: GitResult;
   resources: ResourceChoices;
   processResources: Extract<ProcessResult, { kind: "resources" }>;
@@ -252,13 +254,76 @@ export const operations = {
     { project: cloudId, approval: string },
   ),
 
-  "project.list": operation("List cloud Projects and the Threads bound to them.", "owner", "projects", {}),
+  "library.list": operation(
+    "List Working Trees, optional Projects and Thread selections.",
+    "owner",
+    "library",
+    {},
+  ),
+  "library.head": operation("Read the exact live revision before a fork.", "owner", "library", {
+    tree: string,
+  }),
+  "library.createProject": operation("Create an empty Project group.", "owner", "library", {
+    key,
+    name: string,
+  }),
+  "library.renameProject": operation("Rename a Project at its listed version.", "owner", "library", {
+    key,
+    project: string,
+    name: string,
+    expected: integer,
+  }),
+  "library.removeProject": operation("Remove a group and keep every Working Tree.", "owner", "library", {
+    key,
+    project: string,
+    expected: integer,
+  }),
+  "library.createTree": operation(
+    "Create an independent Working Tree.",
+    "owner",
+    "library",
+    { key, name: string, project: string },
+    ["project"],
+  ),
+  "library.forkTree": operation(
+    "Copy one retained revision under a new Working Tree ID.",
+    "owner",
+    "library",
+    { key, name: string, project: string, source: string, revision: integer, revisionId: string },
+    ["project"],
+  ),
+  "library.renameTree": operation("Rename a Working Tree without changing its ID.", "owner", "library", {
+    key,
+    tree: string,
+    name: string,
+    expected: integer,
+  }),
+  "library.organize": operation(
+    "Move a Working Tree into a group. Omit project to ungroup.",
+    "owner",
+    "library",
+    { key, tree: string, project: string, expected: integer },
+    ["project"],
+  ),
+  "library.thread": operation(
+    "Share an existing Working Tree or reserve a new one on first write.",
+    "owner",
+    "library",
+    { key, tree: string, template },
+    ["tree", "template"],
+  ),
+  "project.list": operation(
+    "List legacy Project addresses for existing Working Trees.",
+    "owner",
+    "projects",
+    {},
+  ),
   "project.create": operation("Create a Project with its own private Working Tree.", "owner", "project", {
     key,
     name: string,
   }),
   "project.thread": operation(
-    "Create a Thread permanently bound to a Project.",
+    "Create a Thread using a legacy Project address.",
     "owner",
     "created",
     { key, project, template },
@@ -288,14 +353,15 @@ export const operations = {
     "Inspect the selected Working Tree, Environment and Computer and the available combinations.",
     "owner",
     "resources",
-    { threadId },
+    { threadId, tree: string },
+    ["tree"],
   ),
   "thread.useResources": operation(
     "Select an offered combination by ID or use 'inherit' for Session or personal defaults. Pass the revision from thread.resources.",
     "owner",
     "managed",
-    { threadId, choice: string, expected: string, key, generation },
-    ["generation"],
+    { threadId, choice: string, expected: string, key, generation, tree: string },
+    ["generation", "tree"],
   ),
   "tree.list": operation(
     "Browse the shared Working Tree. Pin revision when paging by offset. Omit path for the root.",

@@ -2,6 +2,7 @@
 mod call;
 pub mod git;
 pub mod jobs;
+pub mod library;
 mod native;
 pub mod templates;
 pub mod tree;
@@ -107,20 +108,31 @@ pub enum Thread {
     #[command(alias = "list")]
     Ls,
     /// Show this Thread's Working Tree, Environment and Computer choices as JSON.
-    Resources { thread_id: String },
+    Resources {
+        thread_id: String,
+        /// Include a specific Working Tree in the selection page.
+        #[arg(long)]
+        tree: Option<String>,
+    },
     /// Choose resources for future operations. Existing approvals keep their original targets.
     UseResources {
         #[command(flatten)]
         target: Mutation,
         /// An ID from thread resources, or "inherit" for Session or personal defaults.
         choice: String,
+        /// Use the same focus as thread resources --tree.
+        #[arg(long)]
+        tree: Option<String>,
         /// Inventory revision returned by thread resources.
         #[arg(long)]
         expected: String,
     },
     /// Create an independent Thread without a home or compute.
     Create {
-        /// Bind the Thread to a cloud Project ID from weave projects.
+        /// Start with an existing tree from weave trees. By default the first write creates one.
+        #[arg(long, conflicts_with = "project")]
+        tree: Option<String>,
+        /// Use a legacy Project address from weave projects.
         #[arg(long)]
         project: Option<String>,
         /// Pin this exact Template revision (name@version).
@@ -209,12 +221,14 @@ pub enum Decision {
 pub async fn thread(command: Thread) -> anyhow::Result<ExitCode> {
     let call = match command {
         Thread::Ls => Call::ThreadList {},
-        Thread::Resources { thread_id } => Call::ThreadResources { thread_id },
+        Thread::Resources { thread_id, tree } => Call::ThreadResources { thread_id, tree },
         Thread::UseResources {
             target,
+            tree,
             choice,
             expected,
         } => Call::ThreadUseResources {
+            tree,
             thread_id: target.thread_id,
             generation: target.generation,
             key: target.key,
@@ -222,6 +236,13 @@ pub async fn thread(command: Thread) -> anyhow::Result<ExitCode> {
             expected,
         },
         Thread::Create {
+            tree: Some(tree),
+            key,
+            template,
+            ..
+        } => return library::thread(key, Some(tree), template).await,
+        Thread::Create {
+            tree: None,
             key,
             template,
             project,
