@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
-import { SpawnRefused } from "../../protocol/compute/index.ts";
-import { commands } from "../compute/commands.ts";
-import { resolveEnvironment, reviewEnvironment } from "../compute/environment.ts";
-import type { ComputerOptions } from "../compute/leased.ts";
-import type { HostProvider } from "../compute/host.ts";
-import type { Placement } from "../compute/placement.ts";
+import { SpawnRefused } from "../../compute/contract/index.ts";
+import { commands } from "../../compute/engine/commands.ts";
+import { resolveEnvironment, reviewEnvironment } from "../../compute/engine/environment.ts";
+import type { ComputerOptions } from "../../compute/engine/leased.ts";
+import type { HostProvider } from "../../compute/engine/host.ts";
+import type { Placement } from "../../compute/engine/placement.ts";
 import { until } from "./machine.ts";
 
 export function example(tree: string, projectSetup = "printf P >> order") {

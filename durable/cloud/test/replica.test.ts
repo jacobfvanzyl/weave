@@ -16,13 +16,13 @@ import {
   link,
 } from "node:fs/promises";
 import { randomUUID, randomBytes } from "node:crypto";
-import { PublicationConflict } from "../../../protocol/compute/index.ts";
+import { PublicationConflict } from "../../../compute/contract/index.ts";
 import { replica } from "../replica/transfer.ts";
 import { attachmentDelta } from "../replica/delta.ts";
 import { source, privateSession } from "./replica.ts";
 import { compare, sha, type Store, type Entry, type Change } from "../replica/store.ts";
 import { initializeTransfers, blockedCapture } from "../transfer.ts";
-import { TransferPending } from "../../compute/receipts.ts";
+import { TransferPending } from "../../../compute/engine/receipts.ts";
 
 async function fixture(t: TestContext, requests?: number, permanent = false) {
   const cwd = await mkdtemp(join(tmpdir(), "weave-replica-"));

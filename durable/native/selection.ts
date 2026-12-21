@@ -1,9 +1,9 @@
 import type { ResourceChoices } from "../../protocol/thread/v2.ts";
-import { canonical, fingerprint } from "../canonical.ts";
-import { choices, match, selection } from "../compute/resources.ts";
+import { canonical, fingerprint } from "../../compute/canonical.ts";
+import { choices, match, selection } from "../../compute/engine/resources.ts";
 import type { PolicyState, Selection, Services } from "./types.ts";
 
-export { filesOnly, execution, selection, processChoices } from "../compute/resources.ts";
+export { filesOnly, execution, selection, processChoices } from "../../compute/engine/resources.ts";
 
 function inherited(s: PolicyState, services: Services): Selection | null {
   return s.home ? services.session(s.home) : { tree: s.tree, ...services.defaults };

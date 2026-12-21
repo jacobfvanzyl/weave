@@ -6,7 +6,23 @@ import { execFileSync } from "node:child_process";
 import { URL, fileURLToPath } from "node:url";
 
 const dir = fileURLToPath(new URL("../../protocol/thread/", import.meta.url));
-const file = ts.createSourceFile("v2.ts", readFileSync(dir + "v2.ts", "utf8"), ts.ScriptTarget.Latest, true);
+// Keep declaration order (and therefore the generated bindings) stable.
+function records(path: URL): ts.Statement[] {
+  const file = ts.createSourceFile(path.pathname, readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
+  return file.statements.flatMap((s): ts.Statement[] => {
+    if (ts.isImportDeclaration(s) && s.importClause?.isTypeOnly) return [];
+    if (
+      ts.isExportDeclaration(s) &&
+      s.isTypeOnly &&
+      !s.exportClause &&
+      s.moduleSpecifier &&
+      ts.isStringLiteral(s.moduleSpecifier)
+    )
+      return records(new URL(s.moduleSpecifier.text, path));
+    return [s];
+  });
+}
+const declarations = records(new URL("../../protocol/thread/v2.ts", import.meta.url));
 const unsupported = (n: ts.Node): never => {
   throw Error("Unsupported wire declaration: " + n.getText());
 };
@@ -108,7 +124,7 @@ use serde::Serialize;
 use crate::MAX_SAFE;
 use crate::safe_integer;
 
-${file.statements.map((n) => docs(n) + declaration(n)).join("\n\n")}`;
+${declarations.map((n) => docs(n) + declaration(n)).join("\n\n")}`;
 const rust = execFileSync("rustfmt", ["--edition", "2024", "--emit", "stdout"], {
   cwd: dir,
   input: source,

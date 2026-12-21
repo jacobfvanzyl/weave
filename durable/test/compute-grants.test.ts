@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import type { ComputePolicy, ComputeResult } from "../../protocol/thread/v2.ts";
-import type { Offer } from "../compute/proposal.ts";
-import { execution, filesOnly } from "../compute/resources.ts";
-import { Processes } from "../processes/index.ts";
-import { ComputeGrants, verifier, type Decision, type ExternalResult } from "../processes/grants/index.ts";
-import type { Plan } from "../processes/contract.ts";
+import type { Offer } from "../../compute/engine/proposal.ts";
+import { execution, filesOnly } from "../../compute/engine/resources.ts";
+import { Processes } from "../../compute/processes/index.ts";
+import { ComputeGrants, verifier, type Decision, type ExternalResult } from "../../compute/processes/grants/index.ts";
+import type { Plan } from "../../compute/processes/contract.ts";
 import { controller } from "./pool.ts";
 import { localSprites, request, until } from "./local-sprites.ts";
 

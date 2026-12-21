@@ -1,23 +1,23 @@
-import { TransferPending } from "../compute/receipts.ts";
+import { TransferPending } from "../../compute/engine/receipts.ts";
 import { attachments, type Checkpoint, type Mount } from "./attachments.ts";
-import { command, parseCommand, refused } from "./commands.ts";
+import { command, parseCommand, refused } from "../../compute/commands.ts";
 import type { CommandAction, CommandResult } from "../../protocol/thread/v2.ts";
 import { local } from "./scope.ts";
 import { Fly, personal, type Scope } from "./fly.ts";
 import { projectId } from "./projects.ts";
-import { checked } from "../processes/contract.ts";
-import { digest } from "../compute/proposal.ts";
+import { checked } from "../../compute/processes/contract.ts";
+import { digest } from "../../compute/engine/proposal.ts";
 import type { Receipt } from "../native/types.ts";
 import type { AgentRequest, Preview } from "../native/processes.ts";
 import type { ProcessAction, ComputeAction, ComputeResult } from "../../protocol/thread/v2.ts";
-import { ComputeGrants } from "../processes/grants/index.ts";
-import { clientPrefix } from "../processes/index.ts";
-import { ownerAction } from "../processes/grants/ledger.ts";
+import { ComputeGrants } from "../../compute/processes/grants/index.ts";
+import { clientPrefix } from "../../compute/processes/index.ts";
+import { ownerAction } from "../../compute/processes/grants/ledger.ts";
 import type { FileIdentity } from "../mcp/files.ts";
 import { mayPublish, mayRun, type Permit } from "../mcp/worktree.ts";
 import type { WorktreeCommand, WorktreeResult } from "./worktree.ts";
 import type { Computers } from "./machines.ts";
-import { database } from "./database.ts";
+import { database } from "../../compute/cloud.ts";
 
 // A single Fly grant and scheduler cover all Projects. Each tree keeps a
 // separate disk root. Release an idle manager before changing stores.

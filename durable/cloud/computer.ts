@@ -1,11 +1,11 @@
 // One Process owner for this pilot. The stored queue, grant, approved
 // proposal and Process receipts survive both a viewer and a Worker restart.
-import { ComputerPool } from "../compute/pool.ts";
+import { ComputerPool } from "../../compute/engine/pool.ts";
 import { linux } from "./linux.ts";
-import { SpriteRuntime } from "../compute/sprites/runtime.ts";
+import { SpriteRuntime } from "../../compute/engine/sprites/runtime.ts";
 import { connect } from "./socket.ts";
 import { sample, type Copies } from "./checkout.ts";
-import { database } from "./database.ts";
+import { database } from "../../compute/cloud.ts";
 import type { Limits } from "./budget.ts";
 import { transfer } from "./transfer.ts";
 

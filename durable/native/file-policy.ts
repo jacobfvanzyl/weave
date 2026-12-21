@@ -11,4 +11,4 @@ const reads = new Set([
 ]);
 export const fileRead = (name: string) => reads.has(name);
 
-export { relativePath } from "../paths.ts";
+export { relativePath } from "../../compute/paths.ts";

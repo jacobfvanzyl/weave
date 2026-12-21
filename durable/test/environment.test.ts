@@ -10,8 +10,8 @@ import {
   resolveEnvironment,
   reviewEnvironment,
   type Requirements,
-} from "../compute/environment.ts";
-import { bootstrap, systemPath } from "../compute/bootstrap.ts";
+} from "../../compute/engine/environment.ts";
+import { bootstrap, systemPath } from "../../compute/engine/bootstrap.ts";
 
 function native(name: string) {
   return { name, sha256: createHash("sha256").update(name).digest("hex") };

@@ -18,7 +18,7 @@ import type { Append, PolicyState, Services, Settings, Snapshot, Turn } from "./
 import { threadChoices } from "./selection.ts";
 import type { Incoming } from "./protocol.ts";
 import { defineDoc, defineDocFamily, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
-import { canonical } from "../canonical.ts";
+import { canonical } from "../../compute/canonical.ts";
 import { validCommand, visible } from "./protocol.ts";
 
 const latest = {

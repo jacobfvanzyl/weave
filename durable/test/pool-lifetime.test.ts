@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { ComputerPool } from "../compute/pool.ts";
+import { ComputerPool } from "../../compute/engine/pool.ts";
 import { controller, fixture, operation } from "./pool.ts";
 import { request, until } from "./local-sprites.ts";
 

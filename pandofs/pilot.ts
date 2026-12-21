@@ -13,7 +13,7 @@ import {
   nativeFiles,
   resolveEnvironment,
 } from "./index.ts";
-import { ComputerPool } from "../durable/compute/pool.ts";
+import { ComputerPool } from "../compute/engine/pool.ts";
 import { NativeProcesses } from "../durable/native/process-controller.ts";
 import { fileRead } from "../durable/native/file-policy.ts";
 import { filesOnly, execution } from "../durable/native/selection.ts";

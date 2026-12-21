@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { TreeError } from "@pandofs/contracts/sdk";
 import type { PrivateBase, PrivateChange, PrivateRepository } from "@pandofs/contracts/private";
 import type { ComputeGrant } from "../../protocol/thread/v2.ts";
-import type { Database } from "../../durable/compute/database.ts";
+import type { Database } from "../../compute/engine/database.ts";
 import { chunkSize, type FileMutation } from "../../durable/mcp/files.ts";
 import { hash, leaf, utf8 } from "./mcp-query.ts";
 import { allowed } from "./path.ts";

@@ -7,9 +7,9 @@ import ts from "typescript";
 
 const root = resolve(import.meta.dirname, "..");
 const entries = [
-  "processes/index.ts",
-  "processes/grants/index.ts",
-  "compute/pool.ts",
+  "../compute/processes/index.ts",
+  "../compute/processes/grants/index.ts",
+  "../compute/engine/pool.ts",
   "test/process-client.test.ts",
 ];
 const runtime = /(?:^|\/)(?:native\/|@earendil-works\/|pi-durable(?:\/|$))/;
@@ -34,7 +34,7 @@ test("the execution service and standalone client cannot import Pi, including th
     }
   }
   for (const entry of entries) visit(resolve(root, entry));
-  assert.ok(seen.has(resolve(root, "../protocol/compute/service.ts")));
+  assert.ok(seen.has(resolve(root, "../compute/contract/service.ts")));
 
   // Also inspect the actual runtime graph, including package dependencies.
   const { metafile } = await build({

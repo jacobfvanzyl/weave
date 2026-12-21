@@ -7,7 +7,7 @@ import { nativeFiles } from "../files.ts";
 import { WorkingTree } from "../working-tree.ts";
 import worker, { Authority as Plain, Dispatcher as Basic } from "../../durable/cloud/entry.ts";
 import { dispatcher } from "../../durable/cloud/dispatcher.ts";
-import { database } from "../../durable/cloud/database.ts";
+import { database } from "../../compute/cloud.ts";
 import {
   parseFile,
   permitted,
@@ -29,8 +29,8 @@ import type { Base, Copies, Publication } from "../../durable/cloud/checkout.ts"
 import type { Store, Page, Part, Pending } from "../../durable/cloud/replica/store.ts";
 import { filesOnly, selection } from "../../durable/native/selection.ts";
 import { Fly, personal, type Scope } from "../../durable/cloud/fly.ts";
-import { verifier } from "../../durable/processes/grants/index.ts";
-import { ownerAction } from "../../durable/processes/grants/ledger.ts";
+import { verifier } from "../../compute/processes/grants/index.ts";
+import { ownerAction } from "../../compute/processes/grants/ledger.ts";
 import type { CommandAction, CommandResult, ComputeAction } from "../../protocol/thread/v2.ts";
 import { linux } from "../../durable/cloud/linux.ts";
 import { Computers } from "../../durable/cloud/machines.ts";

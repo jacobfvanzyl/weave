@@ -8,7 +8,7 @@ need no Computer.
 
 ## Review and bind
 
-Pass three independent inputs to the [resolver](../../durable/compute/environment.ts).
+Pass three independent inputs to the [resolver](../../compute/engine/environment.ts).
 The owner supplies personal defaults and a reusable Environment. An optional
 Project can add tool requirements and one setup script. Use the trusted
 catalog's Project and Working Tree IDs. Only accept the Project's contribution
@@ -51,7 +51,7 @@ const compute = shellService(provider, policy);
 The same `plan` and `placement` work with the Docker and Sprites constructors
 when the Computer meets the requirements. `policy` supplies the existing
 `resolve`, `describe` and `authorized` checks for that Computer and grant.
-It remains responsible for access and revocation. The [shell service](../../durable/compute/commands.ts)
+It remains responsible for access and revocation. The [shell service](../../compute/engine/commands.ts)
 pins the logical Computer, profile and Environment to the original target,
 shows the version in the approval summary and checks that binding on dispatch
 and recovery. A Session move cannot redirect an approval. Reopen the original
@@ -77,7 +77,7 @@ when reopening a provider.
 | Lost setup response | Verify the recorded installation. Never resend a setup script to that machine. If proof is missing, keep execution blocked. |
 | Disposal | Keep permanent Host state. Delete a managed Computer only on the last release and after verifying ownership. Clear the machine, Host and installation receipts together. A newly provisioned Computer gets its own installation. |
 
-[Bootstrap](../../durable/compute/bootstrap.ts) runs in a fresh private home
+[Bootstrap](../../compute/engine/bootstrap.ts) runs in a fresh private home
 outside the Working Tree, with an empty inherited environment, a controlled
 `PATH` and a private cache. Scripts arrive on stdin and run in separate
 noninteractive Bash processes. Share files between steps. Environment
@@ -101,7 +101,7 @@ still has the original device and inode. It preserves existing installations
 and replacements. A failed check leaves the receipt intact. After a failed
 creation, deliberately provision a fresh binding with a new private database
 for a new attempt. Preserve the old database and any outstanding work. A
-[Sprite](../../durable/compute/sprites/prepare.ts) uses a private directory
+[Sprite](../../compute/engine/sprites/prepare.ts) uses a private directory
 under `/var/tmp`. The [reusable Sprite](README.md#flyio-sprites-wve-319)
 checks the original installation if its setup reply is lost. Keep the Host
 state and database outside any synchronized tree.

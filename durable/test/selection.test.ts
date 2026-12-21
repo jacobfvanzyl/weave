@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Requirements } from "../../protocol/compute/policy.ts";
-import { choose, quote, type Candidate } from "../compute/selection.ts";
-import { validate } from "../compute/placement.ts";
+import type { Requirements } from "../../compute/contract/policy.ts";
+import { choose, quote, type Candidate } from "../../compute/engine/selection.ts";
+import { validate } from "../../compute/engine/placement.ts";
 
 const needs: Requirements = {
   tree: "tree",

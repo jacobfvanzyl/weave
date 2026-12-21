@@ -2,7 +2,7 @@ import { TreeClient, TreeError } from "@pandofs/contracts/sdk";
 import { WorkingTree } from "../working-tree.ts";
 import type { PrivateBase, PrivateRepository } from "@pandofs/contracts/private";
 import type { ComputeGrant } from "../../protocol/thread/v2.ts";
-import type { Database } from "../../durable/compute/database.ts";
+import type { Database } from "../../compute/engine/database.ts";
 import { chunkSize, fileAccess, type FileAction, type FileMutation } from "../../durable/mcp/files.ts";
 import { list, read, search } from "./mcp-query.ts";
 import { receipt, save } from "./mcp-save.ts";

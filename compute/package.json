@@ -1,0 +1,30 @@
+{
+  "name": "@weave/compute",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.19.0" },
+  "files": ["dist"],
+  "exports": {
+    ".": "./dist/index.js",
+    "./cloud": "./dist/cloud.js",
+    "./node": "./dist/node.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "ws": "8.23.2",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261208.1",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@types/node": "26.6.12",
+    "@types/ws": "8.5.10",
+    "typescript": "5.9.3"
+  }
+}

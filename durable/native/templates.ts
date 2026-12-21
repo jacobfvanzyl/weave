@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { TemplateDefinition, TemplateVersion } from "../../protocol/thread/v2.ts";
 import type { Settings, Sql, Selection } from "./types.ts";
-import { canonical } from "../canonical.ts";
+import { canonical } from "../../compute/canonical.ts";
 
 export class DirectoryError extends Error {}
 const name = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/);

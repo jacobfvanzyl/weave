@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createPatch } from "diff";
 import { manifest, readBlocks, type Store, type Entry, type Selection } from "../replica/store.ts";
-import { blockSize } from "../../compute/sprites/stream.ts";
+import { blockSize } from "../../../compute/engine/sprites/stream.ts";
 import {
   check,
   gitSort,

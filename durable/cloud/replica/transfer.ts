@@ -1,10 +1,10 @@
 import { Buffer } from "node:buffer";
 import { z } from "zod";
-import { PublicationConflict } from "../../../protocol/compute/index.ts";
+import { PublicationConflict } from "../../../compute/contract/index.ts";
 import rules from "../../../pandofs/paths.json" with { type: "json" };
-import type { Database } from "../../compute/database.ts";
-import { TransferPending } from "../../compute/receipts.ts";
-import { blockSize, type ReplicaSession, type Talk } from "../../compute/sprites/stream.ts";
+import type { Database } from "../../../compute/engine/database.ts";
+import { TransferPending } from "../../../compute/engine/receipts.ts";
+import { blockSize, type ReplicaSession, type Talk } from "../../../compute/engine/sprites/stream.ts";
 import type { Base } from "../checkout.ts";
 import { watchCopy } from "./progress.ts";
 import {

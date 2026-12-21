@@ -1,6 +1,6 @@
 import type { EntryId } from "@earendil-works/pi-durable";
 import type { ResourceAction, ResourceResult, Attachment, Content } from "../../protocol/thread/v2.ts";
-import { canonical } from "../canonical.ts";
+import { canonical } from "../../compute/canonical.ts";
 import { relativePath } from "./file-policy.ts";
 import { effective } from "./selection.ts";
 import { project } from "./protocol.ts";

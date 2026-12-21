@@ -30,6 +30,7 @@ bundle check requires the private service and rejects the local simulator.
 From the Weave root, use the two package lockfiles and run the isolated tests.
 
 ```sh
+npm ci --prefix compute --ignore-scripts
 npm ci --prefix durable
 npm ci --prefix cloud
 cargo build -p weave-cli -p weave-holder -p weave-host

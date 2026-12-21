@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { Connection, HostProvider } from "../compute/host.ts";
+import { Connection, HostProvider } from "../../compute/engine/host.ts";
 import { DatabaseSync } from "node:sqlite";
-import { commands } from "../compute/commands.ts";
+import { commands } from "../../compute/engine/commands.ts";
 import { exerciseEnvironment, example, operation, replica } from "./environment-machine.ts";
 import { exercise, plain, until } from "./machine.ts";
-import { bindEnvironment } from "../compute/environment.ts";
-import { bootstrap } from "../compute/bootstrap.ts";
+import { bindEnvironment } from "../../compute/engine/environment.ts";
+import { bootstrap } from "../../compute/engine/bootstrap.ts";
 import { binary, permanent } from "./permanent.ts";
 
 test(

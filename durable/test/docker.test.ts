@@ -5,14 +5,14 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { DockerProvider } from "../compute/docker/index.ts";
-import type { Connector } from "../compute/host.ts";
-import { commands } from "../compute/commands.ts";
+import { DockerProvider } from "../../compute/engine/docker/index.ts";
+import type { Connector } from "../../compute/engine/host.ts";
+import { commands } from "../../compute/engine/commands.ts";
 import { exercise, plain, until } from "./machine.ts";
 import { controller, operation as placed, selection } from "./pool.ts";
 import { example, exerciseEnvironment, operation, replica } from "./environment-machine.ts";
 import { exerciseGit } from "./git-machine.ts";
-import { Processes } from "../processes/index.ts";
+import { Processes } from "../../compute/processes/index.ts";
 import { info, logs, start } from "./process-fixture.ts";
 
 const context = process.env.WEAVE_TEST_DOCKER_CONTEXT;

@@ -7,7 +7,7 @@ import type { Authorize } from "../ag-ui/gateway.ts";
 import type { Parent } from "../native/directory.ts";
 import type { Store } from "./store.ts";
 import { clientDefinition } from "./definitions.ts";
-import { canonical } from "../canonical.ts";
+import { canonical } from "../../compute/canonical.ts";
 
 export const name = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/);
 const resource = z

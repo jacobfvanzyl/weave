@@ -1,6 +1,6 @@
-import type { Database } from "../compute/database.ts";
+import type { Database } from "../../compute/engine/database.ts";
 import type { Copies } from "./checkout.ts";
-import { computerOnly as local } from "../processes/commands.ts";
+import { computerOnly as local } from "../../compute/processes/commands.ts";
 
 // Store the Computer-only route alongside historical tree routes. It cannot
 // be named by the Project API or used as a storage or file authority.

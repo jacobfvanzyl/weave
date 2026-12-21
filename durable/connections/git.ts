@@ -1,18 +1,6 @@
-import type { Readable, Writable } from "node:stream";
 import type { Access } from "./grants.ts";
-
-export type Pack = "upload-pack" | "receive-pack";
-
-// The broker authenticates to the single repository named in the Grant.
-// A peer carries Git protocol bytes only. Headers, stderr, credentials and
-// remote URLs with userinfo have no path back to the command.
-export type GitPeer = {
-  input: Writable;
-  output: Readable;
-  // Resolve after a complete response. Reject if the outcome is unknown.
-  acknowledged: Promise<void>;
-  close(): void;
-};
+import type { GitPeer, Pack, GitAccess } from "../../compute/contract/git.ts";
+export type { GitPeer, Pack, GitAccess } from "../../compute/contract/git.ts";
 export type GitBroker = (access: Access, pack: Pack, signal: AbortSignal) => Promise<GitPeer>;
 
 function canonical(repository: string) {
@@ -37,7 +25,7 @@ function canonical(repository: string) {
 
 // Constructed by trusted placement code. A shell cannot request another
 // broker, account, repository or permission through argv or protocol bytes.
-export function gitAccess(caller: string, access: Access, brokers: ReadonlyMap<string, GitBroker>) {
+export function gitAccess(caller: string, access: Access, brokers: ReadonlyMap<string, GitBroker>): GitAccess {
   const { grant, connection, reference } = access;
   const permission = grant.permission;
   if (
@@ -71,5 +59,3 @@ export function gitAccess(caller: string, access: Access, brokers: ReadonlyMap<s
     },
   });
 }
-
-export type GitAccess = ReturnType<typeof gitAccess>;

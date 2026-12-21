@@ -1,7 +1,7 @@
 // The accepted position index can use either SQLite adapter. It holds
 // no directory paths, payloads or publication authority.
 import { TreeClient, TreeError, digest, type RevisionId } from "@pandofs/contracts/sdk";
-import { PublicationConflict } from "../protocol/compute/index.ts";
+import { PublicationConflict } from "../compute/contract/index.ts";
 
 type Database = {
   exec(sql: string): void;

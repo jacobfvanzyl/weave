@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ComputerPool, type Offer, type Policy } from "../compute/pool.ts";
-import type { Operation, Service } from "../../protocol/compute/service.ts";
+import { ComputerPool, type Offer, type Policy } from "../../compute/engine/pool.ts";
+import type { Operation, Service } from "../../compute/contract/service.ts";
 import { localSprites, request, until } from "./local-sprites.ts";
 
 const { tree, directory, environment, profile } = request;

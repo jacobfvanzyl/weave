@@ -1,10 +1,10 @@
 // Both deployments use the same placement and native Process service.
 // Only the provisioner, access scope and spending authority differ.
-import type { ComputerPool } from "../compute/pool.ts";
-import { resolveEnvironment } from "../compute/environment.ts";
+import type { ComputerPool } from "../../compute/engine/pool.ts";
+import { resolveEnvironment } from "../../compute/engine/environment.ts";
 import { NativeProcesses } from "../native/process-controller.ts";
-import { execution, filesOnly, selection } from "../compute/resources.ts";
-import type { ComputeGrants } from "../processes/grants/index.ts";
+import { execution, filesOnly, selection } from "../../compute/engine/resources.ts";
+import type { ComputeGrants } from "../../compute/processes/grants/index.ts";
 import type { RegisteredComputer } from "../../protocol/thread/v2.ts";
 import { installed, permanentOptions } from "./permanent.ts";
 import type { Copies } from "./checkout.ts";

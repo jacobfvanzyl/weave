@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Computer, ComputeProvider, Execution, Program } from "../../protocol/compute/index.ts";
-import { PublicationConflict, SpawnRefused } from "../../protocol/compute/index.ts";
-import { commands } from "../compute/commands.ts";
-import { SimulatedProvider } from "../compute/simulated.ts";
+import type { Computer, ComputeProvider, Execution, Program } from "../../compute/contract/index.ts";
+import { PublicationConflict, SpawnRefused } from "../../compute/contract/index.ts";
+import { commands } from "../../compute/engine/commands.ts";
+import { SimulatedProvider } from "../../compute/engine/simulated.ts";
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 const command: Program = { mode: "command", command: "build" };

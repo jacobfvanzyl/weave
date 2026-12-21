@@ -3,8 +3,8 @@
 import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import type { Socket } from "../../compute/sprites/api.ts";
-import { bootstrapReplica, stream, type ReplicaSession } from "../../compute/sprites/stream.ts";
+import type { Socket } from "../../../compute/engine/sprites/api.ts";
+import { bootstrapReplica, stream, type ReplicaSession } from "../../../compute/engine/sprites/stream.ts";
 
 export const source = readFileSync(import.meta.dirname + "/../replica/replica.py", "utf8");
 export function python(cwd: string, receive: (output: Buffer) => void, inspect?: (frame: Buffer) => void) {

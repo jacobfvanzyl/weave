@@ -8,7 +8,7 @@ import { ready, result, waitingTools } from "../waits.ts";
 import { digest, project, protocol, validate, validCommand } from "./protocol.ts";
 import { admit, bind, close, session, snapshot } from "./state.ts";
 import { configure } from "./model.ts";
-import { canonical } from "../canonical.ts";
+import { canonical } from "../../compute/canonical.ts";
 import { capabilities } from "./templates.ts";
 import { fileRead } from "./file-policy.ts";
 import { catalog, finish, present, propose } from "./tools.ts";

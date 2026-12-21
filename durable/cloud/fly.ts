@@ -6,8 +6,8 @@ import { attachments } from "./attachments.ts";
 import { local, scratch, launchHead } from "./scope.ts";
 import { permanent } from "./permanent.ts";
 import type { Computers } from "./machines.ts";
-import { ComputerPool } from "../compute/pool.ts";
-import { Api, ApiError } from "../compute/sprites/api.ts";
+import { ComputerPool } from "../../compute/engine/pool.ts";
+import { Api, ApiError } from "../../compute/engine/sprites/api.ts";
 import {
   allowance,
   assignment,
@@ -18,19 +18,19 @@ import {
   grantId,
   verifyScope,
   type Assignment,
-} from "../compute/sprites/assigned.ts";
-import { SpriteRuntime } from "../compute/sprites/runtime.ts";
+} from "../../compute/engine/sprites/assigned.ts";
+import { SpriteRuntime } from "../../compute/engine/sprites/runtime.ts";
 import type { AgentRequest } from "../native/processes.ts";
 import type { ProcessAction, ProcessResult } from "../../protocol/thread/v2.ts";
-import { processChoices } from "../compute/resources.ts";
+import { processChoices } from "../../compute/engine/resources.ts";
 import { linux } from "./linux.ts";
-import { database } from "./database.ts";
+import { database } from "../../compute/cloud.ts";
 import { connect } from "./socket.ts";
 import { decode } from "./devices.ts";
 import { blockedCapture, transfer } from "./transfer.ts";
 import { allowCapture, detail, initialize, keepBoth, snapshot, staged, rescueReplica } from "./stopped.ts";
-import { checked, type Constraints } from "../processes/contract.ts";
-import type { ComputeGrants, Decision, ExternalAction } from "../processes/grants/index.ts";
+import { checked, type Constraints } from "../../compute/processes/contract.ts";
+import type { ComputeGrants, Decision, ExternalAction } from "../../compute/processes/grants/index.ts";
 import type { Copies } from "./checkout.ts";
 import { replica } from "./replica/transfer.ts";
 import { progressOf } from "./replica/progress.ts";

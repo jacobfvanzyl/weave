@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { Connector } from "../compute/sprites/api.ts";
+import type { Connector } from "../../compute/engine/sprites/api.ts";
 
 // Keep the Sprites session, frame parser, reconnect offsets and deadline
 // enforcement common to Node and workerd. The Workers runtime handles pings.

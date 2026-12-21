@@ -141,6 +141,7 @@ From the Weave root, with the normal Rust and durable development tools,
 Node 24, Bun, Git, jq and SSH access to the private PandoFS repository:
 
 ```sh
+npm ci --prefix compute --ignore-scripts
 npm ci --prefix durable
 cargo build -p weave-host
 pandofs/build --test

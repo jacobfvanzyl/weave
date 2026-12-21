@@ -1,4 +1,4 @@
-import { fingerprint } from "../canonical.ts";
+import { fingerprint } from "../../compute/canonical.ts";
 import { compile } from "@earendil-works/pi-schema";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import type { Frame, Item, Protocol, Action, Queued } from "../../protocol/thread/v2.ts";

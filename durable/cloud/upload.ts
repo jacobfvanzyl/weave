@@ -2,7 +2,7 @@
 // a pathless, verified acknowledgement, never a body or a file identifier.
 import { Buffer } from "node:buffer";
 import { z } from "zod";
-import { blockSize } from "../compute/sprites/stream.ts";
+import { blockSize } from "../../compute/engine/sprites/stream.ts";
 import { importBase, stageToken, parts, chmod, reuse, reusePart } from "./replica/import.ts";
 import { entry, hash, path, same } from "./replica/store.ts";
 import { frame, BadPage } from "./replica/wire.ts";

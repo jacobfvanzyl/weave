@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { SpawnRefused, type ComputeProvider } from "../../protocol/compute/index.ts";
-import { commands } from "../compute/commands.ts";
+import { SpawnRefused, type ComputeProvider } from "../../compute/contract/index.ts";
+import { commands } from "../../compute/engine/commands.ts";
 import { localSprites, request, until } from "./local-sprites.ts";
 import { example } from "./environment-machine.ts";
 const { computer, environment, profile, tree, revision, directory, key } = request;

@@ -4,7 +4,7 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { allowed } from "../../../pandofs/cloud/path.ts";
-import { blockSize } from "../../compute/sprites/stream.ts";
+import { blockSize } from "../../../compute/engine/sprites/stream.ts";
 import type { Base, File, Outcome } from "../checkout.ts";
 import { fileBlocks, type OpenFile } from "../file-stream.ts";
 import type { Delta } from "./delta.ts";

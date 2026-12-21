@@ -12,6 +12,7 @@ uses isolated app clients, an emulated R2 bucket and synthetic providers.
 From the repository root, with Node 22.19 or newer and the pinned Rust toolchain, run
 
 ```sh
+npm ci --prefix compute --ignore-scripts
 npm ci --prefix durable --ignore-scripts
 npm run typecheck --prefix durable
 npm test --prefix durable

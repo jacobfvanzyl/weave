@@ -2,7 +2,7 @@
 // Only the existing commit + proof path may make a sealed selection visible.
 import { Buffer } from "node:buffer";
 import { z } from "zod";
-import { blockSize } from "../../compute/sprites/stream.ts";
+import { blockSize } from "../../../compute/engine/sprites/stream.ts";
 import type { Base } from "../checkout.ts";
 import { hash, path, type Block, type Range, type Change } from "./store.ts";
 import { decode, importBase, importRequest, reuse } from "./import.ts";

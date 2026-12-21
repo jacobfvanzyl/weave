@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import type { Socket } from "../../compute/sprites/api.ts";
-import { stream } from "../../compute/sprites/stream.ts";
+import type { Socket } from "../../../compute/engine/sprites/api.ts";
+import { stream } from "../../../compute/engine/sprites/stream.ts";
 
 const info = Buffer.from(JSON.stringify({ type: "session_info", session_id: "test-1", tty: false }));
 function peer(react: (emit: (b: Buffer) => void) => void, exit = 0) {

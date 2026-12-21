@@ -1,6 +1,6 @@
 // The trusted service supplies Connections and Grants. A caller can never
 // choose an account, broker or resource by sending tool arguments.
-import { fingerprint } from "../canonical.ts";
+import { fingerprint } from "../../compute/canonical.ts";
 
 export type Connection = Readonly<{
   id: string;

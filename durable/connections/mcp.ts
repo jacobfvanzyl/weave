@@ -1,6 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
-import { canonical } from "../canonical.ts";
+import { canonical } from "../../compute/canonical.ts";
 import type { Operation, Receipt, Services } from "../native/types.ts";
 import type { ToolSpec } from "../waits.ts";
 import type { Access, Mcp } from "./grants.ts";

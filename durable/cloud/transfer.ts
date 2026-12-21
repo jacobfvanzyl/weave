@@ -3,9 +3,9 @@
 // cross the shell as base64 data, never interpolated shell syntax.
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { PublicationConflict } from "../../protocol/compute/index.ts";
-import type { Database } from "../compute/database.ts";
-import type { Transfer } from "../compute/sprites/runtime.ts";
+import { PublicationConflict } from "../../compute/contract/index.ts";
+import type { Database } from "../../compute/engine/database.ts";
+import type { Transfer } from "../../compute/engine/sprites/runtime.ts";
 import { sample, type Base, type Copies, type File } from "./checkout.ts";
 import { allowed } from "../../pandofs/cloud/path.ts";
 import rules from "../../pandofs/paths.json" with { type: "json" };

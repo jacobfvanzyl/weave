@@ -1,10 +1,10 @@
 // Adapt Pi's private tool, approval and cancellation protocol to the
 // same plans, admission checks and control operations as paired clients.
 import type { ProcessAction, ProcessInfo } from "../../protocol/thread/v2.ts";
-import { commandInfo, computerOnly } from "../processes/commands.ts";
-import { digest } from "../compute/proposal.ts";
-import { checked, inaccessible } from "../processes/contract.ts";
-import { Processes } from "../processes/index.ts";
+import { commandInfo, computerOnly } from "../../compute/processes/commands.ts";
+import { digest } from "../../compute/engine/proposal.ts";
+import { checked, inaccessible } from "../../compute/processes/contract.ts";
+import { Processes } from "../../compute/processes/index.ts";
 import type { AgentRequest, Preview, ProcessPort } from "./processes.ts";
 import type { Operation, Receipt, Resolve } from "./types.ts";
 

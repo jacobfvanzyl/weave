@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import type { TestContext } from "node:test";
-import { SpawnRefused, type Execution, type Program } from "../../protocol/compute/index.ts";
-import { commands } from "../compute/commands.ts";
-import { Connection, type Connector, type HostProvider } from "../compute/host.ts";
-import type { ComputerOptions } from "../compute/leased.ts";
-import type { Placement } from "../compute/placement.ts";
-import { resolveEnvironment } from "../compute/environment.ts";
+import { SpawnRefused, type Execution, type Program } from "../../compute/contract/index.ts";
+import { commands } from "../../compute/engine/commands.ts";
+import { Connection, type Connector, type HostProvider } from "../../compute/engine/host.ts";
+import type { ComputerOptions } from "../../compute/engine/leased.ts";
+import type { Placement } from "../../compute/engine/placement.ts";
+import { resolveEnvironment } from "../../compute/engine/environment.ts";
 
 export const plain = resolveEnvironment({ tree: "fixture", environment: { id: "plain", version: "1" } });
 

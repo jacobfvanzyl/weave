@@ -3,7 +3,7 @@
 import { createMcpHandler, McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { CommandAction, CommandResult, ComputeGrant, ProcessResult } from "../../protocol/thread/v2.ts";
-import type { ExternalAction, ExternalResult } from "../processes/grants/index.ts";
+import type { ExternalAction, ExternalResult } from "../../compute/processes/grants/index.ts";
 import { fileAccess, fileInputs, type Files } from "./files.ts";
 import { guidance } from "./guidance.ts";
 import {
@@ -15,7 +15,7 @@ import {
   worktreeRun,
   type Authorize,
 } from "./worktree.ts";
-import { requirements } from "../processes/contract.ts";
+import { requirements } from "../../compute/processes/contract.ts";
 
 export type Commands = (action: CommandAction) => Promise<CommandResult>;
 type Publishing = {

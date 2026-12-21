@@ -4,7 +4,7 @@
 import { Buffer } from "node:buffer";
 import { deflateSync, inflateSync } from "node:zlib";
 import { z } from "zod";
-import { blockSize } from "../../compute/sprites/stream.ts";
+import { blockSize } from "../../../compute/engine/sprites/stream.ts";
 import { hash, sha, type Block } from "./store.ts";
 
 export const binaryPage = "application/vnd.weave.page-v1";

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { fixture } from "./pool.ts";
-import { TransferPending } from "../compute/receipts.ts";
+import { TransferPending } from "../../compute/engine/receipts.ts";
 import { attachments, finishAttachment } from "../cloud/attachments.ts";
 import type { CommandResult } from "../../protocol/thread/v2.ts";
 

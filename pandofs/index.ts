@@ -4,9 +4,9 @@ import { isAbsolute } from "node:path";
 import { WorkingTree } from "./working-tree.ts";
 export { WorkingTree };
 import { TreeClient, TreeError, type RevisionId } from "@pandofs/contracts/sdk";
-import type { WriterReplica } from "../durable/compute/leased.ts";
-import type { ReservationProof } from "../durable/compute/receipts.ts";
-import { PublicationConflict, SpawnRefused } from "../protocol/compute/index.ts";
+import type { WriterReplica } from "../compute/engine/leased.ts";
+import type { ReservationProof } from "../compute/engine/receipts.ts";
+import { PublicationConflict, SpawnRefused } from "../compute/contract/index.ts";
 import { storeSpec, type Repository } from "./repository.ts";
 import { invoke } from "./helper.ts";
 export { PermanentAttachments, type PermanentAttachment, type ConflictReview } from "./attachments.ts";
@@ -14,14 +14,14 @@ export type { CopyOwner, CopyRequest } from "./copies.ts";
 export { TreeCatalog, type ImportRequest, type CatalogEntry } from "./catalog.ts";
 export { TreeClient, TreeError, type Repository };
 export { nativeFiles, type FileGrant } from "./files.ts";
-export { HostProvider } from "../durable/compute/host.ts";
-export { commands, shellService } from "../durable/compute/commands.ts";
+export { HostProvider } from "../compute/engine/host.ts";
+export { commands, shellService } from "../compute/engine/commands.ts";
 export {
   reviewEnvironment,
   resolveEnvironment,
   type Requirements,
   type ProjectTrust,
-} from "../durable/compute/environment.ts";
+} from "../compute/engine/environment.ts";
 
 type Options = {
   mode: "--unencrypted-dev";

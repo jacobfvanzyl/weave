@@ -13,12 +13,12 @@ the previous operations for stored calls and older non-cloud integrations.
 
 ## Embedding
 
-[Processes](index.ts) handles authenticated requests, approval checks,
+[Processes](../../compute/processes/index.ts) handles authenticated requests, approval checks,
 placement and recovery without starting Pi. Import the
-[execution types](../../protocol/compute/service.ts) in the controller,
+[execution types](../../compute/contract/service.ts) in the controller,
 pool and providers. Keep tool calls, journal entries and turn cancellation
 in the [native adapter](../native/process-controller.ts). The shared
-[Process schema](contract.ts) validates the existing operations catalog.
+[Process schema](../../compute/processes/contract.ts) validates the existing operations catalog.
 
 Run one controller per
 [ComputerPool](../../protocol/compute/README.md#placement-and-lifetime-wve-324).

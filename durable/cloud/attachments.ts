@@ -1,8 +1,8 @@
 // A logical attachment names a verified checkout, never a directory
 // provided by a client. The immutable tree lives independently in PandoFS.
 import type { CommandAction, CommandResult, TreeAttachment } from "../../protocol/thread/v2.ts";
-import type { Database } from "../compute/database.ts";
-import { digest } from "../compute/proposal.ts";
+import type { Database } from "../../compute/engine/database.ts";
+import { digest } from "../../compute/engine/proposal.ts";
 import type { Scope } from "./fly.ts";
 
 export type Mount = Extract<CommandAction, { kind: "attachments" | "attach" | "detach" }>;

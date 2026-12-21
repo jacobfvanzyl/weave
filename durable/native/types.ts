@@ -17,7 +17,7 @@ import type {
   Selection,
   Target as ComputeTarget,
   Resolve,
-} from "../../protocol/compute/service.ts";
+} from "../../compute/contract/service.ts";
 import type { Preview } from "./processes.ts";
 import type { ToolSpec, result, unknown } from "../waits.ts";
 

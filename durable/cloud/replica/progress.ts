@@ -1,6 +1,6 @@
 // The helper can report only its own checkout. For Computer-side file
 // counts use the existing private lease, never a name or a Project alone.
-import type { Database } from "../../compute/database.ts";
+import type { Database } from "../../../compute/engine/database.ts";
 
 export type ReplicaProgress = {
   phase: "install" | "capture";

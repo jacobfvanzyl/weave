@@ -4,8 +4,8 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { Database } from "../compute/database.ts";
-import type { Processes } from "../processes/index.ts";
+import type { Database } from "../../compute/engine/database.ts";
+import type { Processes } from "../../compute/processes/index.ts";
 import type { Copies, File } from "./checkout.ts";
 import { blockedCapture, parse, validateCopy } from "./transfer.ts";
 import { DirectoryPage, manifest, publish, path, type Selection, type Store } from "./replica/store.ts";

@@ -1,6 +1,6 @@
 # Running Weave shell commands on a Fly.io Sprite
 
-WVE-319, 2026-12-16. The [Node provider](../../durable/compute/sprites/index.ts)
+WVE-319, 2026-12-16. The [Node provider](../../compute/engine/sprites/index.ts)
 at `c5f69585` ran four shell commands on one disposable Linux x86-64 Sprite.
 All four exited with code zero. The last command survived a provider restart,
 and its on-disk counter recorded a single launch.
@@ -8,7 +8,7 @@ and its on-disk counter recorded a single launch.
 ## What ran
 
 A temporary harness on the Mac used Node 26.12.1, flyctl 0.5.30 and the
-[command bridge](../../durable/compute/commands.ts). No model call or cloud
+[command bridge](../../compute/engine/commands.ts). No model call or cloud
 Thread was involved. A separate lease kept the Computer available between
 commands. Without that lease the provider deletes the Sprite on final release.
 

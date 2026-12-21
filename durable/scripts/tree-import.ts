@@ -21,7 +21,7 @@ import { join, sep } from "node:path";
 import { z } from "zod";
 import { generatedDirectory, privateName } from "../../pandofs/paths.ts";
 import { allowed } from "../../pandofs/cloud/path.ts";
-import { blockSize } from "../compute/sprites/stream.ts";
+import { blockSize } from "../../compute/engine/sprites/stream.ts";
 import {
   entry,
   hash,

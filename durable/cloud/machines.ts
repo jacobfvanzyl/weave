@@ -3,7 +3,7 @@
 import { Buffer } from "node:buffer";
 import { decode, signature } from "./devices.ts";
 import type { ComputerRegistration, RegisteredComputer } from "../../protocol/thread/v2.ts";
-import { registration } from "../processes/grants/ledger.ts";
+import { registration } from "../../compute/processes/grants/ledger.ts";
 
 const algorithm = { name: "ECDSA", namedCurve: "P-256" };
 function publicKey(point: string) {

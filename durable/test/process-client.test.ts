@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { SpawnRefused } from "../../protocol/compute/index.ts";
-import { execution, filesOnly } from "../compute/resources.ts";
-import { Processes } from "../processes/index.ts";
-import type { ClientAction, Plan, ProcessClient } from "../processes/contract.ts";
+import { SpawnRefused } from "../../compute/contract/index.ts";
+import { execution, filesOnly } from "../../compute/engine/resources.ts";
+import { Processes } from "../../compute/processes/index.ts";
+import type { ClientAction, Plan, ProcessClient } from "../../compute/processes/contract.ts";
 import { controller } from "./pool.ts";
 import { localSprites, request, until } from "./local-sprites.ts";
 

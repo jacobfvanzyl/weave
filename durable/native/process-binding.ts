@@ -2,7 +2,7 @@
 // controller. There is no public HTTP route and no provider secret in a DO.
 import type { ProcessResult } from "../../protocol/thread/v2.ts";
 import type { Receipt } from "./types.ts";
-import { inaccessible } from "../processes/contract.ts";
+import { inaccessible } from "../../compute/processes/contract.ts";
 import type { ProcessPort, Envelope, Preview } from "./processes.ts";
 
 export function processPort(service: Fetcher): ProcessPort {

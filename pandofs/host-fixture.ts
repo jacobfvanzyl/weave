@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { resolveEnvironment } from "../durable/compute/environment.ts";
+import { resolveEnvironment } from "../compute/engine/environment.ts";
 
 export const host = resolve("../target/debug/weave-compute-host");
 export function nativeComputer(tree: string) {

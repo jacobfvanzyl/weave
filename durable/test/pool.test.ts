@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { controller, fixture, operation, selection } from "./pool.ts";
 import { request } from "./local-sprites.ts";
-import { TransferPending } from "../compute/receipts.ts";
+import { TransferPending } from "../../compute/engine/receipts.ts";
 
 const { computer } = request;
 

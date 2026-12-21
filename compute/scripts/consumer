@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+npm pack --pack-destination "$tmp" --silent
+cd "$tmp"
+echo '{"private":true,"type":"module"}' >package.json
+npm install --ignore-scripts --no-audit --no-fund --prefer-offline ./*.tgz
+node --input-type=module <<'JS'
+import assert from "node:assert/strict";
+import { ComputerPool, Processes } from "@weave/compute";
+import { DatabaseSync } from "@weave/compute/node";
+const db = new DatabaseSync(":memory:");
+const pool = new ComputerPool({ db, computers: [] });
+const service = new Processes({pool, select: () => null, policy: () => { throw Error(); }});
+assert.deepEqual(await service.person({kind:"list"}),{kind:"list",processes:[],before:null});
+await service.close();
+await pool.close();
+db.close();
+JS

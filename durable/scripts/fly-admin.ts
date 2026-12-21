@@ -17,7 +17,7 @@ import {
   verifyScope,
   unsampled,
   type Assignment,
-} from "../compute/sprites/assigned.ts";
+} from "../../compute/engine/sprites/assigned.ts";
 
 // Child IDs are compound. A bare root ID must never reach DELETE.
 export const childId = z.string().regex(/^[0-9a-f]{32}:[0-9a-f]{64}$/);

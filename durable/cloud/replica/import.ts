@@ -2,7 +2,7 @@
 // arbitrary copy-by-hash operation. Stage never changes the visible tree.
 import { Buffer } from "node:buffer";
 import { z } from "zod";
-import { blockSize } from "../../compute/sprites/stream.ts";
+import { blockSize } from "../../../compute/engine/sprites/stream.ts";
 import { hash, path, entry, publish, type Store, type Reuse } from "./store.ts";
 
 export const importBase = z.strictObject({ revision: z.int().positive(), revisionId: hash });

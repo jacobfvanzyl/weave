@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Applications, Scope } from "./applications.ts";
 import type { Store } from "./store.ts";
 import type { Operation, Receipt, Services } from "../native/types.ts";
-import { canonical } from "../canonical.ts";
+import { canonical } from "../../compute/canonical.ts";
 import { matches, clientName } from "./definitions.ts";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{22}$/);

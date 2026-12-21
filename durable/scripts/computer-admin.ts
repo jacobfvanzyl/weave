@@ -15,7 +15,7 @@ import { join, dirname } from "node:path";
 import { z } from "zod";
 import { treeStatus } from "./tree-backup.ts";
 import { allocate, renew, personal, owned, childId, revokeChild, type Receipt } from "./fly-admin.ts";
-import { grantId, type Assignment } from "../compute/sprites/assigned.ts";
+import { grantId, type Assignment } from "../../compute/engine/sprites/assigned.ts";
 import { stopped as pending, kept } from "../cloud/stopped.ts";
 import { parse, validateCopy } from "../cloud/transfer.ts";
 import { entry, manifest, readBlocks } from "../cloud/replica/store.ts";

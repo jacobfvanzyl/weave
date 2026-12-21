@@ -5,11 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { binary, permanent } from "./permanent.ts";
-import { Connection, HostProvider } from "../compute/host.ts";
+import { Connection, HostProvider } from "../../compute/engine/host.ts";
 import { plain, until } from "./machine.ts";
 import { example, replica } from "./environment-machine.ts";
-import { ComputerPool } from "../compute/pool.ts";
-import { Processes } from "../processes/index.ts";
+import { ComputerPool } from "../../compute/engine/pool.ts";
+import { Processes } from "../../compute/processes/index.ts";
 import { start, info } from "./process-fixture.ts";
 
 test(

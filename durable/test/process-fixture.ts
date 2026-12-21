@@ -4,12 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 import type { ProcessAction, ProcessInfo } from "../../protocol/thread/v2.ts";
 import type { ProcessPort } from "../native/processes.ts";
 import { NativeProcesses } from "../native/process-controller.ts";
-import { ComputerPool, type Policy } from "../compute/pool.ts";
-import { HostProvider } from "../compute/host.ts";
+import { ComputerPool, type Policy } from "../../compute/engine/pool.ts";
+import { HostProvider } from "../../compute/engine/host.ts";
 import { permanent, type Cleanup } from "./permanent.ts";
 import { plain } from "./machine.ts";
 import { replica } from "./environment-machine.ts";
-import { execution, filesOnly } from "../compute/resources.ts";
+import { execution, filesOnly } from "../../compute/engine/resources.ts";
 
 export async function machineProcesses(t: Cleanup, pollMs = 25) {
   const host = permanent(t);

@@ -4,7 +4,7 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { createTarDecoder } from "modern-tar";
-import { blockSize } from "../../compute/sprites/stream.ts";
+import { blockSize } from "../../../compute/engine/sprites/stream.ts";
 import { DirectoryPage, type Store, type Change } from "../replica/store.ts";
 import {
   check,

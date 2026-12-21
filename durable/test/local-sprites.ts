@@ -8,9 +8,9 @@ import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer, type WebSocket } from "ws";
-import { PublicationConflict, type Execution } from "../../protocol/compute/index.ts";
-import { SpritesProvider } from "../compute/sprites/index.ts";
-import { resolveEnvironment } from "../compute/environment.ts";
+import { PublicationConflict, type Execution } from "../../compute/contract/index.ts";
+import { SpritesProvider } from "../../compute/engine/sprites/index.ts";
+import { resolveEnvironment } from "../../compute/engine/environment.ts";
 
 const plain = resolveEnvironment({ tree: "a", environment: { id: "base", version: "1" } });
 export const request: Execution = {

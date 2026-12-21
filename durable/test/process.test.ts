@@ -10,7 +10,7 @@ import type { ProcessAction } from "../../protocol/thread/v2.ts";
 import { processTools } from "../native/processes.ts";
 import { open } from "./native-client.ts";
 import { connectedFixtures } from "../native/fixture.ts";
-import { execution, filesOnly } from "../compute/resources.ts";
+import { execution, filesOnly } from "../../compute/engine/resources.ts";
 
 const hour = 3_600_000;
 const { tree, environment, profile } = request;

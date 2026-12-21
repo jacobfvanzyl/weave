@@ -9,7 +9,7 @@ import { source, privateSession } from "./replica.ts";
 import { replica } from "../replica/transfer.ts";
 import { sha, type Store, type Entry } from "../replica/store.ts";
 import { initializeTransfers } from "../transfer.ts";
-import { TransferPending } from "../../compute/receipts.ts";
+import { TransferPending } from "../../../compute/engine/receipts.ts";
 
 const count = 100000;
 const total = 10 * 2 ** 30;

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { TemplateVersion } from "../../protocol/thread/v2.ts";
-import { canonical } from "../canonical.ts";
+import { canonical } from "../../compute/canonical.ts";
 import { reference, suggestionSchema } from "../native/templates.ts";
 import { bindingSchema, budgetSchema, name, type Applications, type Install } from "./applications.ts";
 import type { Store } from "./store.ts";

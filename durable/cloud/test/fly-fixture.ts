@@ -6,7 +6,7 @@ import type { TestContext } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
-import { bootstrapReplica } from "../../compute/sprites/stream.ts";
+import { bootstrapReplica } from "../../../compute/engine/sprites/stream.ts";
 import { python } from "./replica.ts";
 import { tmpdir } from "node:os";
 import { Response, WebSocketPair } from "miniflare";
@@ -20,7 +20,7 @@ import {
   reusableActions,
   monthlyCents,
   type Assignment,
-} from "../../compute/sprites/assigned.ts";
+} from "../../../compute/engine/sprites/assigned.ts";
 import { privateTree, bootstrap } from "./private.ts";
 import { pair } from "./client.ts";
 

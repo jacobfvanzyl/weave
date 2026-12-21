@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { Connection } from "../compute/host.ts";
+import { Connection } from "../../compute/engine/host.ts";
 import { plain, until } from "./machine.ts";
 
 export const binary = process.env.WEAVE_TEST_COMPUTE_HOST;
