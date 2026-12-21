@@ -469,8 +469,8 @@ async fn finish(
     }
     let mut complete = false;
     if let Some(scan) = source {
-        // This checkout was fully hashed against its prepared selection
-        // before opening the exact current revision. If it also matches
+        // The scan verified the prepared selection, reusing trusted digests
+        // where possible, before opening the revision. If it also matches
         // the complete published manifest, there is no transfer to guard
         // with a second scan. Still confirm the head before acknowledging.
         if record.complete.as_ref() == Some(transfer.base)

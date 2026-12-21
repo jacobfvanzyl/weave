@@ -692,7 +692,8 @@ manifest. Reusing a file still requires a verified digest. Unexpected
 idle edits and failed proofs block launch. Computer checks read the files
 even when the [Git helper](../durable/mcp/files.md#follow-a-transfer)
 can skip local content reads. Both checks take time on large trees.
-See the [live measurements and local load tests](../docs/research/2026-12-18-incremental-working-trees.md).
+See the [three live runs on one Sprite](../docs/research/2026-12-21-computer-attachments.md)
+and the [earlier load tests](../docs/research/2026-12-18-incremental-working-trees.md).
 
 Long transfers can span multiple Worker alarms. Leave the same command open
 or reopen it later. During checkout, Weave rechecks the approval and disk
