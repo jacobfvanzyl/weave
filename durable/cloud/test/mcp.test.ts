@@ -14,6 +14,8 @@ import {
   legacyTransfer,
 } from "./worktree.ts";
 import { generate, fileCount, byteCount } from "./worktree-fixture.ts";
+import { flushResult } from "../archive.ts";
+import { flushArchive } from "../../scripts/tree-backup.ts";
 import { authorization, callback, register } from "./oauth.ts";
 import { test, type TestContext } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -1354,6 +1356,113 @@ test("one-way recovery fills only the missing first pack of a concurrent pair", 
   const counts = status?.transfer as Record<string, number>;
   assert.equal(counts.completedFiles, 1027);
   assert.equal(counts.resumedFiles, 512);
+  assert.equal(f.launches, 0);
+});
+
+test("packed Project reads survive a failed archive, restart and a cold restore", withCli, async (t) => {
+  let online!: () => void;
+  let restore!: (pin: { revision: number; revisionId: string }) => void;
+  const { p, f, ipad } = await fixture(t, true, false, true, (cfg) => {
+    // Simulate a named repository whose archive cannot accept writes.
+    // Later replace only the Tree namespace, keeping the real catalog and
+    // paired devices. The recovery object has no access to the old SQLite.
+    const modules = cfg.manifest!.modules;
+    modules["production.mjs"] = modules["pilot.mjs"];
+    modules["pilot.mjs"] = {
+      type: "esm",
+      contents: `
+        import { Tree as Live } from "./production.mjs";
+        export { default, Authority, Compute, Dispatcher, ModelGrant } from "./production.mjs";
+        export class Tree extends Live {
+          constructor(ctx,env) {
+            const b=env.BUCKET;
+            super(ctx,env.PAUSED ? {...env,BUCKET:{
+              get:b.get.bind(b), list:b.list.bind(b),
+              put:(key,...args)=>{
+                if(key.startsWith("weave-projects/")) throw Error("Archive offline");
+                return b.put(key,...args);
+              }
+            }} : env);
+          }
+        }
+        export class RestoredTree extends Live {
+          constructor(ctx,env) {
+            super(ctx,env);
+            ctx.blockConcurrencyWhile(async () => {
+              if (await ctx.storage.get("tree-name")) throw Error("Expected a fresh Tree");
+              await ctx.storage.put("last-confirmed",JSON.parse(env.PIN));
+            });
+          }
+        }
+      `,
+    };
+    cfg.env!.PAUSED = { type: "text", value: "1" };
+    cfg.exports!.RestoredTree = { type: "durable-object", storage: "sqlite" };
+    online = () => {
+      delete cfg.env!.PAUSED;
+    };
+    restore = (pin) => {
+      cfg.env!.PIN = { type: "text", value: JSON.stringify(pin) };
+      cfg.env!.TREES = { type: "durable-object", worker: cfg.name, exportName: "RestoredTree" };
+    };
+  });
+  const { call } = await personalSession(t, p);
+  const { root, git, prepare, publish } = await gitWorktree(t, p.origin);
+  const dir = join(root, "packed");
+  await mkdir(dir);
+  for (let i = 0; i < 530; i++) writeFileSync(join(dir, "item-" + i), "sample " + i);
+  const split = Buffer.alloc((4 << 20) + 17, 0xab);
+  await writeFile(join(dir, "split"), split);
+  await git(root, "add", "--", "packed");
+  const push = async () => {
+    const { request } = await prepare();
+    await call("weave_publish", { request });
+    return publish(request);
+  };
+  const first = await push();
+  const project = first.tree;
+  assert.equal(first.revision, 2);
+  await writeFile(join(root, "input"), "second");
+  const next = await push();
+  assert.equal(next.tree, project);
+  assert.equal(next.revision, 3);
+  assert.equal(next.changes, 1);
+  const expected = { tree: project, revision: next.revision, revisionId: next.revisionId };
+  const owner = (method: string, params?: object) => p.operator(method, { project, ...params });
+  const read = async (revision: string, path: string, bytes: Buffer) => {
+    const response = await fetch(p.origin + "/tree/file", {
+      headers: ipad.downloadHeaders(path, revision, undefined, undefined, project),
+      redirect: "error",
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("X-Weave-Revision"), revision);
+    assert.ok(Buffer.from(await response.arrayBuffer()).equals(bytes));
+  };
+  const history = async () => {
+    assert.deepEqual(await owner("tree/status"), expected);
+    await read(first.revisionId, "input", Buffer.from("dirty"));
+    await read(next.revisionId, "input", Buffer.from("second"));
+    await read(next.revisionId, "packed/item-520", Buffer.from("sample 520"));
+    await read(next.revisionId, "packed/split", split);
+  };
+  const pending = flushResult.parse(await owner("tree/flush"));
+  assert.equal(pending.archived, null);
+  assert.ok(pending.pendingBytes > split.byteLength && pending.pendingObjects > 0);
+  assert.equal(pending.error, "unavailable");
+  const prefix = "weave-projects/" + project + "/tree/";
+  const keys = async () =>
+    (await (await p.runtime.getR2Bucket("BUCKET")).list({ prefix })).objects.map((o) => o.key);
+  assert.deepEqual(await keys(), []);
+  await p.restart();
+  await history();
+  assert.deepEqual(await keys(), []);
+  online();
+  await p.restart();
+  assert.deepEqual(await flushArchive(owner, true), expected);
+  assert.ok((await keys()).some((k) => k.startsWith(prefix + "private-v3-pack-")));
+  restore({ revision: next.revision, revisionId: next.revisionId });
+  await p.restart();
+  await history();
   assert.equal(f.launches, 0);
 });
 

@@ -1,7 +1,7 @@
 // Real Git objects and references, with only the GitHub HTTP boundary
 // replaced. All paths, identities, credentials and bytes are synthetic.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -36,7 +36,18 @@ export function githubFixture(t: TestContext) {
     });
   const text = (...args: string[]) => git(args).toString().trim();
   text("init", "--bare", "-q", "-b", "main");
-  const blob = (value: string | Buffer) => git(["hash-object", "-w", "--stdin"], value).toString().trim();
+  const blob = (value: string | Buffer) => {
+    // A large synchronous stdin pipe can stall both Node and Git on macOS.
+    // Hash the exact bytes in the fixture's private directory, without
+    // applying path-dependent Git attributes or clean filters.
+    const file = join(dir, "fixture-blob");
+    writeFileSync(file, value, { flag: "wx", mode: 0o600 });
+    try {
+      return text("hash-object", "-w", "--no-filters", "--", file);
+    } finally {
+      rmSync(file);
+    }
+  };
   const tree = (base: string | null, changes: Change[]) => {
     text("read-tree", base ?? "--empty");
     const input = changes
