@@ -46,6 +46,28 @@ async function harness(t: TestContext) {
   };
   return { env, root, cli, start, mcp };
 }
+test("follow drains every retained page after exit and --once still reads one page", async (t) => {
+  const { env, root, start, cli } = await harness(t);
+  const stop = await start();
+  t.after(stop);
+  const length = 49153;
+  const r = cli("exec", "local", "--", "/usr/bin/head", "-c", String(length), "/dev/zero");
+  assert.equal(r.info.exitCode, 0);
+  assert.equal(r.next, length);
+  assert.equal(r.gap, false);
+  assert.deepEqual(
+    Buffer.concat(r.output.map((p: { data: string }) => Buffer.from(p.data, "base64"))),
+    Buffer.alloc(length),
+  );
+  const first = cli("follow", r.info.id, "--once");
+  assert.ok(first.next > 0 && first.next < length);
+  const rest = execFileSync(binary, ["follow", r.info.id, "--cursor", String(first.next)], {
+    env,
+    cwd: root,
+    timeout: 15000,
+  });
+  assert.deepEqual(rest, Buffer.alloc(length - first.next));
+});
 test("standalone CLI and an independent stdio client share one process and its history across restarts", async (t) => {
   const { env, root, start, cli, mcp } = await harness(t);
   let stop = await start();

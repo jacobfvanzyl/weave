@@ -143,6 +143,22 @@ export async function follow(
           sink.write(Buffer.from(part.data, "base64"));
         }
       }
+      if (!opts.once && !running.has(r.info.state) && r.output.length && r.next > cursor) {
+        // An exit receipt can arrive before this viewer has drained the
+        // bounded log. In particular, reconnecting can start several pages
+        // behind. Keep paging with the same ID and monotonically newer cursor.
+        if (!opts.json) {
+          cursor = r.next;
+          continue;
+        }
+        for (;;) {
+          const page: ExecutionReport = await call({ kind: "output", id, cursor: r.next });
+          r.gap ||= page.gap;
+          if (!page.output.length || page.next <= r.next) break;
+          r.output.push(...page.output);
+          r.next = page.next;
+        }
+      }
       if (opts.once || !running.has(r.info.state)) {
         if (opts.json) display(r, true);
         if (opts.once) return 0;
