@@ -95,6 +95,7 @@ export async function fixture(
     failClean: false,
     last: null as null | number,
     launches: 0,
+    transfers: [] as { kind: string; entries: number; bytes: number }[],
     refuseLaunch: false,
     streamCommand: "",
     terminal: [] as string[],
@@ -245,18 +246,44 @@ export async function fixture(
               assert.ok(reusable);
               await f.beforeTransfer();
               let opening = true;
+              let remaining = 0;
+              let header: Buffer | undefined;
+              let at = 0;
+              let bytes = 0;
               const peer = python(
                 disk,
                 (bytes) => {
                   if (server.readyState === 1) server.send(new Uint8Array(bytes));
                 },
                 (frame) => {
-                  if (!opening || frame[0] !== 0 || frame[1] !== 0) return;
-                  const value = JSON.parse(frame.subarray(9).toString());
-                  assert.equal(value.kind, "open");
-                  assert.ok(["capture", "install"].includes(value.mode));
-                  f.events.push(value.mode);
-                  opening = false;
+                  // Keep header counts only. A command can split one
+                  // transfer across many 64 KiB stdin frames.
+                  if (frame[0] !== 0 || (opening && frame[1] !== 0)) return;
+                  let offset = 1;
+                  if (!remaining) {
+                    const length = frame.readUInt32BE(1);
+                    bytes = frame.readUInt32BE(5);
+                    assert.ok(length > 0 && length <= 1 << 20 && bytes <= 4 << 20);
+                    header = Buffer.alloc(length);
+                    at = 0;
+                    remaining = length + bytes;
+                    offset += 8;
+                  }
+                  remaining -= frame.length - offset;
+                  assert.ok(remaining >= 0);
+                  if (!header) return;
+                  at += frame.copy(header, at, offset);
+                  if (at < header.length) return;
+                  const value = JSON.parse(header.toString());
+                  header = undefined;
+                  if (opening) {
+                    assert.equal(value.kind, "open");
+                    assert.ok(["capture", "install"].includes(value.mode));
+                    f.events.push(value.mode);
+                    opening = false;
+                  }
+                  const entries = (value.files?.length ?? 0) + (value.remove?.length ?? 0);
+                  f.transfers.push({ kind: value.kind, entries, bytes });
                 },
               );
               server.addEventListener("message", (e) => peer.send(Buffer.from(e.data as ArrayBuffer)));

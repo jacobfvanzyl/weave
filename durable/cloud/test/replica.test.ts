@@ -18,6 +18,7 @@ import {
 import { randomUUID, randomBytes } from "node:crypto";
 import { PublicationConflict } from "../../../protocol/compute/index.ts";
 import { replica } from "../replica/transfer.ts";
+import { attachmentDelta } from "../replica/delta.ts";
 import { source, privateSession } from "./replica.ts";
 import { compare, sha, type Store, type Entry, type Change } from "../replica/store.ts";
 import { initializeTransfers, blockedCapture } from "../transfer.ts";
@@ -126,7 +127,186 @@ async function fixture(t: TestContext, requests?: number, permanent = false) {
   const install = (key: string) => stage().install(key, stats.revision, session);
   const put = (path: string, bytes: Buffer, executable = false) => data.set(path, { bytes, executable });
   const capture = (key: string, at: number) => stage().capture(key, at, "test-" + key, session);
-  return { db, data, stats, cwd, dir, put, install, capture, stage, session };
+  return { db, data, stats, cwd, dir, put, install, capture, stage, session, store, record };
+}
+
+test("an attachment delta skips equal subtrees and follows paginated UTF-8 siblings", async () => {
+  const visits: string[] = [];
+  const file = (path: string, executable = false) => ({
+    kind: "file" as const,
+    path,
+    id: sha(path),
+    size: 4,
+    executable,
+  });
+  const dir = (path: string) => ({ kind: "directory" as const, path, id: sha("dir/" + path) });
+  const delta = await attachmentDelta("before", "after", "root", async (id, path, offset) => {
+    visits.push(path);
+    assert.notEqual(path, "same");
+    const before = id === "before";
+    const items = path
+      ? [file(path + "/inner")]
+      : [
+          before ? dir("a") : file("a"),
+          before ? file("b") : dir("b"),
+          file("mode", before),
+          dir("same"),
+          file("π"),
+          file("𐐀"),
+        ];
+    return { items: items.slice(offset, offset + 2), more: offset + 2 < items.length };
+  });
+  assert.deepEqual(delta?.remove, ["b", "a/inner"]);
+  assert.deepEqual(
+    delta?.files.map((e) => e.path),
+    ["a", "mode", "b/inner"],
+  );
+  assert.equal(visits.length, 8);
+  assert.equal(
+    await attachmentDelta("old", "new", "large", async (id, _, offset) => {
+      if (id === "old") return { items: [], more: false };
+      return {
+        items: Array.from({ length: 512 }, (_, i) => file(String(offset + i).padStart(6, "0"))),
+        more: true,
+      };
+    }),
+    null,
+  );
+  await assert.rejects(
+    attachmentDelta("old", "new", "invalid", async () => ({ items: [], more: true })),
+    /page/,
+  );
+});
+
+test("a confirmed attachment applies only the proven delta after restart and ignores a forged index", async (t) => {
+  const { store, stats, data, stage, dir, put, record, install, capture, db, session } = await fixture(t);
+  put("a", Buffer.from("old"));
+  put("lib/α", Buffer.from("keep"));
+  put("source", Buffer.from("before"));
+  await install("first");
+  await capture("first", 1);
+  const { ino } = await stat(join(dir, "lib/α"));
+  await writeFile(dir + ".index", "forged");
+  await writeFile(join(dir, ".env"), "local");
+  const { pulled, manifests } = stats;
+  data.delete("source");
+  put("moved", Buffer.from("before"), true);
+  put("a", Buffer.from("new"));
+  put("lib/α", Buffer.from("keep"), true);
+  stats.revision++;
+  // PFS1 directory proofs from @pandofs/contracts.encode, including
+  // a UTF-8 child, a chmod, a rename with chmod and the empty tree.
+  const root = "e44d268887982ea9fe3afe505b0c14012527e4d62686c26508da69c9c9a82137";
+  const patch = {
+    from: sha("base-1"),
+    to: sha("base-2"),
+    root,
+    remove: ["source"],
+    files: ["a", "moved", "lib/α"].map(record),
+  };
+  store.attachmentDelta = async () => ({ ...patch, from: sha("different") });
+  await assert.rejects(install("mismatch"), /Wrong attachment revisions/);
+  store.attachmentDelta = async () => ({ ...patch, files: patch.files.slice(1) });
+  await assert.rejects(install("incomplete"), /Unconfirmed/);
+  assert.equal(db.prepare("SELECT applying FROM replicas").get()?.applying, 0);
+  assert.equal(await readFile(join(dir, "a"), "utf8"), "old");
+  assert.equal(await readFile(join(dir, "source"), "utf8"), "before");
+  store.attachmentDelta = async () => patch;
+  await install("change");
+  assert.equal((await stat(join(dir, "lib/α"))).ino, ino);
+  assert.ok((await stat(join(dir, "lib/α"))).mode & 0o111);
+  assert.ok((await stat(join(dir, "moved"))).mode & 0o111);
+  assert.equal(await readFile(join(dir, "a"), "utf8"), "new");
+  assert.equal(await readFile(join(dir, ".env"), "utf8"), "local");
+  await capture("change", 2);
+  assert.equal(stats.pulled, pulled + 3);
+  assert.equal(stats.manifests, manifests);
+
+  // Matching bytes under a new revision need no data transfer either.
+  stats.revision++;
+  store.attachmentDelta = async (from, to) => ({ from, to, root, remove: [], files: [] });
+  await install("identical");
+  await capture("identical", 3);
+  stats.revision++;
+  const remove = [...data.keys()];
+  store.attachmentDelta = async (from, to) => ({
+    from,
+    to,
+    root: "d7dadf253d095566d8b34fd5b9dd35806aee5b61ae4b279d1e7008b7877420b2",
+    remove,
+    files: [],
+  });
+  data.clear();
+  await install("empty");
+  assert.equal(await readFile(join(dir, ".env"), "utf8"), "local");
+  await capture("empty", 4);
+  assert.equal(stats.manifests, manifests);
+  stats.revision++;
+  put("new", Buffer.from("added"));
+  store.attachmentDelta = async () => {
+    throw Error("Legacy receivers must use a full manifest");
+  };
+  await stage().install("old", 5, (use) =>
+    session((talk) =>
+      use(async (header, body) => {
+        if ("kind" in header && header.kind === "open") return talk({ ...header, delta: undefined }, body);
+        return talk(header, body);
+      }),
+    ),
+  );
+  assert.ok(stats.manifests > manifests);
+  assert.equal(await readFile(join(dir, "new"), "utf8"), "added");
+});
+
+for (const failure of ["prefetch", "write reply"]) {
+  test(`a lost ${failure} drains the outstanding write and resumes without a false seal`, async (t) => {
+    const { db, dir, session, stage, install, store, put, data } = await fixture(t);
+    // Individually a single frame, but too large to travel together.
+    put("first", Buffer.alloc(3 << 20, 1));
+    put("second", Buffer.alloc(3 << 20, 2));
+    const events: string[] = [];
+    const { promise: release, resolve } = Promise.withResolvers<void>();
+    const deadline = setTimeout(resolve, 5_000);
+    t.after(() => clearTimeout(deadline));
+    store.readPack = async (selection) => {
+      const file = selection.requests[0].path;
+      events.push("read " + file);
+      if (file === "second") {
+        resolve();
+        if (failure === "prefetch") throw Error(failure);
+      }
+      return store.readFiles(selection);
+    };
+    await assert.rejects(
+      stage().install("one", 1, (use) =>
+        session((talk) =>
+          use(async (header, body) => {
+            if (!("kind" in header) || header.kind !== "write") return talk(header, body);
+            events.push("write");
+            await release;
+            const answer = await talk(header, body);
+            events.push("ack");
+            if (failure === "write reply") throw Error(failure);
+            return answer;
+          }),
+        ),
+      ),
+      new RegExp(failure),
+    );
+    assert.deepEqual(events, ["read first", "write", "read second", "ack"]);
+    const prior = db.prepare("SELECT * FROM replicas WHERE machine='machine'").get()!;
+    assert.equal(prior.applying, 1);
+    assert.equal(prior.revision, null);
+    assert.equal(db.prepare("SELECT * FROM staged WHERE path='one'").get(), undefined);
+    events.length = 0;
+    store.readPack = async (selection) => {
+      events.push(...selection.requests.map((r) => r.path));
+      return store.readFiles(selection);
+    };
+    await install("one");
+    assert.deepEqual(events, ["second"]);
+    for (const [path, file] of data) assert.deepEqual(await readFile(join(dir, path)), file.bytes);
+  });
 }
 
 test("after a lost permanent checkout seal only the exact approved bytes can recover", async (t) => {

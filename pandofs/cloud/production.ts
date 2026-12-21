@@ -57,6 +57,7 @@ import { Buffer } from "node:buffer";
 import { validateCopy } from "../../durable/cloud/transfer.ts";
 import { archive, flushInput, marker } from "../../durable/cloud/archive.ts";
 import { TreeArchive } from "./archive.ts";
+import { attachmentDelta } from "../../durable/cloud/replica/delta.ts";
 import { importPage } from "../../durable/cloud/replica/import.ts";
 import { pairedFiles } from "./paired.ts";
 import { allowed } from "./path.ts";
@@ -158,6 +159,7 @@ export class Compute extends DurableObject<Live> {
             checkout: (base) => binding(env, tree).checkout(base),
             publish: (data) => binding(env, tree).publish(data),
             manifest: (input) => binding(env, tree).manifest(input),
+            attachmentDelta: (from, to) => binding(env, tree).attachmentDelta(from, to),
             readFiles: (input) => binding(env, tree).readFiles(input),
             readPack: (input) => binding(env, tree).readPack(input),
             openFile: (input) => binding(env, tree).stream(input),
@@ -691,6 +693,20 @@ export class Tree extends DurableObject<Live> implements Copies, Store, PackedSt
   // transfer surface. The Thread and device APIs never accept staged data.
   browsePage(input: Parameters<ProjectStore["browsePage"]>[0]) {
     return this.page((repo) => repo.browsePage({ ...input, base: input.base as PrivateBase, limit: 512 }));
+  }
+  attachmentDelta(from: string, to: string) {
+    return this.page(async (repo) => {
+      const { node, revision } = await repo.request({
+        kind: "stat",
+        tree: this.tree,
+        revision: to as PrivateBase["revisionId"],
+        path: "",
+      });
+      if (node.kind !== "directory" || revision !== to) throw Error("Invalid Working Tree root");
+      return attachmentDelta(from, to, node.id, (id, path, offset) =>
+        repo.browseAt({ revision: id as PrivateBase["revisionId"], path, offset, limit: 512 }),
+      );
+    });
   }
   manifest(input: Parameters<Store["manifest"]>[0]) {
     return this.page((repo) => repo.manifest({ ...input, base: input.base as PrivateBase }));

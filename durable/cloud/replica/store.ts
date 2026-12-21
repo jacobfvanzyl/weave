@@ -7,6 +7,7 @@ import { allowed } from "../../../pandofs/cloud/path.ts";
 import { blockSize } from "../../compute/sprites/stream.ts";
 import type { Base, File, Outcome } from "../checkout.ts";
 import { fileBlocks, type OpenFile } from "../file-stream.ts";
+import type { Delta } from "./delta.ts";
 
 export const hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const path = z.string().refine(allowed);
@@ -39,6 +40,7 @@ export type Part = { base: Base; operation: string; path: string; index: number 
 
 export interface Store {
   current(): Promise<Base>;
+  attachmentDelta?(from: string, to: string): Promise<Delta | null>;
   manifest(
     input: Selection & { cursor?: string | null; limit?: number },
   ): Promise<{ files: Entry[]; next: string | null }>;

@@ -61,6 +61,36 @@ def digest(index):
     return h.hexdigest()
 
 
+def snapshot_root(index):
+    # PandoFS PFS1 directory IDs. The Tree sends this independent proof
+    # with a delta. Check the whole proposed selection before touching disk.
+    # The existing flat digest still binds interrupted installs and capture.
+    tree = {}
+    for path, value in index.items():
+        parts = path.split("/")
+        node = tree
+        for name in parts[:-1]:
+            node = node.setdefault(name, {})
+            require(isinstance(node, dict))
+        require(parts[-1] not in node)
+        node[parts[-1]] = value
+
+    def directory(entries):
+        h = hashlib.sha256(b"PFS1\x02" + struct.pack(">I", len(entries)))
+        for name in sorted(entries):
+            data = name.encode()
+            h.update(struct.pack(">H", len(data)) + data)
+            value = entries[name]
+            if isinstance(value, dict):
+                h.update(b"\x03" + directory(value))
+            else:
+                key, size, executable = value
+                h.update(struct.pack(">B32sQ", 2 if executable else 1, bytes.fromhex(key), size))
+        return h.digest()
+
+    return directory(tree).hex()
+
+
 def component(name, rules, directory):
     require(name not in ("", ".", "..") and len(name.encode()) <= 255)
     require(not re.search(r"[/\\\x00-\x1f\x7f-\x9f]", name) and not re.match(r"^[a-zA-Z]:", name))
@@ -112,16 +142,19 @@ def read_hash(folder, name, info):
     expected = signature(info)
     h = hashlib.sha256()
     count = 0
-    with os.fdopen(os.open(name, READ, dir_fd=folder), "rb") as f:
-        require(signature(os.fstat(f.fileno())) == expected)
+    fd = os.open(name, READ, dir_fd=folder)
+    try:
+        require(signature(os.fstat(fd)) == expected)
         while True:
-            data = f.read(256 << 10)
+            data = os.read(fd, min(256 << 10, info.st_size - count + 1))
             if not data:
                 break
             count += len(data)
             require(count <= info.st_size)
             h.update(data)
-        require(count == info.st_size and signature(os.fstat(f.fileno())) == expected)
+        require(count == info.st_size and signature(os.fstat(fd)) == expected)
+    finally:
+        os.close(fd)
     require(signature(stamp(folder, name)) == expected)
     return h.hexdigest()
 
@@ -129,9 +162,10 @@ def read_hash(folder, name, info):
 def scan(root, rules):
     found, folders, omitted = {}, [], set()
     size = 0
+    slow = 0
 
     def visit(folder, prefix):
-        nonlocal size
+        nonlocal size, slow
         before = os.fstat(folder).st_mtime_ns
         # Cold storage is latency-bound. Limit outstanding opens and
         # drain every reader before closing or reusing a directory fd.
@@ -165,6 +199,15 @@ def scan(root, rules):
                     else:
                         size += info.st_size
                         require(size <= MAX_TREE and len(found) < MAX_FILES)
+                        # A future per small resident file costs more than
+                        # reading it here. Switch to concurrent IO on three
+                        # consecutive slow reads. This only affects scheduling.
+                        if slow < 3 and info.st_size <= 256 << 10:
+                            start = time.monotonic()
+                            key = read_hash(folder, name, info)
+                            slow = slow + 1 if time.monotonic() - start >= 0.001 else 0
+                            found[path] = (key, info.st_size, bool(info.st_mode & 0o111))
+                            continue
                         found[path] = None
                         pending.append((path, info, readers.submit(read_hash, folder, name, info)))
                         if len(pending) == 16:
@@ -224,6 +267,7 @@ class Replica:
         require(re.fullmatch(r"weave-work-[0-9a-f-]{36}", self.name))
         self.rules = config["rules"]
         self.install = config["mode"] == "install"
+        self.incremental = self.install and config.get("delta") == 1
         require(self.install or config["mode"] == "capture")
         self.sidecar = self.name + ".index"
         self.partial = self.name + ".partial"
@@ -272,6 +316,18 @@ class Replica:
             require(re.fullmatch(r"[a-f0-9]{64}", entry["id"]))
             self.base[path] = (entry["id"], entry["size"], entry["executable"])
 
+    def overlay(self, op):
+        require(self.incremental and not self.dirty and not self.base)
+        require(op["previous"] == self.hash)
+        self.base = self.current.copy()
+        for path in op["remove"]:
+            del self.base[path]
+        for item in op["files"]:
+            self.base.pop(item["path"], None)
+        self.manifest(op["files"])
+        require(snapshot_root(self.base) == op["root"])
+        return digest(self.base)
+
     def prepare(self, proof):
         require(self.install and proof == digest(self.base) and not self.dirty)
         self.dirty = True
@@ -299,9 +355,9 @@ class Replica:
         # Move obsolete regular files directly into empty destinations
         # when an exact content match exists. File/directory swaps are
         # reconciled by the normal replacement pass below.
-        moves = {v: p for p, v in self.current.items() if p not in self.base}
+        moves = {v[:2]: p for p, v in self.current.items() if p not in self.base}
         for path, item in self.base.items():
-            old = moves.get(item)
+            old = moves.get(item[:2])
             if not old or path in self.current:
                 continue
             progress()
@@ -311,8 +367,8 @@ class Replica:
                         stamp(b, name)
                     except FileNotFoundError:
                         os.rename(old_name, name, src_dir_fd=a, dst_dir_fd=b)
-                        del self.current[old], moves[item]
-                        self.current[path] = item
+                        self.current[path] = self.current.pop(old)
+                        del moves[item[:2]]
             except NotADirectoryError:
                 pass
         self.reuse = {}
@@ -355,10 +411,15 @@ class Replica:
         self.position = 0
         return len(self.missing)
 
-    def needs(self, offset):
-        require(self.install and self.position == offset)
+    def needs(self, offset, limit):
+        require(self.install and self.position == offset and 0 < limit <= 4096)
         result = []
-        for path in self.missing[offset:offset + 512]:
+        budget = 960 << 10
+        for path in self.missing[offset:offset + limit]:
+            # Worst case JSON quoting of the path plus all fixed fields.
+            budget -= 2 * len(path.encode()) + 144
+            if budget < 0:
+                break
             key, size, executable = self.base[path]
             result.append(dict(path=path, id=key, size=size, executable=executable))
         return result
@@ -509,10 +570,12 @@ class Replica:
         kind = op["kind"]
         if kind == "manifest":
             self.manifest(op["files"])
+        elif kind == "overlay":
+            return self.overlay(op), EMPTY
         elif kind == "prepare":
             return self.prepare(op["digest"]), EMPTY
         elif kind == "needs":
-            return self.needs(op["offset"]), EMPTY
+            return self.needs(op["offset"], op.get("limit", 512)), EMPTY
         elif kind == "resume":
             return self.resume(op["path"], op["hashes"]), EMPTY
         elif kind == "write":
@@ -568,6 +631,8 @@ def main():
             require(request["kind"] == "open")
             service = Replica(request)
             result, body = service.info(), EMPTY
+            if service.incremental:
+                result["delta"] = 1
         else:
             result, body = service.handle(request, data)
         payload = encode(result)

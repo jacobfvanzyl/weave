@@ -7,7 +7,19 @@ import { TransferPending } from "../../compute/receipts.ts";
 import { blockSize, type ReplicaSession, type Talk } from "../../compute/sprites/stream.ts";
 import type { Base } from "../checkout.ts";
 import { watchCopy } from "./progress.ts";
-import { entry, hash, path, sha, manifest, publish, readBlocks, type Change, type Store } from "./store.ts";
+import {
+  entry,
+  hash,
+  path,
+  sha,
+  manifest,
+  publish,
+  readBlocks,
+  type Block,
+  type Entry,
+  type Change,
+  type Store,
+} from "./store.ts";
 
 const stats = z.strictObject({
   digest: hash,
@@ -16,6 +28,14 @@ const stats = z.strictObject({
     .int()
     .min(0)
     .max(32 * 2 ** 30),
+});
+const opened = stats.extend({ delta: z.literal(1).optional() });
+const delta = z.strictObject({
+  from: hash,
+  to: hash,
+  root: hash,
+  remove: z.array(path).max(1024),
+  files: z.array(entry).max(1024),
 });
 const count = z.int().min(0).max(262144);
 
@@ -53,9 +73,60 @@ function required(value: unknown) {
 }
 
 async function sendIndex(store: Store, base: Base, talk: Talk) {
-  return manifest(store, { base }, async (files) => {
-    required(await control(talk, { kind: "manifest", files }));
+  // PandoFS and the machine have different page limits. Coalesce several
+  // directory scans in one bounded header, including for older receivers.
+  let queued: Entry[] = [];
+  let size = 0;
+  async function flush() {
+    if (!queued.length) return;
+    required(await control(talk, { kind: "manifest", files: queued }));
+    queued = [];
+    size = 0;
+  }
+  const result = await manifest(store, { base }, async (files) => {
+    const bytes = Buffer.byteLength(JSON.stringify(files));
+    if (size + bytes > 960 << 10 || queued.length + files.length > 4096) await flush();
+    queued.push(...files);
+    size += bytes;
   });
+  await flush();
+  return result;
+}
+
+// Never use an untrusted sidecar as a delta source. The helper has
+// already scanned the actual files. Its digest must match our last seal
+// for this exact Computer and Working Tree. A new root proof from the Tree
+// binds the reconstructed selection, including deletions and mode bits.
+async function overlay(
+  store: Store,
+  talk: Talk,
+  start: z.infer<typeof opened>,
+  prior: Record<string, unknown>,
+  base: Base,
+) {
+  if (
+    !start.delta ||
+    !store.attachmentDelta ||
+    prior.applying ||
+    prior.digest !== start.digest ||
+    !prior.revision ||
+    prior.revision === base.revisionId
+  )
+    return;
+  const from = hash.parse(prior.revision);
+  const patch = await store.attachmentDelta(from, base.revisionId);
+  if (!patch) return;
+  const { from: original, to, root, files, remove } = delta.parse(patch);
+  if (original !== from || to !== base.revisionId) throw Error("Wrong attachment revisions");
+  return hash.parse(
+    await control(talk, {
+      kind: "overlay",
+      previous: start.digest,
+      root,
+      files,
+      remove,
+    }),
+  );
 }
 
 async function installMissing(
@@ -76,43 +147,65 @@ async function installMissing(
     const files = z
       .array(entry)
       .min(1)
-      .max(Math.min(missing - offset, 512))
-      .parse(await control(talk, { kind: "needs", offset }));
-    const transfer = async (items: typeof files, offset = 0, hashes?: string[]) =>
-      readBlocks(
-        store,
-        { base },
-        items,
-        async (blocks) => {
-          const slices = blocks.map((b) => [b.path, b.offset, b.bytes.byteLength]);
-          required(await control(talk, { kind: "write", slices }, Buffer.concat(blocks.map((b) => b.bytes))));
-          if (hashes) {
-            const b = blocks[0];
-            if (b.offset + b.bytes.byteLength < b.size) {
-              hashes.push(sha(b.bytes));
-              db.prepare("INSERT OR REPLACE INTO replica_downloads VALUES(?,?,?,?,?)").run(
-                machine,
-                base.revisionId,
-                b.path,
-                b.id,
-                JSON.stringify(hashes),
-              );
-            }
+      .max(Math.min(missing - offset, 4096))
+      .parse(await control(talk, { kind: "needs", offset, limit: 4096 }));
+    const transfer = async (items: Entry[], offset = 0, hashes?: string[]) => {
+      const write = async (blocks: Block[], pause: boolean) => {
+        const slices = blocks.map((b) => [b.path, b.offset, b.bytes.byteLength]);
+        required(await control(talk, { kind: "write", slices }, Buffer.concat(blocks.map((b) => b.bytes))));
+        if (hashes) {
+          const b = blocks[0];
+          if (b.offset + b.bytes.byteLength < b.size) {
+            hashes.push(sha(b.bytes));
+            db.prepare("INSERT OR REPLACE INTO replica_downloads VALUES(?,?,?,?,?)").run(
+              machine,
+              base.revisionId,
+              b.path,
+              b.id,
+              JSON.stringify(hashes),
+            );
           }
-          const pause = checkpoint();
-          // A split file always travels alone. Intermediate ranges have
-          // their own receipts, but still hold an open file on the helper.
-          const last = blocks.at(-1)!;
-          const complete = last.offset + last.bytes.length === last.size;
-          if (complete) remaining -= blocks.length;
-          report(
-            missing - remaining,
-            blocks.reduce((n, b) => n + b.bytes.byteLength, 0),
-          );
-          if (complete && pause) throw new TransferPending(remaining);
-        },
-        offset,
-      );
+        }
+        // A split file always travels alone. Intermediate ranges have
+        // their own receipts, but still hold an open file on the helper.
+        const last = blocks.at(-1)!;
+        const complete = last.offset + last.bytes.length === last.size;
+        if (complete) remaining -= blocks.length;
+        report(
+          missing - remaining,
+          blocks.reduce((n, b) => n + b.bytes.byteLength, 0),
+        );
+        if (complete && pause) throw new TransferPending(remaining);
+      };
+
+      // Overlap ONE immutable packed read with a pending machine ACK.
+      // Never pipeline socket writes, checkpoint boundaries or split-file
+      // receipts. Drain before releasing the session even if the read fails.
+      let pending: Promise<void> | undefined;
+      async function drain() {
+        const previous = pending;
+        pending = undefined;
+        await previous;
+      }
+      try {
+        await readBlocks(
+          store,
+          { base },
+          items,
+          async (blocks) => {
+            await drain();
+            const pause = checkpoint();
+            if (!store.readPack || hashes || pause) return write(blocks, pause);
+            pending = write(blocks, false);
+            // A failed write must wait for the in-flight read to settle.
+            void pending.catch(() => {});
+          },
+          offset,
+        );
+      } finally {
+        await drain();
+      }
+    };
     let first = 0;
     for (const [i, file] of files.entries()) {
       if (file.size <= blockSize) continue;
@@ -229,7 +322,7 @@ export function replica(
   const name = String(cache().folder);
   if (!/^weave-work-[a-f0-9-]{36}$/.test(name)) throw Error("Invalid replica path");
   const open = async (talk: Talk, mode: "install" | "capture") =>
-    stats.parse(await control(talk, { kind: "open", mode, name, rules }));
+    opened.parse(await control(talk, { kind: "open", mode, name, rules, delta: 1 }));
   const saved = (key: string) => db.prepare("SELECT * FROM staged WHERE path=?").get(key);
   const run = (key: string) => db.prepare("SELECT * FROM replica_runs WHERE lease=?").get(key)!;
   const atomic = <T>(f: () => T) => (db.transactionSync ? db.transactionSync(f) : f());
@@ -263,7 +356,10 @@ export function replica(
           const loaded =
             cached &&
             (cached === start.digest || (await control(talk, { kind: "load", digest: cached })) === true);
-          approved = loaded ? cached : (await sendIndex(store, base, talk)).digest;
+          approved = loaded
+            ? cached
+            : ((await overlay(store, talk, start, prior, base)) ??
+              (await sendIndex(store, base, talk)).digest);
           if (approved !== start.digest) {
             // After a lost seal, accept only a complete checkout identical
             // to the approved manifest. Never resume over unverified edits.
