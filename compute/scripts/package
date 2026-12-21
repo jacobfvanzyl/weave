@@ -1,0 +1,15 @@
+#!/bin/sh
+# Build into a new, explicitly named directory. No global installation.
+set -eu
+out=${1:?supply an unused absolute output path}
+case "$out" in /*) ;; *) exit 2 ;; esac
+cd "$(dirname "$0")/.."
+case "$(uname)" in Darwin) mount | grep /Volumes/External ;; esac
+cargo build --release --manifest-path cli/Cargo.toml --locked
+npm run build
+mkdir "$out"
+mkdir "$out/bin"
+cp cli/target/release/compute "$out/bin/"
+cp package.json package-lock.json "$out/"
+cp -R dist "$out/"
+npm ci --prefix "$out" --omit=dev --ignore-scripts --no-audit --no-fund --prefer-offline

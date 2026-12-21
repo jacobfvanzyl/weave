@@ -1,12 +1,23 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+src=$PWD
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 npm pack --pack-destination "$tmp" --silent
 cd "$tmp"
 echo '{"private":true,"type":"module"}' >package.json
 npm install --ignore-scripts --no-audit --no-fund --prefer-offline ./*.tgz
+cat > consumer.mts <<'TS'
+import { Compute, type ProgramRequest, type Workspace } from "@weave/compute";
+import { DatabaseSync } from "@weave/compute/node";
+const program: ProgramRequest = { argv: ["printf", "%s", "hello"] };
+function open(workspace?: Workspace) {
+  return new Compute({db:new DatabaseSync(":memory:"), computers:[], authorize:()=>true, workspace});
+}
+await open().close();
+TS
+"$src/node_modules/.bin/tsc" --strict --noEmit --module nodenext --target es2024 --typeRoots "$src/node_modules/@types" --types node consumer.mts
 node --input-type=module <<'JS'
 import assert from "node:assert/strict";
 import { ComputerPool, Processes } from "@weave/compute";

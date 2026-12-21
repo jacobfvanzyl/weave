@@ -1,0 +1,54 @@
+import { z } from "zod";
+import { parseCommand } from "../commands.ts";
+import type { Action } from "../service.ts";
+import type { Embedding } from "./embedding.ts";
+import { name } from "./embedding.ts";
+
+const key = z.string().min(1).max(256);
+const launch = z.strictObject({
+  kind: z.literal("exec"),
+  computer: name,
+  key,
+  argv: z.array(z.string()).min(1).max(2048).optional(),
+  script: z.string().min(1).optional(),
+  pty: z.boolean().default(false),
+  waitMs: z.int().min(0).max(10000).default(0),
+  here: z.string().optional(),
+  continuous: z.boolean().default(false),
+  hosted: z.strictObject({ tree: name, revision: z.int().positive(), revisionId: key }).optional(),
+});
+export type Call = (request: object) => Promise<any>;
+export async function respond({ c, workspace }: Embedding, raw: unknown) {
+  const { kind } = z.object({ kind: z.string() }).parse(raw);
+  switch (kind) {
+    case "list":
+      return { kind: "list", computers: c.list() };
+    case "inspect":
+      return { kind: "inspect", computer: c.inspect(z.object({ computer: name }).parse(raw).computer) };
+    case "resume":
+      return c.resume(z.object({ id: key }).parse(raw).id);
+    case "exec": {
+      const r = launch.parse(raw);
+      if (!!r.argv === !!r.script || (r.here !== undefined && r.hosted) || (r.continuous && !r.here))
+        throw Error("Select one program and file source");
+      const d = c.inspect(r.computer);
+      if (r.pty && !d.terminal) throw Error("Computer has no PTY");
+      const program = r.argv ? { argv: r.argv, pty: r.pty } : { script: r.script!, pty: r.pty };
+      if (!r.here && !r.hosted) {
+        if (r.here !== undefined) throw Error("Missing directory");
+        return c.exec({ key: r.key, computer: r.computer, program }, r.waitMs);
+      }
+      if (!workspace || !d.permissions.includes("files")) throw Error("Computer has no directory adapter");
+      const work = r.hosted
+        ? { kind: "hosted" as const, ...r.hosted }
+        : {
+            kind: "directory" as const,
+            reference: await workspace.claim(r.here!, r.computer, r.key, r.continuous),
+            continuous: r.continuous,
+          };
+      return c.exec({ key: r.key, computer: r.computer, program, work }, r.waitMs);
+    }
+    default:
+      return c.request(parseCommand(raw as Action) as Action);
+  }
+}
