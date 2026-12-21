@@ -575,8 +575,10 @@ reader cannot open a repository after the first packed publication.
 
 ### Measure Git worktree sync locally
 
-See the [live measurements and recovery checks](../docs/research/2026-12-21-live-working-trees.md)
-for the timing boundaries and the T3 to Sprite comparison.
+See the [direct upload measurements](../docs/research/2026-12-21-binary-uploads.md)
+for the latest T3 timings and the archive check. The
+[original live measurements](../docs/research/2026-12-21-live-working-trees.md)
+cover the first T3 to Sprite comparison.
 
 The [generated checkout](../durable/cloud/test/worktree-fixture.ts) has
 10,957 files and 137,698,154 bytes, including two files larger than one
