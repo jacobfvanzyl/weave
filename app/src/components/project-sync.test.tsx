@@ -107,7 +107,7 @@ it('previews a deletion, then compares and confirms the exact version before cha
   });
   const click = view(send);
   await click('Compare');
-  expect((await screen.findByLabelText('Changes from Mac to Project')).textContent).toContain(
+  expect((await screen.findByLabelText('Changes from Mac to Working Tree')).textContent).toContain(
     'Kept remotely',
   );
   await userEvent.click(screen.getByRole('button', { name: /Mac Deleted/ }));

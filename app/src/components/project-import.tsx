@@ -55,7 +55,7 @@ function PreviewRows({ review }: { review: FolderReview }) {
       ...f,
       action: { add: 'Add', replace: 'Replace', keep: 'Unchanged' }[f.action],
     }));
-    for (const path of review.kept) all.push({ path, action: 'Keep in Project' });
+    for (const path of review.kept) all.push({ path, action: 'Keep in Working Tree' });
     for (const path of review.ignored) all.push({ path, action: 'Excluded' });
     for (const path of review.missing) all.push({ path, action: 'Missing locally' });
     if (!review.includeUntracked)
@@ -124,7 +124,7 @@ export function FolderImport({
     try {
       const result = await send(project.id, action);
       if (!result) return;
-      if (result.project !== project.id) throw Error('This result belongs to another Project.');
+      if (result.project !== project.id) throw Error('This result belongs to a different Working Tree.');
       if (action.kind === 'import') {
         if (!('published' in result) || result.operation !== 'import-' + action.approval)
           throw Error('The import is unconfirmed. Retry with the same review.');
@@ -155,7 +155,7 @@ export function FolderImport({
             </Button>
           )}
           <Button variant='outline' onClick={onDone}>
-            Back to Project
+            Back to Working Tree
           </Button>
         </div>
       </div>
@@ -199,7 +199,7 @@ export function FolderImport({
           </p>
           <PreviewRows key={review.approval} review={review} />
           <p className='text-xs text-muted-foreground'>
-            Check the list for credentials. Other Project files stay in place. Future local changes need a
+            Check the list for credentials. Other Working Tree files stay in place. Future local changes need a
             separate sync attachment.
           </p>
         </div>

@@ -9,13 +9,13 @@ import { type Destination } from '@/session/work-index';
 import { botStateLabel } from '@/session/bots';
 
 const icons = { App: AppWindowMacIcon, Terminal: ComputerTerminal01Icon, Process: ComputerTerminal01Icon, Note: PencilEdit02Icon,
-  Screen: MonitorDotIcon, Link: Link01Icon, Thread: BubbleChatIcon, Project: Folder02Icon, Host: LaptopIcon, Session: GitBranchIcon };
+  Screen: MonitorDotIcon, Link: Link01Icon, Thread: BubbleChatIcon, Project: Folder02Icon, Tree: Folder02Icon, Host: LaptopIcon, Session: GitBranchIcon };
 
 export function WorkIcon({ item }: { item: Destination }) {
   return item.kind === 'Bot'
     ? <BotAvatar bot={item.bot} size='sm' className='border-border bg-muted' />
     : <span className={cn('flex size-6 shrink-0 items-center justify-center text-muted-foreground',
-      item.kind === 'Project' && 'text-green', item.kind === 'Link' && 'text-info', item.kind === 'Host' && 'text-peach', item.kind === 'Session' && 'text-primary',
+      (item.kind === 'Project' || item.kind === 'Tree') && 'text-green', item.kind === 'Link' && 'text-info', item.kind === 'Host' && 'text-peach', item.kind === 'Session' && 'text-primary',
       item.state === 'working' && 'text-info', !!item.request && 'text-warning')}>
       <HugeiconsIcon icon={item.kind === 'Thread' && item.native && item.named ? BotIcon : icons[item.kind]} strokeWidth={1.7} className='size-[18px]' />
     </span>;

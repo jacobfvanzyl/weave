@@ -60,3 +60,18 @@ it('can clear a withdrawn pin with no default or retry a failed read without app
   expect(props.retry).toHaveBeenCalledOnce();
   expect(props.apply).toHaveBeenCalledOnce();
 });
+
+it('loads a tree beyond the first page and pins exactly the returned offer', async () => {
+  const { props, rerender, user, menu, select, button } = setup();
+  const tree = { id: 'p-01234567891012345678', name: 'Archive', version: 1, createdAt: 1, project: null };
+  const offer = { ...menu.options[0], id: 'remote-offer', tree: tree.id, label: tree.name };
+  const load = vi.fn(async () => ({ ...menu, revision: 'focused', options: [...menu.options, offer] }));
+  const library = { trees: new Map([[tree.id, tree]]), load };
+  rerender(<ThreadResources {...props} menu={menu} library={library} />);
+  await user.selectOptions(select('Working Tree'), tree.id);
+  expect(load).toHaveBeenCalledWith(tree.id);
+  await user.click(button('Apply to Thread'));
+  expect(props.apply).toHaveBeenCalledWith('remote-offer', 'focused', tree.id);
+  rerender(<ThreadResources {...props} menu={{ ...menu, revision: 'elsewhere' }} library={library} />);
+  expect(button('Apply to Thread')).toBeDisabled();
+});

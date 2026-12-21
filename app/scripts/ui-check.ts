@@ -82,10 +82,10 @@ const flows: Record<string, Flow> = {
       await button('Resume sync').click();
       await button('Sync now').click();
       await button('Compare').click();
-      await button(/Project.*34 B/).click();
-      await page.getByLabel('Changes from Mac to Project').waitFor();
+      await button(/Working Tree.*34 B/).click();
+      await page.getByLabel('Changes from Mac to Working Tree').waitFor();
       await capture('compare');
-      await button('Keep Project version').click();
+      await button('Keep Working Tree version').click();
       await page.getByText('Up to date', { exact: true }).waitFor();
       await capture('attached');
       await button('Detach').click();

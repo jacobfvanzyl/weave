@@ -61,7 +61,7 @@ function Compare({
   const [side, select] = useState<'local' | 'remote'>();
   const diff = useMemo(() => {
     if ((c.local && macText === null) || (c.remote && projectText === null)) return;
-    const patch = createTwoFilesPatch('Mac', 'Project', macText ?? '', projectText ?? '', '', '', {
+    const patch = createTwoFilesPatch('Mac', 'Working Tree', macText ?? '', projectText ?? '', '', '', {
       context: 3,
       timeout: 80,
       maxEditLength: 5000,
@@ -76,7 +76,7 @@ function Compare({
           <bdi>{c.path}</bdi>
         </h3>
         <p className='text-xs text-muted-foreground'>
-          Project revision {value.base.revision} · Choose which version both sides should use.
+          Working Tree revision {value.base.revision} · Choose which version both sides should use.
         </p>
       </div>
       <div className='grid grid-cols-2 gap-2'>
@@ -89,14 +89,14 @@ function Compare({
             disabled={busy}
             onClick={() => select(s)}
           >
-            <span className='font-medium'>{s === 'local' ? 'Mac' : 'Project'}</span>
+            <span className='font-medium'>{s === 'local' ? 'Mac' : 'Working Tree'}</span>
             <span className='font-mono text-xs wrap-anywhere'>{version(c[s])}</span>
           </button>
         ))}
       </div>
       {diff?.trim() ? (
         <ProjectDiff
-          label='Changes from Mac to Project'
+          label='Changes from Mac to Working Tree'
           patch={
             diff.length <= 64 * 1024
               ? diff
@@ -129,7 +129,7 @@ function Compare({
             : side === 'local'
               ? 'Keep Mac version'
               : side === 'remote'
-                ? 'Keep Project version'
+                ? 'Keep Working Tree version'
                 : 'Choose a version'}
         </Button>
         <Button disabled={busy} variant='outline' onClick={back}>
@@ -161,11 +161,11 @@ function Preview({
         </p>
         <p>
           {value.mode === 'hydrate'
-            ? 'Download the Project into this folder.'
+            ? 'Download the Working Tree into this folder.'
             : 'The selected files match this revision.'}
         </p>
         {value.head.revision !== value.base.revision && (
-          <p>Sync will also reconcile newer Project changes through revision {value.head.revision}.</p>
+          <p>Sync will also reconcile newer Working Tree changes through revision {value.head.revision}.</p>
         )}
       </div>
       <p>
@@ -279,7 +279,7 @@ function Attached({
           </strong>
           <p>
             A previous version was saved after a replacement. Stop its editor before saving a private copy.
-            The Project file will stay in place.
+            The Working Tree file will stay in place.
           </p>
           <p className='font-mono text-xs'>{version(late.current)}</p>
           {confirmCopy ? (
@@ -396,7 +396,7 @@ export function ProjectSync({ project, send, imported, onFiles }: Props) {
     try {
       const result = await send(project, action);
       if (!result || ticket !== sequence.current) return;
-      if (result.project !== project) throw Error('The paired Project changed. Open it again.');
+      if (result.project !== project) throw Error('The paired Working Tree changed. Open it again.');
       if (result.kind === 'comparison') {
         if (
           action.kind !== 'sync' ||
@@ -443,7 +443,7 @@ export function ProjectSync({ project, send, imported, onFiles }: Props) {
         const result = await send(project, { kind: 'sync', command: { kind: 'status' } });
         if (!alive || ticket !== sequence.current) return;
         if (result?.kind !== 'status' || result.project !== project)
-          throw Error('Cannot verify this Project’s local state.');
+          throw Error('Cannot verify this Working Tree’s local state.');
         update(result);
       } catch (e) {
         if (alive && ticket === sequence.current) report(message(e));
@@ -540,7 +540,7 @@ export function ProjectSync({ project, send, imported, onFiles }: Props) {
             </div>
           ))}
           <p className='text-muted-foreground'>
-            Choose a folder that matches this Project or an empty one to download its files. Import other
+            Choose a folder that matches this Working Tree or an empty one to download its files. Import other
             folders first.
           </p>
           <label className='flex items-start gap-2'>

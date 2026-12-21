@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ComputerIcon, Folder01Icon, Layers01Icon } from '@hugeicons/core-free-icons';
-import type { NativeThreads, NativeView, ResourceChoices, ResourceOption, State } from '@/host/native-threads';
+import type {
+  NativeThreads,
+  NativeView,
+  ResourceChoices,
+  ResourceOption,
+  State,
+} from '@/host/native-threads';
+import type { HostedTree } from '@/host/cloud-projects';
 import type { Tree } from '@/host/thread-resources';
 import { NativeSelect } from './fields';
 import { Button } from './ui/button';
@@ -29,12 +36,14 @@ export function ResourceFields({
   menu,
   choice,
   perCommand = false,
+  more,
   select,
   disabled,
 }: {
   menu: ResourceChoices;
   choice?: string | null;
   perCommand?: boolean;
+  more?: { trees: HostedTree[]; select(id: string): void };
   select(id: string): void;
   disabled: boolean;
 }) {
@@ -64,6 +73,8 @@ export function ResourceFields({
         onChange={(event) => {
           const next = rows.find((o) => match(o) === event.target.value);
           if (next) change(next);
+          else if (rows === trees && more?.trees.some((t) => t.id === event.target.value))
+            more.select(event.target.value);
         }}
         disabled={disabled || !rows.length}
       >
@@ -77,6 +88,15 @@ export function ResourceFields({
             {display(o)}
           </option>
         ))}
+        {rows === trees && !!more?.trees.length && (
+          <optgroup label='More Working Trees'>
+            {more.trees.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} · {t.id.slice(-8)}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </NativeSelect>
     </label>
   );
@@ -208,7 +228,8 @@ export function useThreadResources(
 }
 
 export function ThreadResources({
-  menu,
+  menu: initial,
+  library,
   home,
   named = false,
   pending,
@@ -218,15 +239,52 @@ export function ThreadResources({
   retry,
 }: {
   menu?: ResourceChoices;
+  library?: { trees: Map<string, HostedTree>; load(tree: string): Promise<ResourceChoices> };
   named?: boolean;
   home?: string | null;
   pending: boolean;
   disabled: boolean;
   close(): void;
-  apply(choice: string, expected: string): void;
+  apply(choice: string, expected: string, tree?: string): void;
   retry(): void;
 }) {
+  // A large catalog can exceed the resource frame. Resolve an omitted
+  // tree through this Thread and submit the exact page the owner reviewed.
+  const [focused, focus] = useState<{ source: string; tree: string; menu: ResourceChoices }>();
+  const [loading, wait] = useState(false);
+  const [unavailable, fail] = useState(false);
+  const page = initial && focused?.source === initial.revision ? focused : undefined;
+  const menu = page?.menu ?? initial;
   const [edit, choose] = useState<{ revision: string; id: string }>();
+  const known = new Set(menu?.options.map((o) => o.tree));
+  const more = library && {
+    trees: [...library.trees.values()].filter((t) => !known.has(t.id)),
+    select: async (tree: string) => {
+      if (loading || !initial || disabled) return;
+      wait(true);
+      fail(false);
+      try {
+        const result = await library.load(tree);
+        const option =
+          result.options.find((o) => o.tree === tree && !o.profile) ??
+          result.options.find((o) => o.tree === tree);
+        if (
+          !option ||
+          result.selected !== initial.selected ||
+          result.inherited !== initial.inherited ||
+          result.source !== initial.source
+        )
+          throw Error('Working Tree unavailable.');
+        focus({ source: initial.revision, menu: result, tree });
+        choose({ revision: result.revision, id: option.id });
+      } catch {
+        fail(true);
+        retry();
+      } finally {
+        wait(false);
+      }
+    },
+  };
   const stale = !!edit && edit.revision !== menu?.revision;
   const reset = !stale && edit?.id === 'inherit';
   const choice = !edit || stale ? menu?.selected : reset ? menu?.inherited : edit.id;
@@ -266,8 +324,11 @@ export function ThreadResources({
               {!reset && (menu.source === 'thread' || menu.source === 'unavailable' || edit) && (
                 <Button
                   variant='ghost'
-                  disabled={disabled}
-                  onClick={() => choose({ revision: menu.revision, id: 'inherit' })}
+                  disabled={disabled || loading}
+                  onClick={() => {
+                    fail(false);
+                    choose({ revision: menu.revision, id: 'inherit' });
+                  }}
                 >
                   {menu.inherited
                     ? home
@@ -292,12 +353,26 @@ export function ThreadResources({
                 No default is available. Work that needs a Working Tree will wait for a selection.
               </p>
             )}
+            {unavailable && (
+              <p role='alert' className='text-sm text-destructive'>
+                That Working Tree is unavailable. Choose again.
+              </p>
+            )}
+            {loading && (
+              <p role='status' className='text-sm'>
+                Checking Working Tree…
+              </p>
+            )}
             <ResourceFields
+              more={more}
               menu={menu}
               choice={choice}
               perCommand={perCommand}
-              disabled={disabled}
-              select={(id) => choose({ revision: menu.revision, id })}
+              disabled={disabled || loading}
+              select={(id) => {
+                fail(false);
+                choose({ revision: menu.revision, id });
+              }}
             />
           </>
         ) : (
@@ -313,9 +388,10 @@ export function ThreadResources({
             Cancel
           </Button>
           <Button
-            disabled={disabled || !menu || stale || (!edit && !pin)}
+            disabled={disabled || !menu || loading || unavailable || stale || (!edit && !pin)}
             onClick={() => {
-              if (edit && !stale) apply(edit.id, edit.revision);
+              if (edit && !stale && page) apply(edit.id, edit.revision, page.tree);
+              else if (edit && !stale) apply(edit.id, edit.revision);
               else if (pin && menu) apply(pin, menu.revision);
             }}
           >

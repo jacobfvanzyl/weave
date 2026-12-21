@@ -96,6 +96,7 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
         else navigate.select(item.key);
         break;
       case 'Session': navigate.select(item.key); break;
+      case 'Tree': navigate.cloudProject?.(item.key); break;
       case 'Project':
         if(item.cloud) navigate.cloudProject?.(item.key);
         else if (item.state === 'away') navigate.connections();

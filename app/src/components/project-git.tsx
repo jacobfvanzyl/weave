@@ -219,7 +219,7 @@ export function ProjectGit({ project, repository, importing, busy, wait, onFiles
     return () => {
       version.current++;
     };
-    // A new Project mounts an independent panel.
+    // A new Working Tree mounts an independent panel.
   }, [project.id, repository]);
 
   function toggle(next?: Form) {
@@ -263,7 +263,7 @@ export function ProjectGit({ project, repository, importing, busy, wait, onFiles
           <Button onClick={onFiles}>Open files</Button>
           {back}
           <Button variant='ghost' onClick={onDone}>
-            Back to Project
+            Back to Working Tree
           </Button>
         </div>
       </div>
@@ -417,7 +417,7 @@ export function ProjectGit({ project, repository, importing, busy, wait, onFiles
           <p className='text-xs text-muted-foreground wrap-anywhere'>
             {summary.access === 'local'
               ? 'Public repositories are available directly. Private repositories need a scoped grant from the owner terminal.'
-              : 'Project access · ' + summary.access}{' '}
+              : 'Working Tree access · ' + summary.access}{' '}
             <span className='select-text font-mono'>{project.id}</span>
           </p>
           <div className='flex flex-wrap gap-2'>

@@ -61,7 +61,7 @@ it('requires a new review for untracked data and retries the exact selected rece
   await user.click(button('Choose folder'));
   expect(screen.getByText('src/read.ts')).toBeVisible();
   expect(screen.getByText('.env')).toBeVisible();
-  expect(screen.getByText('Keep in Project')).toBeVisible();
+  expect(screen.getByText('Keep in Working Tree')).toBeVisible();
   await user.click(screen.getByRole('checkbox'));
   expect(send).toHaveBeenLastCalledWith(project.id, {
     kind: 'review',
@@ -77,7 +77,7 @@ it('requires a new review for untracked data and retries the exact selected rece
   expect(files).toHaveBeenCalledOnce();
 });
 
-it('can inspect a large selection without rendering every row and rejects the wrong Project', async () => {
+it('can inspect a large selection without rendering every row and rejects the wrong Working Tree', async () => {
   const send = vi
     .fn<LocalFolder>()
     .mockResolvedValueOnce({
@@ -91,5 +91,5 @@ it('can inspect a large selection without rendering every row and rejects the wr
   await user.type(screen.getByLabelText('Find a reviewed path'), '1000');
   expect(screen.getByText('item-1000')).toBeVisible();
   await user.click(button('Refresh preview'));
-  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('another Project'));
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('a different Working Tree'));
 });

@@ -29,6 +29,7 @@ export type Destination = {
   | { kind: 'Note'; key: string }
   | { kind: 'Screen' | 'Terminal'; key: string; session: string }
   | { kind: 'App'; key: string; session: string; owner: string; hostId: string; binding: string; window: number; pid: number }
+  | { kind: 'Tree'; key: string }
   | { kind: 'Project'; key: string; cloud?:boolean }
   | { kind: 'Host'; key: string }
   | { kind: 'Link'; key: string; link: ProjectLink }
@@ -45,7 +46,27 @@ export function directoryWork(
   projects?:import('@/host/cloud-projects').Projects,
 ): Destination[] {
   const result: Destination[] = [];
-  for(const project of projects?.items??[]) result.push({
+  const catalog = projects?.library;
+  if (catalog) {
+    const counts = new Map<string, number>();
+    for (const t of catalog.trees.values()) {
+      if (t.project) counts.set(t.project, (counts.get(t.project) ?? 0) + 1);
+      result.push({
+        // Preserve saved pins from the original single-tree catalog.
+        kind: 'Tree', key: t.id, id: 'project:' + t.id, title: t.name,
+        detail: join('Working Tree', catalog.groups.get(t.project ?? '')?.name ?? 'No Project', t.id.slice(-8)),
+        keywords: t.id, state: threadsOK ? undefined : 'away',
+      });
+    }
+    for (const p of catalog.groups.values()) {
+      const count = counts.get(p.id) ?? 0;
+      result.push({
+        kind: 'Project', cloud: true, key: p.id, id: 'project:' + p.id, title: p.name,
+        detail: join('Project', count === 1 ? '1 Working Tree' : count + ' Working Trees'),
+        keywords: p.id, state: threadsOK ? undefined : 'away',
+      });
+    }
+  } else for (const project of projects?.items ?? []) result.push({
     kind:'Project',cloud:true,key:project.id,id:'project:'+project.id,title:project.name,
     detail:'Cloud Project · Working Tree',keywords:project.id, state: threadsOK?undefined:'away',
   });
@@ -245,7 +266,7 @@ export const searchTerms = (query: string) => query.trim().toLocaleLowerCase().s
 
 export const filters = {
   'is:waiting': 'Needs you', 'is:running': 'Running', 'is:unread': 'Unread', 'is:pinned': 'Pinned',
-  'type:thread': 'Threads', 'type:session': 'Sessions', 'type:bot': 'Bots', 'type:project': 'Projects',
+  'type:thread': 'Threads', 'type:session': 'Sessions', 'type:bot': 'Bots', 'type:project': 'Projects', 'type:tree': 'Working Trees',
   'type:command': 'Commands', 'type:note': 'Notes',
   'type:terminal': 'Terminals', 'type:app': 'Apps', 'type:screen': 'Screens', 'type:host': 'Hosts', 'type:link': 'Links',
 } as const;

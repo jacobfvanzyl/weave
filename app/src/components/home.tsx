@@ -70,7 +70,8 @@ function BrowseWork({ model, inline }: { model: AppModel; inline: boolean }) {
   const { work, openSearch, refresh } = useWorkspace();
   const notes = useNoteIndex();
   const service = useSyncExternalStore(model.native?.subscribeService ?? noSubscription, model.native?.service ?? noService);
-  const kinds = (['Thread', 'Process', 'Project', 'Session', 'Note'] as const).filter(kind => {
+  const kinds = (['Thread', 'Process', 'Tree', 'Project', 'Session', 'Note'] as const).filter(kind => {
+    if (kind === 'Tree') return !!service?.library;
     if (kind === 'Note') return !!notes;
     if (kind === 'Process') return !!model.native?.managed;
     return true;
@@ -94,7 +95,7 @@ function BrowseWork({ model, inline }: { model: AppModel; inline: boolean }) {
             aria-description={`${count} results`}
             className='h-8 min-w-0 flex-1 gap-1.5 rounded-lg bg-muted/55 px-1.5 text-xs hover:bg-muted pointer-coarse:min-h-11'
             onClick={() => openSearch(filter + ' ')}>
-            <span className='truncate'>{filters[filter]}</span> <span className='text-muted-foreground tabular-nums'>{count}</span>
+            <span className='truncate'>{kind === 'Tree' ? 'Trees' : filters[filter]}</span> <span className='text-muted-foreground tabular-nums'>{count}</span>
           </Button>;
         })}
         {inline && model.native && <Button size='sm' aria-label='Open a Thread' className='min-w-0 gap-1 rounded-lg px-1 text-xs pointer-coarse:min-h-11' onClick={() => runCommand('thread.new')}>

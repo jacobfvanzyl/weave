@@ -137,7 +137,7 @@ export function ProcessPicker({ client, visible, onPick, onClose, project }: Pro
     !id
       ? 'Computer only'
       : id === 'working'
-        ? 'Original Working Tree'
+        ? (projects?.byId.get(id)?.name ?? 'Original Working Tree')
         : (projects?.byId.get(id)?.name ??
           copies.find((c) => c.tree === id)?.name ??
           (project?.id === id ? project.name : id));
@@ -385,7 +385,7 @@ function Launch({
             {[...ids].map((id) => (
               <option key={id} value={id}>
                 {id === 'working'
-                  ? 'Original Working Tree'
+                  ? (choices.find(p=>p.id===id)?.name ?? 'Original Working Tree')
                   : (choices.find((p) => p.id === id)?.name ??
                     attached.find((a) => a.tree === id)?.name ??
                     id)}

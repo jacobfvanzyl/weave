@@ -228,7 +228,7 @@ test('Mac and iPad browse past 4096 entries alongside a large binary', {
     const pad = await pair(browser, p, 'iPad');
     for (const client of [mac, pad]) {
       await client.button('Projects & files').click();
-      await client.button('Original Working Tree').click();
+      await client.button('Working Tree').click(); await client.page.getByRole('dialog').getByRole('button', {name:'Files',exact:true}).click();
       const large = client.button(/archive.bin.*9.0 MiB.*Too large to edit/);
       await large.waitFor();
       assert.equal(await large.isDisabled(), true);
@@ -280,10 +280,10 @@ test('a GitHub Project imports in WebKit, changes on the tablet and pushes only 
     const mac=await pair(browser,p,'MacBook');
     mac.page.setDefaultTimeout(10000);
     await mac.button('Projects & files').click();
-    await mac.button('New Project').click();
-    await mac.page.getByLabel('Project name').fill('Git project');
+    await mac.button('New Working Tree').click();
+    await mac.page.getByLabel('Working Tree name').fill('Git project');
     await mac.page.getByRole('radio',{name:'GitHub repository'}).check();
-    await mac.button('Create Project').click();
+    await mac.button('Create Working Tree').click();
     await mac.page.getByPlaceholder('owner/repository').fill(f.repo);
     await mac.button('Preview GitHub').click();
     await mac.page.getByText(original,{exact:true}).waitFor();
@@ -334,7 +334,7 @@ test('a GitHub Project imports in WebKit, changes on the tablet and pushes only 
   }finally{await browser.close();}
 });
 
-test('cloud Projects open the same files and bound Thread on both layouts', {skip: process.env.WEAVE_TEST_PRIVATE!=='1',timeout:60_000},async t=>{
+test('Working Trees can be forked, regrouped and reused without a Project', {skip:process.env.WEAVE_TEST_PRIVATE!=='1',timeout:90000},async t=>{
   const p=await privateTree(t);
   await p.operator('tree/initialize',bootstrap);
   const browser=await webkit.launch();
@@ -342,8 +342,68 @@ test('cloud Projects open the same files and bound Thread on both layouts', {ski
     const mac=await pair(browser,p,'MacBook');
     await mac.button('Projects & files').click();
     await mac.button('New Project').click();
-    await mac.page.getByLabel('Project name').fill('Fieldwork');
+    await mac.page.getByLabel('Project name').fill('Studio');
     await mac.button('Create Project').click();
+    await mac.button('Add Working Tree to Studio').click();
+    await mac.page.getByLabel('Working Tree name').fill('Notes');
+    await mac.button('Create Working Tree').click();
+    const dialog=mac.page.getByRole('dialog');
+    await dialog.getByText('Studio',{exact:true}).waitFor();
+    const id=await dialog.getByText(/^p-[0-9a-f]{20}$/).innerText();
+    await mac.button('Rename').click();
+    await mac.page.getByLabel('Working Tree name').fill('Research');
+    await mac.button('Save name').click();
+    await mac.page.getByRole('dialog',{name:'Research'}).waitFor();
+    await dialog.getByText(id,{exact:true}).waitFor();
+    await mac.button('Fork').click();
+    await dialog.getByText(/Copy revision 1 /).waitFor();
+    await mac.page.getByLabel('Project (optional)').selectOption('');
+    await mac.capture('fork');
+    assert.equal(await mac.page.getByLabel('Browse Projects',{exact:true}).getAttribute('aria-description'),'1 results');
+    assert.equal(await mac.page.getByLabel('Browse Working Trees',{exact:true}).getAttribute('aria-description'),'2 results');
+    await mac.button('Create fork').click();
+    await mac.page.getByRole('dialog',{name:'Research copy'}).waitFor();
+    const fork=await dialog.getByText(/^p-[0-9a-f]{20}$/).innerText();
+    assert.notEqual(id,fork);
+    const pad=await pair(browser,p,'iPad');
+    await pad.button('Projects & files').click();
+    await pad.button('Research copy').waitFor();
+    await pad.capture('library');
+    const width=await pad.page.getByRole('dialog').evaluate(node=>node.scrollWidth-node.clientWidth);
+    assert.ok(width<=1, 'Library has horizontal overflow');
+    await pad.button('Research copy').click();
+    await pad.button('Move').click();
+    await pad.page.getByLabel('Project (optional)').selectOption({label:'Studio'});
+    await pad.button('Move Working Tree').click();
+    const detail=pad.page.getByRole('dialog');
+    await detail.getByText('Studio',{exact:true}).waitFor();
+    await detail.getByText(fork,{exact:true}).waitFor();
+    await pad.button('All Working Trees').click();
+    await pad.button('Manage Studio').click();
+    await pad.button('Remove Project…').click();
+    await pad.button('Remove Project').click();
+    await pad.button('Research copy').waitFor();
+    await pad.button('Research').waitFor();
+    assert.equal(await pad.button('Manage Studio').count(),0);
+    await pad.button('Research').click();
+    await detail.getByText(id,{exact:true}).waitFor();
+    await detail.getByText('No Project',{exact:true}).waitFor();
+    await detail.getByRole('button',{name:'New Thread'}).click();
+    assert.match(await pad.button('Copy Thread ID').getAttribute('title')??'', /^Copy wt-d_/);
+    assert.deepEqual([...mac.failures,...pad.failures,...p.outbound],[]);
+  }finally {await browser.close();}
+});
+
+test('cloud Projects open the same files and bound Thread on both layouts', {skip: process.env.WEAVE_TEST_PRIVATE!=='1',timeout:60_000},async t=>{
+  const p=await privateTree(t);
+  await p.operator('tree/initialize',bootstrap);
+  const browser=await webkit.launch();
+  try {
+    const mac=await pair(browser,p,'MacBook');
+    await mac.button('Projects & files').click();
+    await mac.button('New Working Tree').click();
+    await mac.page.getByLabel('Working Tree name').fill('Fieldwork');
+    await mac.button('Create Working Tree').click();
     const panel=mac.page.getByRole('dialog',{name:'Fieldwork'});
     await panel.waitFor();
     await mac.capture('project');
@@ -380,7 +440,7 @@ test('two paired clients edit the same tree with no model, Thread or Computer', 
     const mac = await pair(browser, p, 'MacBook');
     const pad = await pair(browser, p, 'iPad');
     if (liveBundle) await pad.page.getByText('ChatGPT is paused. New prompts are blocked.', {exact:true}).first().waitFor();
-    if(liveBundle){await mac.button('Projects & files').click();await mac.button('Original Working Tree').click();} else await mac.button('Working Tree files').click();
+    if(liveBundle){await mac.button('Projects & files').click();await mac.button('Working Tree').click(); await mac.page.getByRole('dialog').getByRole('button', {name:'Files',exact:true}).click();} else await mac.button('Working Tree files').click();
     await mac.button('New file').click();
     const file = (d: typeof pad) => d.page.getByRole('textbox', {name:'File contents'});
     await mac.page.getByRole('textbox', {name:'File path'}).fill('example.md');
@@ -388,7 +448,7 @@ test('two paired clients edit the same tree with no model, Thread or Computer', 
     await mac.button('Save').click();
     await mac.page.getByText('Saved', {exact:true}).waitFor();
     await pad.capture('files-home');
-    if(liveBundle){await pad.button('Projects & files').click();await pad.button('Original Working Tree').click();} else await pad.button('Working Tree files').click();
+    if(liveBundle){await pad.button('Projects & files').click();await pad.button('Working Tree').click(); await pad.page.getByRole('dialog').getByRole('button', {name:'Files',exact:true}).click();} else await pad.button('Working Tree files').click();
     await pad.page.getByText('example.md',{exact:true}).click();
     assert.match(await file(pad).inputValue(), /MacBook/);
     await file(pad).fill('# Field notes\n\nSaved on the MacBook.\nEdited on the iPad.\n');

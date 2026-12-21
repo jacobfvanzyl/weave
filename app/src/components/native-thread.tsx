@@ -41,7 +41,8 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   const { blocked, named } = useSyncExternalStore(client.subscribeService, client.service);
   const view = useMemo(() => client.view(id), [client, id]);
   const { state, entries, interrupt, online, error, sending, uncertain } = useSyncExternalStore(view.subscribe, view.snapshot);
-  const project = useProjects(client)?.threads.get(id);
+  const catalog = useProjects(client);
+  const project = catalog?.threads.get(id);
   const [answer, reply] = useState('');
   const [dialog, show] = useState<'close' | 'home'>();
   const [schedules, showSchedules] = useState(false);
@@ -92,6 +93,15 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   const privateView = client.managed && !!state && !state.application;
   const { menu, tree, failed, refresh } = useThreadResources(client, view, state, online && privateView && !state?.closed);
   const revision = menu?.revision;
+  const selectedTree = menu?.options.find(o=>o.id===menu.selected)?.tree;
+  useEffect(() => {
+    // The first file write can materialize an unlisted tree. Refresh on
+    // published changes and selection changes, never on streaming tokens.
+    if (!client.service?.().library || !online) return;
+    if (selectedTree === project?.id && !choosing) return;
+    const timer=setTimeout(()=>void client.projects.refresh().catch(()=>{}),choosing?0:250);
+    return ()=>clearTimeout(timer);
+  }, [client, online, choosing, selectedTree, project?.id, state?.head.entryId]);
   const access = useMemo(() => resources(view, generation), [view, generation]);
   const files = useMemo(() => treeAccess(view, revision), [view, revision]);
   const [loaded, update] = useState<{ access: typeof access; rows: Map<number, Material> }>();
@@ -288,7 +298,12 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
       </PhotoDraft.Provider>
       {choosing && privateView && !locked && <ThreadResources menu={menu} named={named} home={state.home} retry={refresh}
         disabled={disabled} pending={!!state.pending} close={() => showResources(false)}
-        apply={(choice, expected) => { view.manage({ kind: 'useResources', choice, expected }); showResources(false); }} />}
+        library={catalog?.library && {trees:catalog.library.trees, load:async tree=>{
+          const reply=await view.resource({kind:'resources',tree});
+          if(reply.kind!=='resources') throw Error('Working Tree unavailable.');
+          return reply.choices;
+        }}}
+        apply={(choice, expected, tree) => { view.manage({ kind: 'useResources', choice, expected, ...(tree&&{tree}) }); showResources(false); }} />}
       {related && openNative && <NativeRelations key={generation} view={view} client={client}
         online={online} close={() => showRelated(false)} open={openNative} />}
       {naming && canName && <NewNamedThread client={client} existing={{ id, title: summary.title ?? name.slice(0, 100), disabled }}

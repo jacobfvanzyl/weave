@@ -146,9 +146,9 @@ export class NativeThreads {
     return this.#request(input);
   });
   readonly projects = new ProjectDirectory(async request=>{
-    if(!await this.#supports('cloudProjectsV1')) throw Error('Cloud Projects are unavailable.');
+    if(!await this.#supports(request.kind==='library'?'treeLibraryV1':'cloudProjectsV1')) throw Error('Cloud Projects are unavailable.');
     return this.#request(request);
-  },()=>this.#listeners.forEach(notify=>notify()));
+  },()=>this.#listeners.forEach(notify=>notify()),()=>!!this.#service.library);
   readonly links = new LinkedClients(async action => {
     if (!await this.#supports('personalLinksV1')) throw Error('This Dispatcher does not support linked clients.');
     return this.#request({ kind: 'compute', action });
@@ -160,6 +160,7 @@ export class NativeThreads {
     named?: boolean;
     blocked: boolean;
     projects?: boolean;
+    library?: boolean;
     folder?: boolean;
     git?: boolean;
     sync?: boolean;
@@ -194,6 +195,7 @@ export class NativeThreads {
         const named = reply.features.includes('computeV1');
         const blocked = reply.features.includes('inferenceBlocked');
         const projects=tree && reply.features.includes('cloudProjectsV1');
+        const library = projects && reply.features.includes('treeLibraryV1');
         const before = this.#service;
         const git = projects && reply.features.includes('projectGitV1');
         const folder = projects && !!this.projectFolder && reply.features.includes('projectFilesV1');
@@ -206,6 +208,7 @@ export class NativeThreads {
           git !== !!before.git ||
           folder !== !!before.folder ||
           projects !== !!before.projects ||
+          library !== !!before.library ||
           tree !== before.tree ||
           download !== before.download ||
           compute !== before.compute ||
@@ -218,6 +221,7 @@ export class NativeThreads {
             ...(named && { named }),
             blocked,
             ...(projects && { projects }),
+            ...(library && { library }),
             ...(folder && { folder }),
             ...(git && { git }),
             ...(sync && { sync }),
@@ -311,7 +315,7 @@ export class NativeThreads {
       return await new Promise<DirectoryReply>((resolve, reject) => {
         timer = setTimeout(
           () => reject(new Error('Thread directory timed out.')),
-          request.kind === 'projectGit' || (request.kind === 'command' && request.action.kind === 'attach')
+          request.kind === 'projectGit' || (request.kind === 'library' && request.action.kind === 'forkTree') || (request.kind === 'command' && request.action.kind === 'attach')
             ? 180_000
             : timeout,
         );
@@ -448,7 +452,7 @@ export class NativeThreads {
 
   async process(action: ProcessAction, project?:string): Promise<ProcessResult> {
     if (!this.managed) throw new Error('Commands need a connected directory.');
-    const reply = await this.#request(project === undefined ? { kind: 'process', action } : {kind:'projectProcess',action,project});
+    const reply = await this.#request(project === undefined || project === 'working' ? { kind: 'process', action } : {kind:'projectProcess',action,project});
     if (reply.kind === 'process') {
       const r = reply.result;
       if (action.kind === 'resources' && r.kind === 'resources' && resourceChoices.check(r.choices) &&
@@ -477,15 +481,21 @@ export class NativeThreads {
 
   async create(key: string, project?:CloudProject) {
     if (!this.managed) throw new Error('Creation needs a Thread directory.');
-    if(project && this.projects.get()?.byId.get(project.id)?.name!==project.name) throw Error('Project changed. Refresh and choose again.');
-    const reply = await this.#request(project ? {kind:'projectThread',project:project.id,key}:{ kind: 'create', key });
-    if (reply.kind !== 'created' || reply.key !== key || !threadId(reply.threadId)) throw new Error('Invalid creation receipt.');
-    // A picker and the sidebar may be open together. A late directory
-    // response must not hide a Thread created while the list was in flight.
+    if(project && !this.projects.get()?.byId.has(project.id)) throw Error('Working Tree changed. Refresh and choose again.');
+    let id: string;
+    const library = await this.#supports('treeLibraryV1');
+    if(library) id=await this.projects.createThread(key,project?.id);
+    else {
+      if(this.#service.library || this.projects.get()?.library) throw Error('Refresh before creating a Thread.');
+      const reply = await this.#request(project ? {kind:'projectThread',project:project.id,key}:{ kind: 'create', key });
+      if (reply.kind !== 'created' || reply.key !== key || !threadId(reply.threadId)) throw new Error('Invalid creation receipt.');
+      id=reply.threadId;
+    }
+    // A late directory response must not hide a concurrently created Thread.
     ++this.#revision;
-    if(project) this.projects.link(reply.threadId,project);
-    this.#inventory([reply.threadId, ...(this.#ids ?? []).filter((value) => value !== reply.threadId)]);
-    return reply.threadId;
+    if(project) this.projects.link(id,project);
+    this.#inventory([id, ...(this.#ids ?? []).filter((value) => value !== id)]);
+    return id;
   }
 
   view(id: string, agUI = agUIEnabled()) {

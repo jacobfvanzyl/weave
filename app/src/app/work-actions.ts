@@ -28,6 +28,7 @@ export function primaryAction(item: Destination) {
   if (item.request) return 'Review request';
   switch (item.kind) {
     case 'Host': return 'Show connections';
+    case 'Tree': return 'Open Working Tree';
     case 'Project': return item.cloud?'Open Project':item.state === 'away' ? 'Open Connections' : 'New Session…';
     case 'Link': return 'Open in browser';
     case 'Thread': return 'Open thread';
@@ -93,6 +94,7 @@ export function workActions(item: Destination, model: AppModel, sessions: readon
       if (project) links(project.id);
       break;
     }
+    case 'Tree': copy('tree', 'Copy Working Tree ID', item.key); break;
     case 'Project': {
       if(item.cloud) {copy('project','Copy Project ID',item.key);break;}
       const project = model.projects?.find(({ id }) => id === item.key);
