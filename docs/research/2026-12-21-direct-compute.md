@@ -47,10 +47,10 @@ through MCP. This used an isolated PandoFS repository with a test bucket.
 
 ## Reproduce
 
-Use the [adapter setup](../../pandofs/direct/README.md) to build Compute
-and its optional workspace module. From the Weave repository root, set
-`COMPUTE_BINARY` to the absolute packaged executable. Build the release
-verifier from the exact source resolved by the adapter.
+Use the [adapter setup](../../pandofs/direct/README.md) through
+`./pandofs/build --direct` to build Compute and its optional workspace
+module and export `COMPUTE_BINARY`. From the Weave repository root,
+build the release verifier from the exact source resolved by the adapter.
 
 ```sh
 manifest=$(cargo metadata --locked --manifest-path pandofs/Cargo.toml --format-version 1 \

@@ -8,12 +8,16 @@ hosted storage, Weave account or model.
 ## Run locally
 
 Use Node 22.19 or newer and Rust 1.95 on macOS or Linux. From this directory
-build into a new directory on the same machine. This installs no service.
+build a temporary package and give it a new private state directory.
+This installs no service. For regular use, choose permanent locations for
+both before connecting a Computer.
 
 ```sh
 npm ci --ignore-scripts
-./scripts/package "$PWD/../target/compute-local"
-export PATH="$PWD/../target/compute-local/bin:$PATH"
+build_root=$(mktemp -d)
+./scripts/package "$build_root/compute"
+export PATH="$build_root/compute/bin:$PATH"
+export COMPUTE_HOME="$build_root/state"
 compute list
 compute inspect local
 compute exec local -- uname -sm

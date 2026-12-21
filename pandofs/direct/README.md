@@ -10,7 +10,8 @@ Project, hosted Working Tree, bucket, Weave pairing or model.
 
 Use the [standalone Compute package](../../compute/README.md) on macOS or
 Linux with access to the private PandoFS source pinned by this repository.
-Run the following from the Weave checkout with a fresh owner directory.
+Run the following from the Weave checkout with `jq` installed. The example
+uses temporary directories for the package, controller and sample files.
 The development adapter and its verifier must remain outside the directory
 that you send. Put the built files in a private, stable location for regular
 use. The controller loads the adapter as trusted code.
@@ -18,10 +19,13 @@ use. The controller loads the adapter as trusted code.
 ```sh
 npm ci --ignore-scripts --prefix durable
 npm ci --ignore-scripts --prefix compute
-./compute/scripts/package "$PWD/target/compute-local"
-export PATH="$PWD/target/compute-local/bin:$PATH"
-COMPUTE_BINARY="$PWD/target/compute-local/bin/compute" ./pandofs/build --direct
-export COMPUTE_HOME="$(mktemp -d)"
+build_root=$(mktemp -d)
+./compute/scripts/package "$build_root/compute"
+export PATH="$build_root/compute/bin:$PATH"
+export COMPUTE_BINARY="$build_root/compute/bin/compute"
+./pandofs/build --direct
+export COMPUTE_HOME="$build_root/state"
+mkdir -m 700 "$COMPUTE_HOME"
 (
   umask 077
   jq -n --arg module "$PWD/pandofs/dist/direct/index.mjs" \
@@ -30,8 +34,8 @@ export COMPUTE_HOME="$(mktemp -d)"
       workspace:{module:$module,options:{binary:$helper,trustedLocal:true}}}' \
     > "$COMPUTE_HOME/config.json"
 )
-mkdir -m 700 "$COMPUTE_HOME-example"
-cd "$COMPUTE_HOME-example"
+mkdir -m 700 "$build_root/example"
+cd "$build_root/example"
 echo original > input
 compute exec desk --here --script 'cat input > result'
 cat result
@@ -115,7 +119,7 @@ If another writer advances the revision, keep the isolated copy and
 resolve the conflict. An archive flush is a separate durability operation.
 
 To turn an ordinary folder into a hosted Working Tree, use
-[`weave trees make-available`](../../cloud/README.md#cloud-projects).
+[`weave trees make-available`](../../cloud/README.md#import-a-mac-folder).
 This is a separate, previewed handoff. The paired CLI checks this owner's
 pending results before proceeding.
 
@@ -141,4 +145,5 @@ and `PANDOFS_ATTACH` as absolute paths to release builds, then run
 `node pandofs/direct/benchmark.mjs`. It uses a fresh 10,957-file fixture,
 checks executable mode, verifies a one-byte edit and returned result,
 and reopens the controller. It measures command wall time separately from
-verification, execution and delivery. It makes no network measurement.
+verification, execution and delivery. See the [local results and
+reproduction steps](../../docs/research/2026-12-21-direct-compute.md).
