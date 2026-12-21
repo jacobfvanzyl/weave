@@ -42,6 +42,8 @@ export interface ComputerOptions {
   db: Database;
   replica: Replica;
   onCapture?(key: string): Promise<void>;
+  // Only for a durable reservation with proof no process was dispatched.
+  onUnstarted?(key: string): Promise<void>;
 }
 
 type Permission = Readonly<{
@@ -61,6 +63,7 @@ export abstract class LeasedProvider implements ComputeProvider {
   protected readonly placement: Placement;
   protected closed = false;
   protected readonly replica: Replica;
+  readonly #onUnstarted?: ComputerOptions["onUnstarted"];
   readonly #onCapture?: ComputerOptions["onCapture"];
   readonly #definition: Definition;
   readonly #exclusive: string[];
@@ -81,6 +84,7 @@ export abstract class LeasedProvider implements ComputeProvider {
     this.#definition = bindEnvironment(this.placement, options.plan);
     this.replica = options.replica;
     this.#onCapture = options.onCapture;
+    this.#onUnstarted = options.onUnstarted;
     const key = "binding" in this.replica ? JSON.stringify([binding, this.replica.binding]) : binding;
     // A shared managed backend may allocate many isolated machines. A
     // permanent connector and a writable native attachment each have one owner.
@@ -522,6 +526,7 @@ export abstract class LeasedProvider implements ComputeProvider {
       if (r.state === "released" || r.state === "detached") return;
       if (r.run?.published === null) throw Error("Live or unpublished process");
       if (r.run) await this.published(r);
+      else await this.#onUnstarted?.(r.request.key);
       r.state = "detached";
       this.store.save(r);
     });

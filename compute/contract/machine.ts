@@ -66,14 +66,26 @@ export type Binding = Readonly<{
   work: Work;
 }>;
 export type Delivery = {
-  state: "preparing" | "ready" | "unchanged" | "applied" | "secured" | "conflict" | "blocked" | "pending";
+  state:
+    | "preparing"
+    | "ready"
+    | "unchanged"
+    | "applied"
+    | "secured"
+    | "conflict"
+    | "blocked"
+    | "pending"
+    | "discarded";
   input?: string;
   root?: string;
   published?: { revision: number; revisionId: string };
   conflicts?: string[];
+  variants?: { id: string; path: string; local: string | null; remote: string | null }[];
   transferred?: number;
   returned?: number;
   readyMs?: number;
+  // Controller wall time from final verification to the first writer barrier.
+  executionMs?: number;
   returnMs?: number;
   publicationMs?: number;
 };
@@ -84,9 +96,16 @@ export type Workspace = {
   // Verify exact input and destination just before dispatch. A folder
   // reference is private to the trusted adapter pair.
   verify(binding: Binding, input: string, current: () => boolean): Promise<string>;
+  running?(binding: Binding, current: () => boolean): Promise<void>;
   capture(binding: Binding, input: string, current: () => boolean): Promise<Delivery>;
-  resume(binding: Binding, current: () => boolean): Promise<Delivery>;
-  discard?(binding: Binding): Promise<void>;
+  resume(
+    binding: Binding,
+    current: () => boolean,
+    choices?: Record<string, "local" | "remote">,
+  ): Promise<Delivery>;
+  // No program was dispatched. Never use this for a missing start reply.
+  refused?(binding: Binding): Promise<void>;
+  discard?(binding: Binding, root: string, current: () => boolean): Promise<Delivery>;
 };
 
 export type Hooks = {
@@ -94,11 +113,14 @@ export type Hooks = {
   attached(key: string): boolean;
   prepare(key: string): Promise<void>;
   verify(key: string, current: () => boolean): Promise<string | undefined>;
+  collecting?(key: string): boolean;
+  running?(key: string): Promise<void>;
   capture(key: string): Promise<void>;
 };
 export type Registration = {
   description: Description;
   online(): boolean;
   db: Database;
+  resumeFiles?<T>(key: string, operation: () => Promise<T>): Promise<T>;
   open(options: ComputerOptions, hooks: Hooks): LeasedProvider;
 };

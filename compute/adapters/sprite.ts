@@ -1,5 +1,6 @@
 // Bind only an existing, owner-limited reusable machine. The caller can
 // inspect this descriptor offline. Authority is verified again before wake.
+import type { Channel } from "./channel.ts";
 import type { Registration } from "../contract/machine.ts";
 import type { Database } from "../engine/database.ts";
 import type { Connector } from "../engine/sprites/api.ts";
@@ -12,9 +13,9 @@ export type SpriteOptions = {
   connect: Connector;
   db: Database;
   online: () => boolean;
-  directories?: boolean;
+  registerDirectory?: (channel: Channel, ownership: { uid: number; gid: number }) => void;
 };
-export function sprite({ id, grant, connect, db, online, directories = false }: SpriteOptions): Registration {
+export function sprite({ id, grant, connect, db, online, registerDirectory }: SpriteOptions): Registration {
   const slot = assignment.parse(grant);
   const { machine, organization, token } = slot;
   if (!machine.reusable) throw Error("A reusable assignment is required");
@@ -24,6 +25,7 @@ export function sprite({ id, grant, connect, db, online, directories = false }: 
   const scratch = String(
     db.prepare("SELECT folder FROM sprite_scratch WHERE installation=?").get(identity)!.folder,
   );
+  let provider: SpriteRuntime;
   return {
     db,
     online,
@@ -33,7 +35,7 @@ export function sprite({ id, grant, connect, db, online, directories = false }: 
       capabilities: { os: "linux", arch: "amd64", tools: [] },
       lifetime: "managed",
       terminal: true,
-      directories,
+      directories: !!registerDirectory,
       wake: "on-demand",
       maxRuntimeMs: lifetime,
       price: {
@@ -43,8 +45,9 @@ export function sprite({ id, grant, connect, db, online, directories = false }: 
         monthlyLimitMicros: machine.spendCents * 10_000,
       },
     },
-    open: ({ replica: _, ...options }, hooks) =>
-      new SpriteRuntime({
+    resumeFiles: (key, op) => provider.resumeFiles(key, op),
+    open: ({ replica: _, ...options }, hooks) => {
+      provider = new SpriteRuntime({
         ...options,
         access: { organization, token, endpoint },
         connect,
@@ -62,6 +65,12 @@ export function sprite({ id, grant, connect, db, online, directories = false }: 
             if (!online()) throw Error("Access revoked");
           },
         },
-      }),
+      });
+      registerDirectory?.(
+        (ref, incoming, current) => provider.directory(ref, incoming, () => current() && online()),
+        { uid: 23456, gid: 23456 },
+      );
+      return provider;
+    },
   };
 }

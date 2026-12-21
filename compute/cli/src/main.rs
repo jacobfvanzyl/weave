@@ -42,7 +42,7 @@ struct Target {
     /// Synchronize this directory directly before and after execution.
     #[arg(long, conflicts_with = "tree")]
     here: bool,
-    /// Opt in to tracking between commands when supported by the attachment.
+    /// Keep synchronizing during execution on supported Computers.
     #[arg(long, requires = "here")]
     continuous: bool,
     /// Attach an existing hosted Working Tree at the exact supplied revision.
@@ -114,7 +114,21 @@ enum Action {
         key: Option<String>,
     },
     /// Retry file delivery and read the original receipt. Never launch again.
-    Resume { id: String },
+    Resume {
+        id: String,
+        /// Keep this caller-side variant. Repeat with each conflict ID from status.
+        #[arg(long, value_name = "CONFLICT")]
+        local: Vec<String>,
+        /// Use this Computer variant, including deletion if it was deleted.
+        #[arg(long, value_name = "CONFLICT")]
+        remote: Vec<String>,
+    },
+    /// Permanently discard a secured temporary return after comparing its result root.
+    Discard {
+        id: String,
+        #[arg(long)]
+        root: String,
+    },
     /// Write literal input to an existing terminal.
     Input {
         id: String,
@@ -201,9 +215,9 @@ mod tests {
     use super::*;
     use clap::CommandFactory as _;
     #[test]
-    fn literal_arguments_and_explicit_sources() {
+    fn literal_arguments_and_explicit_sources() -> Result<()> {
         Cli::command().debug_assert();
-        let args = Cli::try_parse_from(["compute", "exec", "mac", "--", "uname", "-sm"]).unwrap();
+        let args = Cli::try_parse_from(["compute", "exec", "mac", "--", "uname", "-sm"])?;
         assert!(matches!(args.action,Action::Exec{argv,..} if argv==["uname","-sm"]));
         for bad in [
             &["exec", "mac"][..],
@@ -215,5 +229,6 @@ mod tests {
                 Cli::try_parse_from(std::iter::once("compute").chain(bad.iter().copied())).is_err()
             );
         }
+        Ok(())
     }
 }

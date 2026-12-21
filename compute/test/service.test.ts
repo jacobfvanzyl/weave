@@ -36,6 +36,32 @@ test("the install and request key pin the same command after restart, without a 
   m.description.identity = "another";
   assert.throws(open, /Incompatible/);
 });
+test("a revoked command cannot hide unrelated history or leak through the Computer filter", async (t) => {
+  const { db } = sandbox(t);
+  const { m } = simulated();
+  let revoked = false;
+  const c = new Compute({
+    db: db("j"),
+    computers: [register(m, db("m"))],
+    pollMs: 0,
+    authorize: (_, action, request) => !revoked || action !== "inspect" || request?.key !== input.key,
+  });
+  const older = (await c.exec(input)).info.id;
+  await untilDone(c, older);
+  const newer = (await c.exec({ ...input, key: "two" })).info.id;
+  await untilDone(c, newer);
+  revoked = true;
+  await assert.rejects(c.request({ kind: "status", id: older }));
+  for (const computer of [undefined, "here"]) {
+    const r = await c.request({ kind: "commands", computer });
+    assert.ok(r.kind === "commands");
+    assert.deepEqual(
+      r.commands.map((j) => j.id),
+      [newer],
+    );
+  }
+  await c.close();
+});
 test("denial, offline, changed grant, budget and unknown dispatch do not fall back", async (t) => {
   const { db } = sandbox(t);
   const { m, counts } = simulated();
@@ -122,5 +148,39 @@ test("an offline return is independent of command exit and can be claimed once",
   assert.equal(a[0].files?.state, "applied");
   assert.equal(applied, 1);
   assert.equal(counts().launches, 1);
+  await c.close();
+});
+
+test("a machine disconnect after input preparation releases the source only before dispatch", async (t) => {
+  const { db } = sandbox(t);
+  const { m, counts } = simulated();
+  let verified = false,
+    refusals = 0;
+  m.online = () => !verified;
+  const adapter: Workspace = {
+    accepts: () => true,
+    prepare: async () => ({ state: "ready", input: "base" }),
+    verify: async () => {
+      verified = true;
+      return "private";
+    },
+    refused: async () => {
+      refusals++;
+    },
+    capture: async () => assert.fail("unstarted run cannot publish"),
+    resume: async () => assert.fail("nothing to resume"),
+  };
+  const c = new Compute({
+    db: db("controller"),
+    computers: [register(m, db("machine"))],
+    workspace: adapter,
+    authorize: () => true,
+    pollMs: 0,
+  });
+  const id = (await c.exec({ ...input, work })).info.id;
+  const r = await untilDone(c, id);
+  assert.equal(counts().launches, 0);
+  assert.equal(refusals, 1);
+  assert.equal(r.files?.state, "blocked");
   await c.close();
 });

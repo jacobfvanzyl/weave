@@ -1,0 +1,40 @@
+#!/usr/bin/python3 -I
+"""Fixed entry point installed only in an owner-prepared Linux image.
+
+The machine controls the executable and paths. The trusted controller sends
+the operation on stdin, never through a shell or the provider URL.
+"""
+import os
+import re
+import stat
+import sys
+
+if os.geteuid() != 0 or len(sys.argv) != 2 or not re.fullmatch("[a-f0-9]{64}", sys.argv[1]):
+    sys.exit(2)
+base = "/var/tmp/compute-" + sys.argv[1]
+root = base + "/work"
+state = base + "/journal"
+program = "/usr/local/libexec/pandofs-attach"
+os.umask(0o077)
+os.chdir("/")
+for path in ["/usr", "/usr/local", "/usr/local/libexec", __file__, program]:
+    entry = os.lstat(path)
+    if stat.S_ISLNK(entry.st_mode) or entry.st_uid != 0 or entry.st_mode & 0o022:
+        sys.exit(3)
+try:
+    os.mkdir(base, 0o700)
+except FileExistsError:
+    pass
+parent = os.lstat(base)
+if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022:
+    sys.exit(4)
+# The command account may traverse, never replace, the checkout root.
+os.chmod(base, 0o711)
+try:
+    os.mkdir(root, 0o700)
+except FileExistsError:
+    pass
+work = os.lstat(root)
+if not stat.S_ISDIR(work.st_mode) or work.st_uid not in (0, 23456):
+    sys.exit(5)
+os.execve(program, [program, root, state], {})

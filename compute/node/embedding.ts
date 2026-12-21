@@ -20,6 +20,7 @@ import {
 } from "../index.ts";
 import { assignment } from "../engine/sprites/assigned.ts";
 import { LocalMachine, privateDir } from "../adapters/local.ts";
+import type { Channel } from "../adapters/channel.ts";
 import { ConnectedMachine, connect } from "../adapters/connected.ts";
 
 export const name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/);
@@ -58,6 +59,8 @@ type Settings = z.infer<typeof settings>;
 export interface DirectoryAdapter extends Workspace {
   claim(path: string, computer: string, key: string, continuous: boolean): Promise<string>;
   directory?(computer: string, reference: string): string;
+  readonly supportsAssignedVerifier?: boolean;
+  register?(computer: string, channel: Channel, options?: { uid: number; gid: number }): void;
   close?(): Promise<void>;
 }
 export type Context = { home: string; db: DatabaseSync; settings: Settings; options: unknown };
@@ -92,7 +95,7 @@ function config(root: string) {
 function parse(text: string) {
   return settings.parse(text ? JSON.parse(text) : { computers: [{ kind: "local", id: "local" }] });
 }
-function local(root: string, id: string, binary: string, workspace?: DirectoryAdapter) {
+function local(root: string, id: string, binary: string, workspace?: Pick<DirectoryAdapter, "directory">) {
   name.parse(id);
   return new LocalMachine({
     id,
@@ -103,15 +106,34 @@ function local(root: string, id: string, binary: string, workspace?: DirectoryAd
 }
 export async function identify(binary: string, computer: string, url?: string, file?: string) {
   const root = home();
-  const origin = local(root, computer, binary);
+  const original = config(root),
+    cfg = parse(original);
+  const trusted = cfg.workspace;
+  const adapter = trusted
+    ? ((await import(pathToFileURL(trusted.module).href)) as {
+        machine?(home: string, options: unknown): { receive: Channel; directory(ref: string): string };
+      })
+    : undefined;
+  const listener = trusted && adapter?.machine?.(root, trusted.options);
+  const origin = local(
+    root,
+    computer,
+    binary,
+    listener ? { directory: (_, ref) => listener.directory(ref) } : undefined,
+  );
   if (!url || !file) return origin.description;
   const signal = new AbortController();
   process.once("SIGINT", () => signal.abort());
   process.once("SIGTERM", () => signal.abort());
   const auth = key(file);
+  const current = () => !signal.signal.aborted && config(root) === original && auth.equals(key(file));
   while (!signal.signal.aborted) {
-    if (!auth.equals(key(file))) throw Error("Connection authority changed");
-    await connect(origin, url, auth, signal.signal);
+    if (!current()) throw Error("Connection authority changed");
+    try {
+      await connect(origin, url, auth, signal.signal, listener?.receive, current);
+    } catch (e) {
+      if (e instanceof Error && /authentication|TLS|credential/.test(e.message)) throw e;
+    }
     if (!signal.signal.aborted) await new Promise((r) => setTimeout(r, 750));
   }
 }
@@ -152,11 +174,13 @@ export async function open(root: string, binary: string, serve: boolean) {
       case "local":
         return register(local(root, m.id, binary, workspace), provider);
       case "connected": {
-        if (!cfg.listen || m.descriptor.directories) throw Error("Unavailable connector");
+        if (!cfg.listen || (m.descriptor.directories && !workspace?.register))
+          throw Error("Unavailable connector");
         const k = key(m.keyFile);
         const r = new ConnectedMachine(m.descriptor, k);
         authorities.set(id, () => key(m.keyFile).equals(k));
         remote.set(id, r);
+        if (m.descriptor.directories) workspace!.register!(id, r.directory);
         return register(r, provider);
       }
       case "sprite": {
@@ -168,7 +192,10 @@ export async function open(root: string, binary: string, serve: boolean) {
           db: provider,
           grant,
           online: () => authorize(id, "run"),
-          directories: !!workspace,
+          registerDirectory:
+            workspace?.register && workspace.supportsAssignedVerifier
+              ? (channel, ownership) => workspace!.register!(id, channel, ownership)
+              : undefined,
           connect: (url, opts) => new WebSocket(url, opts),
         });
       }

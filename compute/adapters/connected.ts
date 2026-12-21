@@ -6,6 +6,7 @@ import { WebSocket, type RawData } from "ws";
 import { z } from "zod";
 import type { Description, Launch, Machine, Page, Remote } from "../contract/machine.ts";
 import type { Size } from "../contract/index.ts";
+import { Channels, type Channel } from "./channel.ts";
 import { canonical } from "../canonical.ts";
 
 const maxFrame = 1024 * 1024;
@@ -74,6 +75,12 @@ export class ConnectedMachine implements Machine {
   readonly description: Description;
   readonly #secret: Buffer;
   #link?: WebSocket;
+  #channels?: Channels;
+  directory: Channel = (ref, body, current) => {
+    if (!this.online() || !this.description.directories || !this.#channels)
+      throw Error("Directory transport unavailable");
+    return this.#channels.request(ref, body, current);
+  };
   readonly #pending = new Map<string, Pending>();
   constructor(description: Description, secret: Buffer) {
     if (description.lifetime !== "permanent" || description.wake !== "never" || secret.length < 32)
@@ -90,6 +97,7 @@ export class ConnectedMachine implements Machine {
       clearTimeout(timer);
       if (this.#link !== socket) return;
       this.#link = undefined;
+      this.#channels = undefined;
       for (const [id, p] of this.#pending) {
         clearTimeout(p.timer);
         this.#pending.delete(id);
@@ -104,8 +112,10 @@ export class ConnectedMachine implements Machine {
         if (this.#link) throw Error("Computer already connected");
         clearTimeout(timer);
         this.#link = socket;
-        socket.on("message", (raw) => {
+        const channels = (this.#channels = new Channels(socket));
+        socket.on("message", (raw, binary) => {
           try {
+            if (binary) return channels.read(raw);
             const { id, ok, value } = parse(raw);
             const pending = this.#pending.get(uuid.parse(id));
             if (!pending) return;
@@ -201,7 +211,14 @@ async function dispatch(machine: Machine, a: Operation) {
   throw Error("Control unavailable");
 }
 
-export async function connect(machine: Machine, endpoint: string, secret: Buffer, signal: AbortSignal) {
+export async function connect(
+  machine: Machine,
+  endpoint: string,
+  secret: Buffer,
+  signal: AbortSignal,
+  listener?: Channel,
+  current = () => true,
+) {
   const url = new URL(endpoint);
   if (
     url.username ||
@@ -225,8 +242,15 @@ export async function connect(machine: Machine, endpoint: string, secret: Buffer
     let left: string | undefined;
     let connected = false;
     const right = crypto.randomUUID();
-    socket.on("message", (raw) => {
+    const channels = new Channels(socket);
+    socket.on("message", (raw, binary) => {
       try {
+        if (!current()) throw Error("Access revoked");
+        if (binary) {
+          if (!connected || !listener || !machine.description.directories)
+            throw Error("No directory channel");
+          return channels.read(raw, listener, current);
+        }
         const request = parse(raw);
         if (!left) {
           if (request.version !== 1) throw Error("Unsupported protocol");

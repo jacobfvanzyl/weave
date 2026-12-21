@@ -8,6 +8,7 @@ import { cleanupGuard } from "./cleanup.ts";
 import { largeScript, Session } from "./session.ts";
 import type { Bootstrap } from "../bootstrap.ts";
 import { exchange, InterruptedExchange, prepare } from "./prepare.ts";
+import { exchangeDirectory } from "./directory.ts";
 import { stream, type ReplicaSession, type Talk } from "./stream.ts";
 export type { Replica } from "../leased.ts";
 
@@ -84,6 +85,7 @@ export class SpriteRuntime extends LeasedProvider {
         onCapture: direct
           ? async (key) => {
               if (!direct.attached(key)) return;
+              if (direct.collecting?.(key) === false) return direct.capture(key);
               // A provider cold stop is the writer barrier, even after exit 7.
               const machine = this.store.machine!;
               await this.#api.cold(machine);
@@ -300,6 +302,44 @@ export class SpriteRuntime extends LeasedProvider {
       await this.#api.cold(machine);
     }
   };
+  async *directory(ref: string, request: AsyncIterable<Uint8Array>, current: () => boolean) {
+    const machine = this.store.machine;
+    if (!machine || !this.#direct || !this.#assigned?.reusable || this.closed || !current())
+      throw Error("No assignment");
+    await this.#api.ready(machine);
+    if (!current()) throw Error("Access revoked");
+    yield* exchangeDirectory(
+      this.#api.connect(machine, { verifier: ref }),
+      request,
+      current,
+      this.#lifetime.signal,
+    );
+  }
+  // The original command must be proven stopped. Never wake a different
+  // machine or interrupt another reservation when retrying delivery.
+  resumeFiles<T>(key: string, operation: () => Promise<T>) {
+    return this.serial(async () => {
+      if (!this.#direct || !this.#assigned?.reusable) throw Error("No assignment");
+      const machine = this.store.machine;
+      const [entry] = this.store.active.values();
+      if (
+        !machine ||
+        this.store.active.size !== 1 ||
+        !entry?.run?.exit ||
+        entry.run.lost ||
+        entry.request.key !== key
+      )
+        throw Error("Unconfirmed command outcome");
+      await this.#direct.confirm();
+      await this.#api.cold(machine);
+      try {
+        await this.#api.ready(machine, true);
+        return await operation();
+      } finally {
+        await this.#api.cold(machine);
+      }
+    });
+  }
   protected override async materialize(r: Reservation) {
     if (this.#direct?.attached(r.request.key)) return this.#direct.prepare(r.request.key);
     if (this.#scratch) {

@@ -25,8 +25,24 @@ export async function respond({ c, workspace }: Embedding, raw: unknown) {
       return { kind: "list", computers: c.list() };
     case "inspect":
       return { kind: "inspect", computer: c.inspect(z.object({ computer: name }).parse(raw).computer) };
-    case "resume":
-      return c.resume(z.object({ id: key }).parse(raw).id);
+    case "discard": {
+      const { id, root } = z.object({ id: key, root: z.string().regex(/^[a-f0-9]{64}$/) }).parse(raw);
+      return c.discard(id, root);
+    }
+    case "resume": {
+      const variants = z.array(key).default([]);
+      const { id, local, remote } = z.object({ id: key, local: variants, remote: variants }).parse(raw);
+      if (!local.length && !remote.length) return c.resume(id);
+      if (new Set([...local, ...remote]).size !== local.length + remote.length)
+        throw Error("Conflicting choices");
+      return c.resume(
+        id,
+        Object.fromEntries([
+          ...local.map((k) => [k, "local"] as const),
+          ...remote.map((k) => [k, "remote"] as const),
+        ]),
+      );
+    }
     case "exec": {
       const r = launch.parse(raw);
       if (!!r.argv === !!r.script || (r.here !== undefined && r.hosted) || (r.continuous && !r.here))

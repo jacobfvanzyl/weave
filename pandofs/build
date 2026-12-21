@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export CARGO_NET_GIT_FETCH_WITH_CLI=true
-if [[ ${1:-} != --cloud && ${1:-} != --production ]]; then cargo build --locked; fi
+if [[ ${1:-} != --cloud && ${1:-} != --production && ${1:-} != --direct ]]; then cargo build --locked; fi
 manifest=$(cargo metadata --locked --format-version 1 --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" |
   jq -er '.packages[] | select(.name == "pandofs") | .manifest_path')
 source_dir=$(dirname "$manifest")
@@ -15,12 +15,29 @@ jq -n --arg root "$source_dir" '{
     typeRoots:["../../durable/node_modules/@types","../../durable/node_modules"],paths:{
       "@pandofs/contracts/private":[($root+"/service/private/index.ts")],
       "@pandofs/contracts/private/writeback":[($root+"/service/private/writeback.ts")],
+      "@pandofs/contracts/attachment":[($root+"/contracts/attachment.ts")],
+      "@pandofs/contracts/continuous":[($root+"/contracts/continuous.ts")],
+      "@pandofs/contracts/hosted":[($root+"/service/attachment/index.ts")],
+      "@pandofs/contracts/pending":[($root+"/service/pending/index.ts")],
       "@pandofs/contracts/sdk":[($root+"/sdk/index.ts")],
       "@pandofs/contracts":[($root+"/contracts/snapshot.ts")],
       "@pandofs/contracts/revisions":[($root+"/contracts/revisions.ts")],
       "diff":["../../durable/node_modules/diff"]}},
   include:["../*.ts"]
 }' >dist/tsconfig.json
+if [[ ${1:-} == --direct ]]; then
+  cargo build --locked --manifest-path "$manifest" --target-dir "$PWD/target" --bin pandofs-attach
+  jq '.include=["../direct/*.ts"]' dist/tsconfig.json >dist/direct.json
+  ../durable/node_modules/.bin/tsc -p dist/direct.json
+  ../durable/node_modules/.bin/esbuild direct/index.ts direct/*.test.ts --bundle --platform=node --format=esm \
+    --tsconfig=dist/direct.json --outdir=dist/direct --out-extension:.js=.mjs
+  PANDOFS_ATTACH="$PWD/target/debug/pandofs-attach" node --test dist/direct/*.test.mjs
+  npm run build --prefix ../compute
+  if [[ -z ${COMPUTE_BINARY:-} ]]; then cargo build --locked --manifest-path ../compute/cli/Cargo.toml; fi
+  PANDOFS_ATTACH="$PWD/target/debug/pandofs-attach" DIRECT_MODULE="$PWD/dist/direct/index.mjs" \
+    node --test ../compute/test/workspace.integration.ts
+  exit
+fi
 if [[ ${1:-} == --production ]]; then
   jq '.compilerOptions.types+=["@cloudflare/workers-types"]|.include=["../cloud/production.ts","../cloud/audit.ts"]' dist/tsconfig.json >dist/production.json
   ../durable/node_modules/.bin/tsc -p dist/production.json

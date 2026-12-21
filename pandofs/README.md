@@ -1,11 +1,17 @@
 # PandoFS Working Trees (WVE-293 and WVE-322)
 
 The Rust adapter and TypeScript client resolve the same
-[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/1794ac391fbc04495bda0f559bfd598a05c39b8d).
+[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/4803f8078c627e31f084166a0c05a96ed03095e6).
 The [personal deployment](../cloud/README.md) uses PandoFS's private
 service with a durable SQLite store per Working Tree and a dedicated
 R2 binding for archived history. The service can read every version.
 Client-side encryption and key recovery remain separate in WVE-328.
+
+For a local directory or a connected Computer, see
+[Run a command with a directory](direct/README.md). The standalone
+Compute adapter uses the native verifier from this same pin. It can
+synchronize two ordinary folders without creating a hosted Working Tree.
+The adapter also supports an existing hosted tree at an exact revision.
 
 [Mac folder sync](../cloud/README.md#sync-a-mac-folder) also uses this pin.
 The separate [sync engine](src/bin/weave-sync-engine.rs) owns reconciliation
@@ -61,7 +67,7 @@ six independent pages in flight and can replace any page as soon as its
 receipt arrives. Each carries at most 512 changes, 4 MiB of file data and
 128 KiB of UTF-8 paths. A seal combines up to 128 ordered pack receipts.
 A large initial checkout can use this path for up to 16,384 files and
-8,192 directories subject to the [other packing bounds](https://github.com/jacobfvanzyl/pandofs/blob/1794ac391fbc04495bda0f559bfd598a05c39b8d/docs/storage/private-packed.md#limits-and-recovery).
+8,192 directories subject to the [other packing bounds](https://github.com/jacobfvanzyl/pandofs/blob/4803f8078c627e31f084166a0c05a96ed03095e6/docs/storage/private-packed.md#limits-and-recovery).
 Small edits and selections outside those bounds use incremental staging.
 Only the conditional commit advances the public revision.
 
@@ -579,7 +585,7 @@ files have no shared backup. Never use real credentials in this preview.
   initial attachment reply leaves a `creating` record for inspection.
   `discard(id)` only clears that record when neither path exists.
 
-A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/1794ac391fbc04495bda0f559bfd598a05c39b8d/docs/storage/replicas.md#keeping-selected-entries-local)
+A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/4803f8078c627e31f084166a0c05a96ed03095e6/docs/storage/replicas.md#keeping-selected-entries-local)
 keeps common directories in place and moves changed entries atomically,
 one at a time. A reader can observe a partial update before verification.
 After a crash, PandoFS checks both sides of every move before continuing.
@@ -666,7 +672,7 @@ provider. Disposable and brokered Git jobs keep exclusive access.
    local-only collision, displaced edit or unsupported path change blocks
    progress. Preserve the working directory, private sibling and journal.
    Reopen the original reservation and verify its receipts before capture
-   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/1794ac391fbc04495bda0f559bfd598a05c39b8d/docs/storage/live.md).
+   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/4803f8078c627e31f084166a0c05a96ed03095e6/docs/storage/live.md).
 4. A non-final exit publishes a checkpoint. After every writer stops,
    the final exit releases the live reservation, reconciles the queue and
    checks publication. A lost reply reuses that receipt. A retained

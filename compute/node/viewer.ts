@@ -2,7 +2,33 @@ import { StringDecoder } from "node:string_decoder";
 import { setTimeout as sleep } from "node:timers/promises";
 import { running, type ExecutionReport } from "../service.ts";
 import type { Call } from "./protocol.ts";
-import type { Inspect } from "../contract/machine.ts";
+import type { Delivery, Inspect } from "../contract/machine.ts";
+
+export function describeFiles(id: string, files: Delivery) {
+  const lines = ["Files " + files.state];
+  if (files.transferred !== undefined || files.returned !== undefined)
+    lines[0] += ` · sent ${files.transferred ?? 0} B · returned ${files.returned ?? 0} B`;
+  if (files.published)
+    lines[0] += ` · published revision ${files.published.revision} (${files.published.revisionId})`;
+  if (files.state === "conflict" && files.variants?.length) {
+    for (const v of files.variants) {
+      lines.push(
+        `${JSON.stringify(v.path)}  ${v.id}`,
+        `  local ${v.local ?? "deleted"}  remote ${v.remote ?? "deleted"}`,
+      );
+    }
+    lines.push(`Choose each conflict with --local ID or --remote ID on compute resume ${id}.`);
+  } else if (files.state === "conflict") {
+    lines.push("The destination changed. The original copy is retained. Check the current revision.");
+  } else if (files.state === "pending" || files.state === "secured") {
+    lines.push(`To finish returning the files, run compute resume ${id}.`);
+  } else if (files.state === "blocked") {
+    lines.push("Check access and the original directory before resuming delivery.");
+  }
+  if (files.root && ["secured", "conflict"].includes(files.state))
+    lines.push("Retained snapshot " + files.root);
+  return lines.join("\n");
+}
 
 function describe(d: Inspect) {
   const p = d.price;
@@ -37,7 +63,7 @@ export function display(r: any, json: boolean) {
     console.log(
       [id, computer, state, exitCode == null ? "" : "exit " + exitCode, detail].filter(Boolean).join("  "),
     );
-    if (r.files) console.log(JSON.stringify(r.files));
+    if (r.files) console.log(describeFiles(id, r.files));
   } else console.log(JSON.stringify(r, null, 2));
 }
 
@@ -122,7 +148,7 @@ export async function follow(
         if (opts.once) return 0;
         if (!opts.json) {
           if (r.info.detail) console.error(r.info.detail);
-          if (r.files) console.error("Files " + JSON.stringify(r.files));
+          if (r.files) console.error(describeFiles(id, r.files));
         }
         if (r.info.exitCode !== null && r.info.exitCode !== 0) return r.info.exitCode;
         if (r.files && !["unchanged", "applied"].includes(r.files.state)) return 75;

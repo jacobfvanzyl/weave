@@ -49,6 +49,12 @@ const safe = new Set([
   "Delivery authorization unavailable",
   "Local identity changed",
   "Pending directory changes",
+  "Conflicting choices",
+  "Conflict selection has changed",
+  "Finish the pending return for this folder first",
+  "Select the Git worktree root",
+  "Outstanding return for this checkout",
+  "Cannot select Compute state or an ancestor",
   "Unsupported selection",
 ]);
 function explain(e: unknown) {

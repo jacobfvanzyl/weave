@@ -1,5 +1,6 @@
 // Sprites transport. Keep deployment credentials, URLs and upstream errors on this side.
 
+import { verifier } from "./directory.ts";
 import type { Execution } from "../../contract/index.ts";
 import { systemPath } from "../bootstrap.ts";
 import { bootstrapReplica } from "./stream.ts";
@@ -7,6 +8,9 @@ import { type AssignedMachine, matches, isolated, unsampled, version } from "./a
 
 export interface Socket {
   readonly readyState: number;
+  readonly bufferedAmount?: number;
+  pause?(): void;
+  resume?(): void;
   send(body: Buffer | string): void;
   terminate(): void;
   ping?(): void;
@@ -317,6 +321,7 @@ export class Api {
       | { session: string; offset: number }
       | { bootstrap: true }
       | { replica: true }
+      | { verifier: string }
       | { program: Execution["program"]; directory: string; environment: string },
   ) {
     this.#bound(machine);
@@ -358,7 +363,13 @@ export class Api {
         );
       }
       const directory = "directory" in request ? request.directory : "/var/tmp";
-      const command = this.#assigned ? isolated(argv, directory, replica ? "replica" : !program) : argv;
+      if ("verifier" in request && !this.#assigned?.reusable) throw Error("Private verifier unavailable");
+      const command =
+        "verifier" in request
+          ? verifier(request.verifier)
+          : this.#assigned
+            ? isolated(argv, directory, replica ? "replica" : !program)
+            : argv;
       query.set("dir", this.#assigned ? "/var/tmp" : directory);
       query.set("path", command[0]);
       for (const arg of command) query.append("cmd", arg);

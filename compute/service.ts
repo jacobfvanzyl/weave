@@ -89,11 +89,22 @@ export class Compute {
     this.#db.exec(`CREATE TABLE IF NOT EXISTS command_inputs (
       command_key TEXT PRIMARY KEY, intent TEXT NOT NULL, delivery TEXT
     )`);
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS command_phases (
+      command_key TEXT PRIMARY KEY, preparing INTEGER NOT NULL, verified INTEGER, stopped INTEGER
+    )`);
     const hooks: Hooks = {
       program: (k) => this.#slot(k).request.program,
       attached: (k) => !!this.#slot(k).request.work,
       prepare: (k) => this.#prepare(k),
       verify: (k, current) => this.#verify(k, current),
+      collecting: (k) =>
+        ["ready", "pending"].includes(this.#delivery(k)?.state ?? "") && this.#allowed(this.#slot(k)),
+      running: async (k) => {
+        const slot = this.#slot(k);
+        const w = slot.request.work;
+        if (w?.kind === "directory" && w.continuous && this.#allowed(slot))
+          await this.#options.workspace?.running?.(this.#binding(k, slot), () => this.#allowed(slot));
+      },
       capture: (k) => this.#capture(k),
     };
     const offers: Offer[] = [];
@@ -117,6 +128,7 @@ export class Compute {
           placement,
           replica: { exclusive: true, revision: () => 0, checkpoint: (_tree, base) => base },
           onCapture: hooks.capture,
+          onUnstarted: (k) => this.#unstarted(k),
         },
         hooks,
       );
@@ -215,47 +227,68 @@ export class Compute {
       work: slot.request.work,
     };
   }
+  // Access, connectivity or cancellation can change between preparation
+  // and launch. The provider detaches only once it knows no start was sent.
+  // A lost start reply retains its run record and cannot take this path.
+  async #unstarted(k: string) {
+    const d = this.#delivery(k);
+    if (!d || !["preparing", "ready"].includes(d.state)) return;
+    await this.#options.workspace?.refused?.(this.#binding(k, this.#slot(k)));
+    this.#save(k, { ...d, state: "blocked" });
+  }
   async #prepare(k: string) {
     const slot = this.#slot(k);
     if (!slot.request.work) return;
     if (!this.#allowed(slot)) throw Error("Access revoked");
+    this.#db
+      .prepare("INSERT OR IGNORE INTO command_phases(command_key,preparing) VALUES(?,?)")
+      .run(k, Date.now());
     this.#save(k, { state: "preparing" });
     try {
       const d = await this.#options.workspace!.prepare(this.#binding(k, slot), () => this.#allowed(slot));
       this.#save(k, d);
       if (d.state !== "ready" || !d.input || !this.#allowed(slot)) throw Error("Directory unavailable");
     } catch (error) {
-      if (this.#delivery(k)?.state === "preparing") this.#save(k, { state: "blocked" });
+      await this.#unstarted(k);
       throw error;
     }
   }
   async #verify(k: string, current: () => boolean) {
     const slot = this.#slot(k);
-    if (!current() || !this.#allowed(slot)) throw Error("Grant unavailable");
-    if (!slot.request.work) return;
+    if (!slot.request.work) {
+      if (!current() || !this.#allowed(slot)) throw Error("Grant unavailable");
+      return;
+    }
     const d = this.#delivery(k);
     if (!d?.input || d.state !== "ready") throw Error("Directory unavailable");
     try {
+      if (!current() || !this.#allowed(slot)) throw Error("Grant unavailable");
       const ref = await this.#options.workspace!.verify(
         this.#binding(k, slot),
         d.input,
         () => current() && this.#allowed(slot),
       );
       if (!ref || !current() || !this.#allowed(slot)) throw Error("Stale input");
+      this.#db
+        .prepare("UPDATE command_phases SET verified=? WHERE command_key=? AND verified IS NULL")
+        .run(Date.now(), k);
       return ref;
     } catch (error) {
-      this.#save(k, { ...d, state: "blocked" });
+      await this.#unstarted(k);
       throw error;
     }
   }
-  async #deliver(k: string, resume: boolean) {
+  async #deliver(k: string, resume: boolean, choices?: Record<string, "local" | "remote">) {
     const prior = this.#delivering.get(k);
-    if (prior) return prior;
-    const next = this.#transfer(k, resume).finally(() => this.#delivering.delete(k));
+    if (prior) {
+      if (choices) throw Error("Delivery in progress");
+      return prior;
+    }
+    const next = this.#transfer(k, resume, choices).finally(() => this.#delivering.delete(k));
     this.#delivering.set(k, next);
     return next;
   }
-  async #transfer(k: string, resume: boolean) {
+  async #transfer(k: string, resume: boolean, choices?: Record<string, "local" | "remote">) {
     const slot = this.#slot(k);
     const d = this.#delivery(k);
     if (!d?.input) throw Error("Missing input receipt");
@@ -270,11 +303,19 @@ export class Compute {
     if (!resume && ["conflict", "blocked"].includes(d.state)) return d;
     let result: Delivery;
     try {
-      result = resume
-        ? await adapter.resume(binding, current)
-        : await adapter.capture(binding, d.input, current);
+      const retry = () => adapter.resume(binding, current, choices);
+      const hosted = this.#registry.get(binding.computer)?.resumeFiles;
+      result = !resume
+        ? await adapter.capture(binding, d.input, current)
+        : hosted && d.state !== "secured"
+          ? await hosted(k, retry)
+          : await retry();
     } catch (error) {
-      this.#save(k, { ...d, state: "pending" });
+      if (!resume && d.state === "pending") {
+        this.#save(k, { ...d, state: "blocked" });
+        throw new PublicationConflict();
+      }
+      this.#save(k, { ...d, state: resume ? d.state : "pending" });
       throw error;
     }
     if (
@@ -286,11 +327,18 @@ export class Compute {
       throw Error("Missing delivery proof");
     if (result.input && result.input !== d.input) throw Error("Wrong delivery receipt");
     const merged = { ...d, ...result };
+    if (merged.state !== "conflict") {
+      delete merged.conflicts;
+      delete merged.variants;
+    }
     this.#save(k, merged);
     return merged;
   }
   async #capture(k: string) {
     if (!this.#slot(k).request.work) return;
+    this.#db
+      .prepare("UPDATE command_phases SET stopped=? WHERE command_key=? AND stopped IS NULL")
+      .run(Date.now(), k);
     const d = await this.#deliver(k, false);
     if (!["applied", "unchanged", "secured"].includes(d.state)) throw new PublicationConflict();
   }
@@ -365,6 +413,18 @@ export class Compute {
     const d = this.#options.authorize(slot.request.computer, "files", slot.request)
       ? this.#delivery(k)
       : undefined;
+    if (d) {
+      // Separate process time from the subsequent file transfer, approval,
+      // conflict resolution and optional publication. Retries cannot extend it.
+      const times = this.#db
+        .prepare("SELECT preparing,verified,stopped FROM command_phases WHERE command_key=?")
+        .get(k);
+      if (times?.verified != null) {
+        d.readyMs = Math.max(0, Number(times.verified) - Number(times.preparing));
+        if (times.stopped != null)
+          d.executionMs = Math.max(0, Number(times.stopped) - Number(times.verified));
+      }
+    }
     const work = slot.request.work;
     const info = { ...result.info };
     if (work?.kind === "hosted" && this.#options.authorize(slot.request.computer, "files", slot.request)) {
@@ -380,7 +440,13 @@ export class Compute {
       const result = await command(this.#port, a);
       if (result.kind !== "commands") throw Error();
       result.commands = result.commands.flatMap((c) => {
-        if (!this.#options.authorize(c.computer, "inspect")) return [];
+        // One retired registration or narrowed permission must not suppress
+        // unrelated history. Use the original command scope as for status.
+        const reg = this.#registry.get(c.computer);
+        if (!reg || !this.#options.authorize(c.computer, "inspect")) return [];
+        const { request, identity } = this.#slot(this.#runKey(this.#jobs.store.read(c.id).op.key));
+        if (identity !== reg.description.identity || !this.#options.authorize(c.computer, "inspect", request))
+          return [];
         const { info, files } = this.#report({
           kind: "execution",
           info: c,
@@ -408,9 +474,18 @@ export class Compute {
     if (r.kind !== "execution") throw Error("Command unavailable");
     return this.#report(r);
   }
-  async resume(id: string) {
+  async resume(id: string, choices?: Record<string, "local" | "remote">) {
     const { k, slot, job } = this.#check(id, "inspect");
     const d = this.#delivery(k);
+    if (choices) {
+      const variants = d?.variants;
+      if (
+        !variants?.length ||
+        variants.length !== Object.keys(choices).length ||
+        variants.some((v) => choices[v.id] !== "local" && choices[v.id] !== "remote")
+      )
+        throw Error("Conflict selection has changed");
+    }
     if (
       d?.input &&
       job.info.startedAt != null &&
@@ -421,9 +496,39 @@ export class Compute {
     ) {
       this.#check(id, "files");
       if (!this.#allowed(slot)) throw Error("Grant or destination unavailable");
-      await this.#deliver(k, true);
+      await this.#deliver(k, true, choices);
     }
     await this.tick();
+    return this.request({ kind: "status", id });
+  }
+  async discard(id: string, root: string) {
+    const { k, slot, job } = this.#check(id, "files");
+    const d = this.#delivery(k),
+      adapter = this.#options.workspace;
+    const current = () => this.#allowed(slot);
+    if (
+      !job.receipt ||
+      job.info.state === "unknown" ||
+      !adapter?.discard ||
+      !current() ||
+      this.#delivering.has(k) ||
+      !["secured", "discarded", "conflict"].includes(d?.state ?? "") ||
+      !d?.root ||
+      d.root !== root
+    )
+      throw Error("No matching temporary return");
+    if (d.state !== "discarded") {
+      const release = adapter
+        .discard(this.#binding(k, slot), root, current)
+        .then((v) => {
+          if (v.state !== "discarded" || v.root !== root) throw Error("Missing discard receipt");
+          this.#save(k, v);
+          return v;
+        })
+        .finally(() => this.#delivering.delete(k));
+      this.#delivering.set(k, release);
+      await release;
+    }
     return this.request({ kind: "status", id });
   }
   active() {

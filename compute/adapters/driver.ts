@@ -88,6 +88,9 @@ class Driver extends LeasedProvider {
       run.session = run.remote.process;
       this.store.save(entry);
     }
+    // Polling also reattaches the optional watcher after a controller restart.
+    // A failed watcher cannot hide an exit or trigger a second dispatch.
+    if (!run.exit && !run.lost) await this.#hooks.running?.(entry.request.key).catch(() => {});
     const previous = run.remote;
     const page = await this.#machine.read({ ...previous });
     const next = validate(page.next);
