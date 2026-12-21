@@ -41,6 +41,7 @@ export interface ComputerOptions {
   plan: EnvironmentPlan;
   db: Database;
   replica: Replica;
+  onCapture?(key: string): Promise<void>;
 }
 
 type Permission = Readonly<{
@@ -60,6 +61,7 @@ export abstract class LeasedProvider implements ComputeProvider {
   protected readonly placement: Placement;
   protected closed = false;
   protected readonly replica: Replica;
+  readonly #onCapture?: ComputerOptions["onCapture"];
   readonly #definition: Definition;
   readonly #exclusive: string[];
   #tail = Promise.resolve();
@@ -78,6 +80,7 @@ export abstract class LeasedProvider implements ComputeProvider {
     });
     this.#definition = bindEnvironment(this.placement, options.plan);
     this.replica = options.replica;
+    this.#onCapture = options.onCapture;
     const key = "binding" in this.replica ? JSON.stringify([binding, this.replica.binding]) : binding;
     // A shared managed backend may allocate many isolated machines. A
     // permanent connector and a writable native attachment each have one owner.
@@ -479,7 +482,8 @@ export abstract class LeasedProvider implements ComputeProvider {
       if (!run.exit) await this.refresh(this.#lease(handle.lease));
       if (run.lost) throw Error("Process unavailable");
       const page = this.store.read(handle.id, cursor);
-      if (run.gap && !page.output.length) throw Error("Output gap");
+      // A known exit remains authoritative even if the provider expired all logs.
+      if (run.gap && !page.output.length && !run.exit) throw Error("Output gap");
       return { ...page, exit: structuredClone(run.exit) };
     });
   }
@@ -491,6 +495,7 @@ export abstract class LeasedProvider implements ComputeProvider {
       const r = this.#lease(handle.lease);
       if (!run.exit) await this.refresh(r);
       if (!run.session || run.lost) throw Error("Process unavailable");
+      if (run.exit) await this.#onCapture?.(r.request.key);
       if ("checkpointWriter" in this.replica) {
         if (!run.reservation) throw Error("Missing reservation");
         const last =

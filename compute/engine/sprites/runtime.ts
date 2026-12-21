@@ -1,9 +1,5 @@
-import {
-  SpawnRefused,
-  type Execution,
-  type ProcessHandle,
-  type Size,
-} from "../../contract/index.ts";
+import type { Hooks } from "../../contract/machine.ts";
+import { SpawnRefused, type Execution, type ProcessHandle, type Size } from "../../contract/index.ts";
 import { LeasedProvider, type ComputerOptions } from "../leased.ts";
 import type { Reservation } from "../receipts.ts";
 import { Api, ApiError, type Access, type Connector, type Spend } from "./api.ts";
@@ -29,6 +25,15 @@ export type PersistentReplica = {
 };
 type Options = Omit<ComputerOptions, "replica"> &
   (
+    | {
+        direct: Hooks & { confirm(): Promise<void> };
+        scratch: string;
+        assigned: AssignedMachine;
+        removed(): void;
+        replica?: undefined;
+        transfer?: undefined;
+        spend?: undefined;
+      }
     | { replica: ComputerOptions["replica"]; transfer?: undefined; spend?: undefined; assigned?: undefined }
     | { transfer: Transfer; replica?: undefined; spend: Spend; assigned?: undefined }
     | {
@@ -54,6 +59,7 @@ export class SpriteRuntime extends LeasedProvider {
   #assigned?: AssignedMachine;
   #persistent?: PersistentReplica;
   #scratch?: string;
+  #direct?: Hooks & { confirm(): Promise<void> };
   #removed?: () => void;
   readonly cleanupAttempts?: ReturnType<typeof cleanupGuard>;
 
@@ -71,9 +77,24 @@ export class SpriteRuntime extends LeasedProvider {
       !!(persistent || scratch) !== !!options.assigned?.reusable
     )
       throw Error("Unexpected replica binding");
+    const direct = "direct" in options ? options.direct : undefined;
     super(
       {
         ...options,
+        onCapture: direct
+          ? async (key) => {
+              if (!direct.attached(key)) return;
+              // A provider cold stop is the writer barrier, even after exit 7.
+              const machine = this.store.machine!;
+              await this.#api.cold(machine);
+              try {
+                await this.#api.ready(machine, true);
+                await direct.capture(key);
+              } finally {
+                await this.#api.cold(machine);
+              }
+            }
+          : options.onCapture,
         replica: options.replica ?? {
           exclusive: true,
           revision: (tree) => (scratch ? 0 : transfer!.revision(tree)),
@@ -94,6 +115,7 @@ export class SpriteRuntime extends LeasedProvider {
       },
       access.organization,
     );
+    this.#direct = direct;
     this.#transfer = transfer;
     this.#persistent = persistent;
     if (scratch) this.#scratch = "/var/tmp/weave-work-" + scratch;
@@ -196,6 +218,7 @@ export class SpriteRuntime extends LeasedProvider {
   }
 
   protected async provision() {
+    await this.#direct?.confirm();
     let machine = this.store.machine;
     if (!machine && this.#assigned) {
       if (this.#assigned.reusable) await this.#api.assignedCold(this.#assigned);
@@ -278,6 +301,7 @@ export class SpriteRuntime extends LeasedProvider {
     }
   };
   protected override async materialize(r: Reservation) {
+    if (this.#direct?.attached(r.request.key)) return this.#direct.prepare(r.request.key);
     if (this.#scratch) {
       const path = this.#scratch;
       // The setup helper and command run under the same isolated UID.
@@ -302,10 +326,26 @@ printf 'weave-ready\\n'
       );
     await this.#transfer?.install(this.#workdir(r), r.request.revision, this.#exchange);
   }
-  protected async dispatch(r: Reservation) {
+  protected async dispatch(r: Reservation, current?: () => boolean) {
+    let directory = this.#workdir(r) + (r.request.directory ? "/" + r.request.directory : "");
+    if (this.#direct) {
+      try {
+        const ref = await this.#direct.verify(r.request.key, () => !this.closed && (!current || current()));
+        if (ref !== undefined) {
+          if (!/^[0-9a-f]{64}$/.test(ref)) throw Error();
+          directory = "/var/tmp/compute-" + ref + "/work";
+        }
+        await this.#api.ready(this.store.machine!);
+        this.authorize(current);
+      } catch {
+        delete r.run;
+        this.store.save(r);
+        throw new SpawnRefused("Unverified command input");
+      }
+    }
     const session = this.#track(r);
     await session.open({
-      directory: this.#workdir(r) + (r.request.directory ? "/" + r.request.directory : ""),
+      directory,
       environment: this.environmentDirectory,
     });
     if (!r.run?.session) throw Error("Unconfirmed process");

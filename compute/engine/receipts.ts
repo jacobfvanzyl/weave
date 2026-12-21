@@ -27,6 +27,7 @@ export type Run = {
   base: number;
   deadline: number;
   session?: string;
+  remote?: import("../contract/machine.ts").Remote;
   cancelling?: boolean;
   disconnected?: number;
   lost?: boolean;
@@ -175,7 +176,29 @@ export class Receipts {
     return Number(this.#db.prepare("SELECT MAX(offset) AS end FROM output WHERE id=?").get(id)?.end ?? 0);
   }
 
-  append(id: string, stream: Output["stream"], bytes: Buffer, offset = this.offset(id)) {
+  frame(entry: Reservation, run: Run, chunks: readonly Output[]) {
+    const write = () => {
+      for (const chunk of chunks)
+        this.append(run.handle.id, chunk.stream, Buffer.from(chunk.bytes), undefined, true);
+      this.#db
+        .prepare("UPDATE leases SET receipt=? WHERE id=?")
+        .run(JSON.stringify({ ...entry, run }), entry.lease.id);
+    };
+    if (this.#db.transactionSync) this.#db.transactionSync(write);
+    else {
+      this.#db.exec("SAVEPOINT receive_output");
+      try {
+        write();
+        this.#db.exec("RELEASE receive_output");
+      } catch (error) {
+        this.#db.exec("ROLLBACK TO receive_output; RELEASE receive_output");
+        throw error;
+      }
+    }
+    Object.assign(entry.run!, run);
+  }
+
+  append(id: string, stream: Output["stream"], bytes: Buffer, offset = this.offset(id), nested = false) {
     if (!bytes.length) return;
     // Keep a rolling tail for attached clients and a separate bounded
     // prefix for command results. Offsets always count unencoded bytes.
@@ -185,6 +208,7 @@ export class Receipts {
       this.#db.prepare("DELETE FROM scrollback WHERE id=? AND offset<=?").run(id, end - limit);
       this.#preview(id, stream, bytes, offset);
     };
+    if (nested) return write();
     if (this.#db.transactionSync) return this.#db.transactionSync(write);
     this.#db.exec("SAVEPOINT append_frame");
     try {

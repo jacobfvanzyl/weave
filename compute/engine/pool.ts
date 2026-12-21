@@ -192,10 +192,14 @@ export class ComputerPool {
     await Promise.all([...this.#working.values(), ...this.#releasing.values()]);
   }
 
+  commandKey(caller: string, key: string) {
+    return digest([this.#queue.id, caller, key]);
+  }
+
   // Private route to a specific launch, even after publication. Never
   // redirect a control to another provider with the same logical name.
   process(caller: string, op: Operation) {
-    const key = digest([this.#queue.id, caller, op.key]);
+    const key = this.commandKey(caller, op.key);
     const ticket = this.#queue.find(key);
     if (!ticket || ticket.digest !== digest([op.name, op.args, op.target])) return;
     const offer = this.#offer(ticket.computer, op.target.tree);
@@ -244,7 +248,7 @@ export class ComputerPool {
           (op.name !== "weave_shell" && !(processes && op.name === "weave_terminal"))
         )
           return unknown;
-        const id = digest([this.#queue.id, caller, op.key]);
+        const id = this.commandKey(caller, op.key);
         if (this.#working.has(id)) return retry;
         const finished = Promise.withResolvers<void>();
         this.#working.set(id, finished.promise);
