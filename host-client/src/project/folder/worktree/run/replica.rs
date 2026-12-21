@@ -66,7 +66,8 @@ impl Context {
         let state = root.with_file_name(format!(".weave-sync-{}", &r.id[..32]));
         let index = Checkout::index_id(root)?;
         let meta = scan::root_file(root)?.metadata()?;
-        let (mut uploads, extra) = scan::worktree_paths(root)?;
+        let (tracked, extra) = scan::worktree_paths(root)?;
+        let mut uploads = tracked.clone();
         let mut private = BTreeSet::new();
         let mut receiving = self.incoming()?;
         for path in extra {
@@ -92,14 +93,19 @@ impl Context {
             id: &r.id,
             identity: (meta.dev(), meta.ino()),
             uploads,
+            tracked,
             private,
         };
         // Edits to working bytes are reconciled by PandoFS. A change to
         // Git's selection requires a fresh scan before another transfer.
-        let verify = || -> Result<()> {
-            self.verify()?;
+        let expected = index.clone();
+        let checkout = root.to_owned();
+        let id = self.local.id.clone();
+        let branch = self.attempt()?.branch.clone();
+        let verify = move || -> Result<()> {
+            Self::verify_checkout(&checkout, &id, &branch)?;
             ensure!(
-                Checkout::index_id(root)? == index,
+                Checkout::index_id(&checkout)? == expected,
                 "Git index changed during sync. Resume the original request."
             );
             Ok(())
@@ -109,7 +115,7 @@ impl Context {
             &self.project,
             request,
             opening.map(|b| json!(b)),
-            verify,
+            verify.clone(),
             |reply| receiving.record(reply, &engine.uploads),
         )?;
         verify()?;
@@ -143,7 +149,14 @@ impl Context {
             self.save()?;
         }
         if !self.replica()?.attached {
-            self.engine(json!({"kind":"attach","base":self.replica()?.initial,"mode":"match","filter":scan::rules()?}),None)?;
+            // Upgrading a one-way checkout may have published between open
+            // and attach. Only reuse the authenticated head for that exact
+            // base. Otherwise ask again before checking the manifest.
+            let initial = &self.replica()?.initial;
+            self.engine(
+                json!({"kind":"attach","base":initial,"mode":"match","filter":scan::rules()?}),
+                (initial == current).then_some(current),
+            )?;
             self.record
                 .replica
                 .as_mut()

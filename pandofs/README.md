@@ -1,7 +1,7 @@
 # PandoFS Working Trees (WVE-293 and WVE-322)
 
 The Rust adapter and TypeScript client resolve the same
-[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0).
+[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/1794ac391fbc04495bda0f559bfd598a05c39b8d).
 The [personal deployment](../cloud/README.md) uses PandoFS's private
 service with a durable SQLite store per Working Tree and a dedicated
 R2 binding for archived history. The service can read every version.
@@ -56,11 +56,12 @@ in backups alongside all earlier keys, including interrupted uploads.
 The archive endpoint checks exact key formats and an 8 MiB object bound.
 
 On a [worktree run](../durable/mcp/files.md#run-from-a-local-git-worktree)
-the helper negotiates support at open. Each transfer sends up to two
-independent requests at once. Each carries at most 512 changes, 4 MiB of
-file data and 128 KiB of UTF-8 paths. A seal combines up to 128 receipts.
+the helper negotiates support at open. With direct uploads it keeps up to
+six independent pages in flight and can replace any page as soon as its
+receipt arrives. Each carries at most 512 changes, 4 MiB of file data and
+128 KiB of UTF-8 paths. A seal combines up to 128 ordered pack receipts.
 A large initial checkout can use this path for up to 16,384 files and
-8,192 directories subject to the [other packing bounds](https://github.com/jacobfvanzyl/pandofs/blob/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0/docs/storage/private-packed.md#limits-and-recovery).
+8,192 directories subject to the [other packing bounds](https://github.com/jacobfvanzyl/pandofs/blob/1794ac391fbc04495bda0f559bfd598a05c39b8d/docs/storage/private-packed.md#limits-and-recovery).
 Small edits and selections outside those bounds use incremental staging.
 Only the conditional commit advances the public revision.
 
@@ -72,6 +73,25 @@ replaced by its SHA-256 and length. The payload concatenates each distinct
 range once in first-use order. Receivers verify the ranges and enforce the
 4 MiB logical limit even with repeated ranges or compression. Device
 signatures cover the transmitted bytes. Earlier clients keep using JSON.
+
+For a trusted Git transfer, `features.upload: 1` at open enables
+`application/vnd.weave.upload-v1`. The helper uses the same URL and proof,
+plus a short-lived `Weave-Upload` header from the Dispatcher. The lease binds
+the origin, grant version, request, run mode, Project, base and operation.
+It permits staging bytes and references only. The helper renews the lease
+within the original authorization. Never log the header or proof. A denied
+lease stops the transfer.
+
+The engine advertises binary framing separately. It writes length-prefixed
+metadata and raw bytes to the supervising process. Only the supervisor
+holds credentials. The HTTP frame has a 32-bit big-endian metadata length,
+up to 2 MiB of UTF-8 JSON and up to 4 MiB of raw or zlib-compressed bodies.
+The Tree checks the operation, paths, lengths, hashes and compression bounds
+before accepting each page. It admits three simultaneous readers and queues
+up to twelve streams. The Dispatcher records each unique acknowledgement
+without forwarding file bytes through Compute. Unlinking blocks fresh leases
+and receipt delivery, and fences outstanding leases on the affected Trees.
+Earlier components negotiate the previous transfer protocol.
 
 When the pinned base already contains a matching file, the helper can
 name a source path and size instead of sending bytes. Verify that source
@@ -99,10 +119,17 @@ Never copy these caches into a Project or between checkouts.
 
 After interruption both modes check uncertain packs against the original
 base, operation, page index and content before sending missing bytes. Keep the
-same helper state and resume the same request. The supervisor checks
-selection and Git exclusions before sending, then checks the complete
-selection again before publication. An uncertain older commit uses the
-original stage chain and publication proof.
+same helper state and resume the same request. Receipts can arrive out of
+order, including parts of split files. The supervisor checks the Git
+selection before sending and checks the complete selection before publication.
+Sealing verifies the ordered receipts and returns a private staged root.
+On a synced run the engine compares that root with its capture. For an
+upload-only publication the matching helper and engine project the selected
+files together with retained remote-only files and check the same root.
+An older engine or standalone CLI keeps the existing upload-only receipt
+and selection checks. Install both current binaries for the independent
+root check. The conditional commit rechecks the grant and base. An uncertain
+commit uses the original operation, stage token and publication proof.
 
 The local Rust attachment and S3 development endpoint below still require
 `--unencrypted-dev` and synthetic files. They have no credentials for
@@ -551,7 +578,7 @@ files have no shared backup. Never use real credentials in this preview.
   initial attachment reply leaves a `creating` record for inspection.
   `discard(id)` only clears that record when neither path exists.
 
-A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0/docs/storage/replicas.md#keeping-selected-entries-local)
+A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/1794ac391fbc04495bda0f559bfd598a05c39b8d/docs/storage/replicas.md#keeping-selected-entries-local)
 keeps common directories in place and moves changed entries atomically,
 one at a time. A reader can observe a partial update before verification.
 After a crash, PandoFS checks both sides of every move before continuing.
@@ -638,7 +665,7 @@ provider. Disposable and brokered Git jobs keep exclusive access.
    local-only collision, displaced edit or unsupported path change blocks
    progress. Preserve the working directory, private sibling and journal.
    Reopen the original reservation and verify its receipts before capture
-   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0/docs/storage/live.md).
+   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/1794ac391fbc04495bda0f559bfd598a05c39b8d/docs/storage/live.md).
 4. A non-final exit publishes a checkpoint. After every writer stops,
    the final exit releases the live reservation, reconciles the queue and
    checks publication. A lost reply reuses that receipt. A retained

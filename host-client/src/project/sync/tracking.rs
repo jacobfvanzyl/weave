@@ -26,9 +26,8 @@ use crate::project::progress::LocalReads;
 
 // Probe without a path, credentials or a journal. An older engine remains
 // usable for sync. A standalone CLI still has its full publication scanner.
-fn supported() -> Option<PathBuf> {
-    let program = schedule::engine().ok()?;
-    let probe = Command::new(&program)
+pub(super) fn features(program: &Path) -> Option<Value> {
+    let probe = Command::new(program)
         .arg("--features")
         .current_dir("/")
         .env_clear()
@@ -36,9 +35,37 @@ fn supported() -> Option<PathBuf> {
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    (probe.status.success()
-        && serde_json::from_slice::<Value>(&probe.stdout).ok()?["tracking"] == 1)
-        .then_some(program)
+    probe.status.success().then_some(())?;
+    serde_json::from_slice(&probe.stdout).ok()
+}
+fn supported() -> Option<PathBuf> {
+    let program = schedule::engine().ok()?;
+    (features(&program)?["tracking"] == 1).then_some(program)
+}
+
+// Upload-only mode can run without a sync engine. When available, use
+// PandoFS itself to project every selected and retained file into a root.
+// This process gets neither a path nor an authorization or a network verb.
+pub(in crate::project) fn manifest_root(
+    entries: impl Iterator<Item = crate::project::folder::Entry>,
+) -> Result<Option<String>> {
+    let Some(program) = schedule::engine()
+        .ok()
+        .filter(|p| features(p).is_some_and(|f| f["manifestRoot"] == 1))
+    else {
+        return Ok(None);
+    };
+    let result = engine::exchange(
+        Command::new(program).arg("--manifest-root-v1"),
+        serde_json::to_value(entries.collect::<Vec<_>>())?,
+        32 << 20,
+        |_| bail!("Unexpected service request during local verification."),
+    )?;
+    let root = result
+        .as_str()
+        .filter(|v| ledger::valid(v))
+        .context("Invalid local Working Tree root.")?;
+    Ok(Some(root.to_owned()))
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]

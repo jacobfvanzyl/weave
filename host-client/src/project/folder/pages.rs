@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-use anyhow::Context as _;
 use anyhow::Result;
 use anyhow::ensure;
 use serde_json::Value;
@@ -20,6 +19,9 @@ use crate::project::hash;
 use crate::project::ledger;
 use crate::project::progress::Counters;
 use crate::project::progress::Phase;
+
+mod pipeline;
+pub(super) use pipeline::Pending;
 
 type Remote = BTreeMap<String, Entry>;
 
@@ -48,7 +50,12 @@ impl Change<'_> {
 // Use conservative bounds for the union of the two selections. A large
 // existing tree with just a few edits is faster on the incremental path.
 fn fits(queue: &[Change<'_>], remote: &Remote) -> bool {
-    if !(129..=16384).contains(&queue.len()) || remote.len() > 16384 {
+    // A few large files can span many independent packs too. Preserve
+    // the cheap serial path only for an actual single small page.
+    if queue.len() > 16384
+        || remote.len() > 16384
+        || (queue.len() <= 128 && queue.iter().map(|c| c.size(remote)).sum::<u64>() <= BLOCK as u64)
+    {
         return false;
     }
     let mut dirs = BTreeSet::from([""]);
@@ -93,7 +100,7 @@ fn pages(queue: &[Change<'_>], remote: &Remote, packed: bool, start: usize) -> V
             let mut key = change.path();
             paths += key.len();
             bytes += change.size(remote);
-            if bytes > BLOCK as u64 || (packed && paths > 128 << 10) {
+            if bytes > BLOCK as u64 || paths > 128 << 10 {
                 break;
             }
             if !packed {
@@ -202,7 +209,7 @@ impl<'a> Sources<'a> {
 impl Transfer<'_> {
     // PandoFS probes use the digest of the canonical change tuples. Hash
     // the already verified file IDs. No user bytes enter the checkpoint.
-    fn digest(&self, changes: &[Change<'_>], remote: &Remote) -> Result<String> {
+    fn digest(changes: &[Change<'_>], remote: &Remote, parts: &[String]) -> Result<String> {
         let mut rows = vec![];
         for change in changes {
             let path = change.path();
@@ -215,14 +222,7 @@ impl Transfer<'_> {
                     } else if file.parts.is_empty() {
                         json!(["put", path, f.id, f.size, f.executable])
                     } else {
-                        json!([
-                            "parts",
-                            path,
-                            f.id,
-                            f.size,
-                            f.executable,
-                            self.progress.parts
-                        ])
+                        json!(["parts", path, f.id, f.size, f.executable, parts])
                     }
                 }
             };
@@ -231,61 +231,39 @@ impl Transfer<'_> {
         Ok(hash(serde_json::to_vec(&rows)?))
     }
 
-    async fn recover(
-        &mut self,
-        queue: &[Change<'_>],
-        remote: &Remote,
-        ends: &mut std::vec::IntoIter<usize>,
-        meter: &mut Meter<'_>,
-    ) -> Result<()> {
-        ensure!(
-            self.progress.outstanding.len() <= 2,
-            "Invalid pending pack count."
-        );
-        while let Some(digest) = self.progress.outstanding.first() {
-            let at = ends.next().context("Missing pending pack.")?;
-            let changes = &queue[self.progress.at..at];
-            ensure!(
-                *digest == self.digest(changes, remote)?,
-                "The pending batch changed."
-            );
-            let index = self
-                .progress
-                .packs
-                .as_ref()
-                .context("Missing pack checkpoint.")?
-                .len();
-            let receipt = self
-                .project
-                .call(json!({"kind":"probePack","operation":self.operation,
-                "base":self.base,"index":index,"digest":digest}))
-                .await?;
-            // A missing first pack says nothing about the concurrent
-            // second one. Repair only this gap, then probe the next.
-            let confirmed = if receipt.get("pack") == Some(&Value::Null) {
-                let entries = self.page(changes, remote, meter).await?;
-                self.project
-                    .call(json!({
-                        "kind":"pack", "base":self.base, "operation":self.operation,
-                        "index":index, "changes":entries
-                    }))
-                    .await?
-            } else {
-                meter.counts.resumed_files += changes.len() as u64;
-                meter.counts.resumed_bytes += meter.offsets[at] - meter.completed(&self.progress);
-                receipt
-            };
-            self.accept_pack(at, &confirmed, meter)?;
+    fn part(
+        &self,
+        file: &super::Local,
+        index: usize,
+        meter: &Meter<'_>,
+    ) -> Result<(Value, Vec<u8>)> {
+        let f = &file.entry;
+        let mut part = json!({"kind":"part","operation":self.operation,"path":f.path,
+            "index":index,"base":self.base});
+        if let Some(source) = meter
+            .sources
+            .get(f.id.as_str())
+            .filter(|s| s.size == f.size)
+        {
+            part["sourcePath"] = json!(source.path);
+            part["id"] = json!(f.id);
+            part["size"] = json!(f.size);
+            return Ok((part, Vec::new()));
         }
-        Ok(())
+        let bytes = chunk(self.root, file, index)?;
+        part["id"] = json!(file.parts[index]);
+        part["size"] = json!(bytes.len());
+        Ok((part, bytes))
     }
 
-    async fn page(
-        &mut self,
+    fn entries(
+        &self,
         changes: &[Change<'_>],
         remote: &Remote,
         meter: &Meter<'_>,
-    ) -> Result<Vec<Value>> {
+        parts: &[String],
+    ) -> Result<(Vec<Value>, Vec<u8>)> {
+        let mut body = Vec::new();
         let mut entries = Vec::with_capacity(changes.len());
         let mut budget = Sources::default();
         for change in changes {
@@ -294,49 +272,33 @@ impl Transfer<'_> {
                     entries.push(json!({"kind":"delete","path":old.path}));
                     continue;
                 }
-                Change::Save(local) => *local,
+                Change::Save(file) => *file,
             };
             let f = &local.entry;
-            let source = meter
+            if remote.get(&f.path).is_some_and(|r| r.id == f.id) {
+                entries.push(json!({"kind":"chmod","path":f.path,"executable":f.executable}));
+            } else if !local.parts.is_empty() {
+                ensure!(
+                    changes.len() == 1 && parts.len() == local.parts.len(),
+                    "Invalid part selection."
+                );
+                entries.push(json!({"kind":"parts","path":f.path,"id":f.id,"size":f.size,
+                    "executable":f.executable,"parts":parts}));
+            } else if let Some(source) = meter
                 .sources
                 .get(f.id.as_str())
-                .filter(|s| s.size == f.size && budget.admit(&s.path));
-            if remote.get(&f.path).is_some_and(|e| e.id == f.id) {
-                entries.push(json!({"kind":"chmod","path":f.path,"executable":f.executable}));
-            } else if local.parts.is_empty() {
-                if let Some(source) = source {
-                    entries.push(
-                        json!({"kind":"reuse","path":f.path,"sourcePath":source.path,"id":f.id,
-                        "size":f.size,"executable":f.executable}),
-                    );
-                } else {
-                    entries.push(json!({"kind":"put","path":f.path,"executable":f.executable,"data":chunk(self.root,local,0)?}));
-                }
-            } else {
-                ensure!(
-                    changes.len() == 1 && self.progress.parts.len() <= local.parts.len(),
-                    "Invalid part receipt."
+                .filter(|s| s.size == f.size && budget.admit(&s.path))
+            {
+                entries.push(
+                    json!({"kind":"reuse","path":f.path,"sourcePath":source.path,"id":f.id,
+                    "size":f.size,"executable":f.executable}),
                 );
-                for index in self.progress.parts.len()..local.parts.len() {
-                    let mut part = json!({"kind":"part","operation":self.operation,"path":f.path,
-                        "index":index,"base":self.base});
-                    if let Some(source) = source {
-                        part["sourcePath"] = json!(source.path);
-                        part["id"] = json!(f.id);
-                        part["size"] = json!(f.size);
-                    } else {
-                        part["data"] = json!(chunk(self.root, local, index)?);
-                    }
-                    let receipt = self.project.call(part).await?;
-                    self.progress.parts.push(token(&receipt, "part")?);
-                    self.save()?;
-                    meter.emit(self, Phase::Upload)?;
-                }
-                entries.push(json!({"kind":"parts","path":f.path,"id":f.id,"size":f.size,
-                    "executable":f.executable,"parts":self.progress.parts}));
+            } else {
+                entries.push(json!({"kind":"put","path":f.path,"executable":f.executable,"id":f.id,"size":f.size}));
+                body.extend_from_slice(&chunk(self.root, local, 0)?);
             }
         }
-        Ok(entries)
+        Ok((entries, body))
     }
 
     pub(super) async fn stage(&mut self, queue: &[Change<'_>], remote: &Remote) -> Result<()> {
@@ -374,93 +336,90 @@ impl Transfer<'_> {
                 "Invalid packed upload checkpoint."
             );
         }
-        let mut ends = ends.into_iter();
         let mut meter = Meter::new(queue, remote, &self.progress, self.project.reuse);
         meter.emit(self, Phase::Upload)?;
-        self.recover(queue, remote, &mut ends, &mut meter).await?;
-        let mut ends = ends.peekable();
-        while let Some(end) = ends.next() {
-            let changes = self
-                .page(&queue[self.progress.at..end], remote, &meter)
-                .await?;
-            if packed {
-                let index = self
-                    .progress
-                    .packs
-                    .as_ref()
-                    .context("Missing pack checkpoint.")?
-                    .len();
-                let first = json!({"kind":"pack","operation":self.operation,"base":self.base,"index":index,"changes":changes});
-                // Never have two split files sharing a partial-page journal.
-                let second = ends.peek().copied().filter(|_| {
-                    self.progress.parts.is_empty() && queue[end].size(remote) <= BLOCK as u64
-                });
-                let mut pending = vec![self.digest(&queue[self.progress.at..end], remote)?];
-                if let Some(next) = second {
-                    pending.push(self.digest(&queue[end..next], remote)?);
+        if packed {
+            self.pipeline(queue, remote, ends, &mut meter).await?;
+        } else {
+            ensure!(
+                self.progress.pending.is_empty() && self.progress.outstanding.is_empty(),
+                "Missing packed checkpoint."
+            );
+            for end in ends {
+                let changes = &queue[self.progress.at..end];
+                if let [Change::Save(file)] = changes
+                    && changes[0].size(remote) > BLOCK as u64
+                {
+                    ensure!(
+                        self.progress.parts.len() <= file.parts.len(),
+                        "Invalid part receipt."
+                    );
+                    for index in self.progress.parts.len()..file.parts.len() {
+                        let (part, body) = self.part(file, index, &meter)?;
+                        let receipt = self.project.upload(part, body).await?;
+                        self.progress.parts.push(token(&receipt, "part")?);
+                        self.save()?;
+                        meter.emit(self, Phase::Upload)?;
+                    }
                 }
-                self.progress.outstanding = pending;
-                self.save()?;
-                let (left, right) = if let Some(next) = second {
-                    ends.next();
-                    let changes = self.page(&queue[end..next], remote, &meter).await?;
-                    let second = json!({"kind":"pack","operation":self.operation,"base":self.base,"index":index+1,"changes":changes});
-                    let (left, right) =
-                        tokio::join!(self.project.call(first), self.project.call(second));
-                    (left, Some((next, right)))
-                } else {
-                    (self.project.call(first).await, None)
-                };
-                for (at, receipt) in std::iter::once((end, left)).chain(right) {
-                    self.accept_pack(at, &receipt?, &meter)?;
-                }
-            } else {
+                let (entries, body) =
+                    self.entries(changes, remote, &meter, &self.progress.parts)?;
                 let receipt = self
                     .project
-                    .call(json!({"kind":"stage","operation":self.operation,
-                    "previous":self.progress.previous,"changes":changes,"base":self.base}))
+                    .upload(
+                        json!({"kind":"stage","operation":self.operation,
+                    "previous":self.progress.previous,"changes":entries,"base":self.base}),
+                        body,
+                    )
                     .await?;
                 self.progress.previous = Some(token(&receipt, "token")?);
-                self.accept(end, &meter)?;
+                self.progress.at = end;
+                self.progress.parts.clear();
+                self.save()?;
+                meter.emit(self, Phase::Upload)?;
             }
         }
         if let Some(packs) = &self.progress.packs
             && self.progress.previous.is_none()
         {
             meter.emit(self, Phase::Seal)?;
-            let result = self
-                .project
-                .call(json!({
+            // Compare the service's sealed root with the complete intended
+            // tree, including remote-only files. The root must match before
+            // the token is recorded or a conditional commit can be sent.
+            let mut projected = remote.clone();
+            for change in queue {
+                match change {
+                    Change::Delete(old) => {
+                        projected.remove(&old.path);
+                    }
+                    Change::Save(file) => {
+                        projected.insert(file.entry.path.clone(), file.entry.clone());
+                    }
+                }
+            }
+            let local = tokio::task::spawn_blocking(move || {
+                crate::project::sync::manifest_root(projected.into_values())
+            });
+            let (result, expected) = tokio::join!(
+                self.project.call(json!({
                     "kind":"seal", "operation":self.operation, "base":self.base, "packs":packs
-                }))
-                .await?;
+                })),
+                local
+            );
+            let result = result?;
             let seal = token(&result, "token")?;
+            let root = token(&result, "root")?;
             ensure!(
-                ledger::valid(&seal) && ledger::valid(&token(&result, "root")?),
+                ledger::valid(&seal) && ledger::valid(&root),
                 "Invalid seal."
+            );
+            ensure!(
+                expected??.is_none_or(|value| value == root),
+                "Sealed Working Tree differs from the selected files. Keep the checkout and transfer state."
             );
             self.progress.previous = Some(seal);
             self.save()?;
         }
         meter.emit(self, Phase::Publish)
-    }
-
-    fn accept_pack(&mut self, end: usize, receipt: &Value, meter: &Meter<'_>) -> Result<()> {
-        let pack = token(receipt, "pack")?;
-        ensure!(ledger::valid(&pack), "Invalid pack receipt.");
-        self.progress
-            .packs
-            .as_mut()
-            .context("Missing pack checkpoint.")?
-            .push(pack);
-        self.progress.outstanding.remove(0);
-        self.accept(end, meter)
-    }
-
-    fn accept(&mut self, end: usize, meter: &Meter<'_>) -> Result<()> {
-        self.progress.at = end;
-        self.progress.parts.clear();
-        self.save()?;
-        meter.emit(self, Phase::Upload)
     }
 }

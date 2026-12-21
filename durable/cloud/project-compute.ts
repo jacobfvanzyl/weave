@@ -137,12 +137,18 @@ export class ProjectCompute {
   }
 
   canPublish(who: Permit) {
-    if (who.expiresAt <= Date.now()) return false;
+    return this.uploadDeadline(who) !== null;
+  }
+
+  uploadDeadline(who: Permit) {
+    if (who.expiresAt <= Date.now()) return null;
     try {
       const grant = this.grants.active(who.id);
-      return grant.version === who.version && mayPublish(grant);
+      return grant.version === who.version && mayPublish(grant)
+        ? (grant.signInUntil ?? grant.policy.expiresAt)
+        : null;
     } catch {
-      return false;
+      return null;
     }
   }
 

@@ -232,9 +232,12 @@ impl Context {
     }
 
     fn verify(&self) -> Result<()> {
+        Self::verify_checkout(&self.local.root, &self.local.id, &self.attempt()?.branch)
+    }
+
+    fn verify_checkout(root: &Path, id: &str, expected: &str) -> Result<()> {
         ensure!(
-            Checkout::id(&self.local.root)? == self.local.id
-                && branch(&self.local.root)? == self.attempt()?.branch,
+            Checkout::id(root)? == id && branch(root)? == expected,
             "Checkout changed. Restore the original branch and commit, then resume the same request."
         );
         Ok(())

@@ -61,6 +61,9 @@ import { attachmentDelta } from "../../durable/cloud/replica/delta.ts";
 import { importPage } from "../../durable/cloud/replica/import.ts";
 import { pairedFiles } from "./paired.ts";
 import { allowed } from "./path.ts";
+import { uploadHeader, uploadType, type Lease, type UploadAck } from "../../durable/cloud/upload-lease.ts";
+import { routeUpload } from "../../durable/cloud/upload.ts";
+import { Uploads } from "./upload.ts";
 
 export { ModelGrant } from "../../durable/cloud/entry.ts";
 
@@ -91,6 +94,13 @@ export default {
       (url.protocol !== "https:" && url.hostname !== "127.0.0.1")
     )
       return new Response(null, { status: 404 });
+    if (
+      url.pathname === worktreeRoute &&
+      (request.headers.has(uploadHeader) || request.headers.get("Content-Type") === uploadType)
+    )
+      return routeUpload(request, env.MODEL_SEAL!, (scope, size, body) =>
+        binding(env, scope.project).stageUpload(scope, size, body),
+      );
     return dispatcher(env).fetch(request);
   },
 } satisfies ExportedHandler<Env>;
@@ -185,6 +195,9 @@ export class Compute extends DurableObject<Live> {
   fileScope(who: FileIdentity, status: boolean) {
     return this.fly.fileScope(who, status);
   }
+  uploadDeadline(who: Permit) {
+    return this.fly.uploadDeadline(who);
+  }
   canPublish(who: Permit) {
     return this.fly.canPublish(who);
   }
@@ -214,8 +227,16 @@ export class Compute extends DurableObject<Live> {
 export class Dispatcher extends Basic {
   private registry = projects(this.sql, this.atomic);
   private uploads = worktrees(this.sql, this.registry, {
+    upload:
+      this.env.MODEL_SEAL && configured(this.env)
+        ? {
+            secret: this.env.MODEL_SEAL,
+            deadline: (who) => compute(this.env)!.uploadDeadline(who),
+            fence: (tree, owner, through) => binding(this.env, tree).fenceUpload(owner, through),
+          }
+        : undefined,
     allowed: (who) => compute(this.env)!.canPublish(who),
-    command: ({id, name}, run) => compute(this.env)!.worktreeCommand({id, name}, run),
+    command: ({ id, name }, run) => compute(this.env)!.worktreeCommand({ id, name }, run),
     initialize: async (project) => {
       if (!this.registry.list().length) await binding(this.env).inspect("status");
       await binding(this.env, project.id).inspect("initialize");
@@ -238,6 +259,9 @@ export class Dispatcher extends Basic {
       };
     },
   });
+  override acknowledgeUpload(ack: UploadAck) {
+    return this.env.COMPUTE_MCP === "enabled" && this.uploads.acknowledge(ack);
+  }
   private gate?: McpGate;
   private computeProject(id: string): Scope {
     return id === original ? personal : this.project(id);
@@ -369,12 +393,21 @@ export class Dispatcher extends Basic {
             action.kind === "issue" || action.kind === "connect"
               ? this.computeProject(action.project)
               : undefined;
+          if (action.kind === "revoke") {
+            // Close receipt delivery first. A disconnected Tree must never
+            // prevent revocation of the actual grant or the OAuth link.
+            const [fences, grant] = await Promise.allSettled([
+              this.uploads.unlink?.(action.id),
+              port.manage(action),
+            ]);
+            if (this.env.COMPUTE_MCP === "enabled") this.mcp().store.unlink(action.id);
+            if (grant.status !== "fulfilled" || fences.status !== "fulfilled") throw Error();
+            return { kind: "compute", result: grant.value };
+          }
           const result =
             action.kind === "connect" || action.kind === "link"
               ? await this.mcp().store.link(action, (issue, verifier) => port.manage(issue, scope, verifier))
               : await port.manage(action, scope);
-          if (action.kind === "revoke" && this.env.COMPUTE_MCP === "enabled")
-            this.mcp().store.unlink(action.id);
           return { kind: "compute", result };
         }
         case "projectProcess": {
@@ -474,6 +507,25 @@ export class Dispatcher extends Basic {
 // orders head changes from devices, Pi tools and Computers. R2 follows.
 // An in-flight operation can be interrupted and must be retried unchanged.
 export class Tree extends DurableObject<Live> implements Copies, Store, PackedStore {
+  private uploads = new Uploads(this.ctx.storage.sql);
+  fenceUpload(owner: string, through: number) {
+    this.uploads.fence(owner, through);
+  }
+  stageUpload(lease: Lease, size: number, body: ReadableStream<Uint8Array>) {
+    if (
+      this.env.COMPUTE_MCP !== "enabled" ||
+      lease.project !== this.tree ||
+      !this.ctx.id.equals(this.env.TREES.idFromName(lease.project))
+    )
+      throw Error("Unrecognized destination");
+    return this.uploads.stage(
+      lease,
+      size,
+      body,
+      () => (this.opened ? Promise.resolve(this.opened) : this.order(false, async (repo) => repo)),
+      (ack) => dispatcher(this.env).acknowledgeUpload(ack),
+    );
+  }
   private control?: Git;
   private gitControl() {
     const project = projectId.parse(this.tree);

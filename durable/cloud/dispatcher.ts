@@ -129,6 +129,10 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   private devices: Devices;
   protected openFile?: OpenFile;
   protected projectStore?(id: string): ProjectStore;
+  // Internal RPC from a private Tree, never a client operation.
+  acknowledgeUpload(_ack: import("./upload-lease.ts").UploadAck): boolean {
+    return false;
+  }
   private triggers: ReturnType<typeof schedules>;
   private alarmWork: Promise<void> = Promise.resolve();
 

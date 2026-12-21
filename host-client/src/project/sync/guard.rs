@@ -202,7 +202,10 @@ impl<'a> Gate<'a> {
             log: registry::dir()?.join(format!("{id}.staged")),
         })
     }
-    fn active(&self) -> Result<()> {
+    pub(super) fn direct(&self) -> Option<&Project> {
+        self.project.direct.as_ref().map(|_| self.project)
+    }
+    pub(super) fn active(&self) -> Result<()> {
         if self.uploads.is_some() {
             // The Dispatcher revalidates the original, expiring personal
             // grant on every request, including a queued publication.
@@ -220,6 +223,13 @@ impl<'a> Gate<'a> {
         Ok(())
     }
     fn check<'s>(&self, paths: impl Iterator<Item = &'s str>) -> Result<()> {
+        self.check_paths(paths, None)
+    }
+    fn check_paths<'s>(
+        &self,
+        paths: impl Iterator<Item = &'s str>,
+        tracked: Option<&BTreeSet<String>>,
+    ) -> Result<()> {
         let git = checkout(self.root, self.identity, self.git)?;
         let mut parents = BTreeSet::new();
         let policy = scan::rules()?;
@@ -240,7 +250,15 @@ impl<'a> Gate<'a> {
                 }
             }
         }
-        if self.uploads.is_some() {
+        if let Some(tracked) = tracked {
+            // Every queued submit must verify the complete index against
+            // this exact selection before transmission. Only untracked
+            // paths need a separate ignore check here.
+            check_git(
+                self.root,
+                paths.into_iter().filter(|p| !tracked.contains(*p)),
+            )?;
+        } else if self.uploads.is_some() {
             check_worktree(self.root, &paths)?;
         } else if git {
             check_git(self.root, paths.into_iter())?;
@@ -249,7 +267,12 @@ impl<'a> Gate<'a> {
     }
     // The engine can recover a lost commit response in a different process.
     // Persist the path list before handing its stage token to the engine.
-    fn remember(&self, call: &Value, paths: Vec<String>, response: &Value) -> Result<()> {
+    pub(super) fn remember(
+        &self,
+        call: &Value,
+        paths: Vec<String>,
+        response: &Value,
+    ) -> Result<()> {
         let page = Staged {
             operation: field(call, "operation")?.to_owned(),
             previous: serde_json::from_value(call["previous"].clone())?,
@@ -321,6 +344,41 @@ impl<'a> Gate<'a> {
             return Ok(Some(field(entry, "sourcePath")?));
         }
         Ok(None)
+    }
+
+    pub(super) fn submit(&self, request: &Value, tracked: &BTreeSet<String>) -> Result<()> {
+        self.active()?;
+        let kind = field(request, "kind")?;
+        let mut paths = Vec::new();
+        match kind {
+            "part" => {
+                let path = field(request, "path")?;
+                self.selected(path)?;
+                paths.push(path);
+                paths.extend(self.source(request)?);
+            }
+            "stage" | "pack" => {
+                for change in request["changes"]
+                    .as_array()
+                    .filter(|c| (1..=512).contains(&c.len()))
+                    .context("Invalid upload selection.")?
+                {
+                    let path = field(change, "path")?;
+                    if change["kind"] != "delete" {
+                        self.selected(path)?;
+                    }
+                    paths.push(path);
+                    paths.extend(self.source(change)?);
+                }
+            }
+            _ => bail!("Unexpected upload operation."),
+        }
+        self.check_paths(paths.into_iter(), Some(tracked))?;
+        ensure!(
+            !registry::stopping(self.id)?,
+            "Sync paused. The current operation is retained."
+        );
+        Ok(())
     }
 
     pub async fn call(&mut self, mut request: Value) -> Result<Value> {

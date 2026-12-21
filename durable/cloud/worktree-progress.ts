@@ -166,7 +166,23 @@ export function tracking(sql: Sql) {
     const [old] = sql("SELECT event FROM worktree_progress WHERE id=?", id);
     const prior: Phase | undefined = old && JSON.parse(String(old.event));
     if (prior?.command && !event.command) event.command = prior.command;
-    if (!event.transfer && prior?.phase === event.phase) event.transfer = prior.transfer;
+    // A later receipt may carry a snapshot taken when an earlier page
+    // was sent. Renew its own deadline without moving the display back.
+    if (prior?.phase === event.phase && prior.transfer) {
+      const prev = prior.transfer;
+      const next = event.transfer;
+      if (
+        !next ||
+        (event.phase === "upload" &&
+          prev.phase === "upload" &&
+          next.phase === "upload" &&
+          prev.totalFiles === next.totalFiles &&
+          prev.totalBytes === next.totalBytes &&
+          (prev.completedBytes > next.completedBytes || prev.completedFiles > next.completedFiles))
+      ) {
+        event.transfer = prev;
+      }
+    }
     sql("INSERT OR REPLACE INTO worktree_progress VALUES(?,?,?,?)", id, now, project, JSON.stringify(event));
   }
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { projects } from "../cloud/projects.ts";
 import { sha } from "../cloud/replica/store.ts";
+import { verifyLease, type UploadAck } from "../cloud/upload-lease.ts";
 import { worktrees, type WorktreeResult } from "../cloud/worktree.ts";
 import type { Sql } from "../native/types.ts";
 
@@ -11,6 +12,7 @@ const who = { id: "test-link", version: 1 };
 const origin = "https://example.invalid";
 const proof = "1".repeat(64) + "." + "2".repeat(64);
 const base = { revision: 1, revisionId: "a".repeat(64) };
+const secret = Buffer.alloc(32, 44).toString("base64url");
 
 async function setup(t: TestContext, run: boolean) {
   t.mock.timers.enable({ apis: ["Date"], now: 2_000_000_000 });
@@ -20,6 +22,8 @@ async function setup(t: TestContext, run: boolean) {
   const control = {
     revoked: false,
     onStage: () => {},
+    deadline: async (): Promise<number | null> => Date.now() + 60 * minute,
+    fence: async (_project: string, _owner: string, _through: number) => {},
     result: { kind: "refused", message: "offline" } as WorktreeResult,
   };
   const request = sha((run ? "run " : "") + origin + " " + proof);
@@ -30,6 +34,7 @@ async function setup(t: TestContext, run: boolean) {
       {
         allowed: async (p) =>
           !control.revoked && p.expiresAt > Date.now() && p.id === who.id && p.version === 1,
+        upload: { secret, deadline: () => control.deadline(), fence: (...args) => control.fence(...args) },
         initialize: async () => {},
         store: () => ({
           current: async () => base,
@@ -37,6 +42,7 @@ async function setup(t: TestContext, run: boolean) {
           readFiles: async () => [],
           browsePage: async () => ({}),
           stagePart: async () => ({ part: sha("part") }),
+          stagePack: async () => ({ pack: sha("pack") }),
           stage: async (page) => {
             control.onStage();
             return { token: sha(JSON.stringify(page)) };
@@ -205,4 +211,120 @@ test("only an active accepted command extends observation, never a repeat of an 
   assert.equal((await status()).expiresAt, finished.expiresAt);
   t.mock.timers.tick(minute);
   assert.equal((await action(check)).status, 403);
+});
+
+function direct(ticket: string, run = true, value = proof, url = origin) {
+  return verifyLease(
+    new Request(url + "/mcp/worktree", {
+      headers: { "Weave-Upload": ticket, Authorization: (run ? "WeaveRun " : "WeaveWorktree ") + value },
+    }),
+    secret,
+  );
+}
+
+test("only an authenticated storage receipt extends a signed upload, including after restart", async (t) => {
+  const { api, action, page, project, request } = await setup(t, true);
+  const original = (await api().status(who, request)).expiresAt;
+  t.mock.timers.tick(30_000);
+  const result = await action({ kind: "lease", operation: page.operation, base });
+  assert.equal(result.status, 200);
+  const {
+    value: { ticket },
+  } = (await result.json()) as { value: { ticket: string } };
+  const lease = direct(ticket);
+  assert.ok(lease);
+  assert.equal(lease.project, project);
+  assert.equal(lease.expires, Date.now() + 120_000);
+  assert.equal(lease.request, request);
+  assert.equal(direct(ticket, false), null);
+  assert.equal(direct(ticket, true, proof.replace(/^1/, "2")), null);
+  assert.equal(direct(ticket, true, proof, "https://other.invalid"), null);
+  assert.equal(direct(ticket.slice(0, -1) + (ticket.endsWith("1") ? "2" : "1")), null);
+  assert.equal((await api().status(who, request)).expiresAt, original);
+  const ack: UploadAck = { lease, kind: "pack", value: { pack: sha("a") } };
+  assert.ok(api().acknowledge(ack));
+  const fresh = await api().status(who, request);
+  assert.equal(fresh.expiresAt, original + 30_000);
+  t.mock.timers.tick(120_001);
+  assert.equal(direct(ticket), null);
+  assert.ok(api().acknowledge(ack));
+  assert.equal((await api().status(who, request)).expiresAt, fresh.expiresAt);
+  t.mock.timers.tick(90_000);
+  assert.equal(api().acknowledge(ack), false);
+});
+
+test("a slow direct receipt renews the deadline without overwriting newer progress", async (t) => {
+  const { api, request, action, page } = await setup(t, true);
+  const response = await action({ kind: "lease", base, operation: page.operation });
+  const {
+    value: { ticket },
+  } = (await response.json()) as { value: { ticket: string } };
+  const lease = direct(ticket);
+  assert.ok(lease);
+  const progress = {
+    phase: "upload" as const,
+    completedFiles: 6,
+    completedBytes: 24,
+    totalFiles: 11,
+    totalBytes: 44,
+    resumedFiles: 0,
+    resumedBytes: 0,
+    bytesPerSecond: 4,
+    etaSeconds: 5,
+  };
+  assert.ok(api().acknowledge({ lease, kind: "pack", value: { pack: sha("B") }, progress }));
+  const first = await api().status(who, request);
+  t.mock.timers.tick(11_000);
+  assert.ok(
+    api().acknowledge({
+      lease,
+      kind: "pack",
+      value: { pack: sha("A") },
+      progress: { ...progress, completedFiles: 1, completedBytes: 4 },
+    }),
+  );
+  const next = await api().status(who, request);
+  assert.equal(next.expiresAt, first.expiresAt + 11_000);
+  assert.deepEqual(next.transfer, progress);
+});
+
+test("a one-way lease clamps to the grant, request, admitted operation and exact revision", async (t) => {
+  const { control, action, page } = await setup(t, false);
+  control.deadline = async () => Date.now() + 50;
+  const input = { kind: "lease", operation: page.operation, base };
+  assert.equal((await action({ ...input, operation: "sync-" + "f".repeat(64) })).status, 403);
+  assert.equal((await action({ ...input, base: { ...base, revision: 2 } })).status, 409);
+  const r = await action(input);
+  const {
+    value: { ticket, validMs },
+  } = (await r.json()) as { value: { ticket: string; validMs: number } };
+  assert.equal(validMs, 50);
+  assert.ok(direct(ticket, false));
+  t.mock.timers.tick(50);
+  assert.equal(direct(ticket, false), null);
+});
+
+test("unlink fences a concurrent lease and pending receipts even if a Tree is unreachable", async (t) => {
+  const { api, action, page, control, project } = await setup(t, true);
+  const input = { kind: "lease", operation: page.operation, base };
+  const {
+    value: { ticket },
+  } = (await (await action(input)).json()) as { value: { ticket: string } };
+  const lease = direct(ticket)!;
+  let count = 0;
+  control.fence = async (tree, id, through) => {
+    assert.equal(id, who.id);
+    assert.equal(tree, project);
+    assert.ok(through > lease.expires);
+    if (++count === 1) throw Error("Tree unavailable");
+  };
+  control.deadline = async () => {
+    await assert.rejects(api().unlink!(who.id), /Tree unavailable/);
+    return Date.now() + minute;
+  };
+  assert.equal((await action(input)).status, 403);
+  assert.equal(api().acknowledge({ lease, kind: "pack", value: { pack: sha("a") } }), false);
+  await api().unlink!(who.id);
+  assert.equal(count, 2);
+  assert.equal((await action(input)).status, 403);
 });

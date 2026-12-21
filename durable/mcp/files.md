@@ -104,7 +104,13 @@ application. Use the final local receipt to confirm success.
 
 File and byte totals count logical work. The helper sends a verified
 reference when a file at the approved revision supplies the same bytes.
-It also compresses suitable pages and sends repeated content once per page.
+It also compresses suitable pages. A direct upload includes the bytes of
+each new file, even when several new files have the same contents.
+Multiple uploads can finish out of order. Acknowledged pages remain private
+until the helper verifies the complete selection and publishes one revision.
+The helper renews its staging access automatically within the authorization.
+After an interruption, resume the same request to recover accepted pages.
+
 Local JSON progress includes cumulative `wire` counters for this invocation.
 `requestBytes` and `responseBytes` count application bodies, including
 metadata. They exclude protocol headers, TLS and transport retries.

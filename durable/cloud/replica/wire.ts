@@ -14,10 +14,10 @@ const control = z.strictObject({ codec: z.enum(["raw", "zlib"]), page: z.record(
 const slice = z.strictObject({ id: hash, length: z.int().min(0).max(blockSize) });
 export class BadPage extends Error {}
 
-function unpack(bytes: Uint8Array) {
+export function frame(bytes: Uint8Array, maxHeader = headerLimit) {
   if (bytes.byteLength < 4) throw new BadPage();
   const n = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0);
-  if (n > headerLimit || n + 4 > bytes.byteLength) throw new BadPage();
+  if (n > maxHeader || n + 4 > bytes.byteLength) throw new BadPage();
   const { codec, page } = control.parse(JSON.parse(raw.decode(bytes.subarray(4, n + 4))));
   let body = bytes.subarray(n + 4);
   if (body.byteLength > blockSize) throw new BadPage();
@@ -31,6 +31,12 @@ function unpack(bytes: Uint8Array) {
     if (engine.bytesWritten !== body.byteLength) throw new BadPage();
     body = buffer;
   }
+  return { page, body };
+}
+
+function unpack(bytes: Uint8Array) {
+  const { page, body: data } = frame(bytes);
+  let body = data;
   let total = 0;
   const seen = new Map<string, Uint8Array>();
   function fill(entry: { data?: unknown }) {

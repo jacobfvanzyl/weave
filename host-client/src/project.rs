@@ -1,5 +1,6 @@
 //! Authenticated file transfer for a named Project. Paired devices sign each
 //! page. The local worktree helper uses separate upload and run proofs.
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -29,18 +30,21 @@ pub mod folder;
 pub mod ledger;
 mod progress;
 pub mod sync;
+mod upload;
 mod wire;
 
 pub fn hash(data: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(data.as_ref()))
 }
 
+#[derive(Clone)]
 enum Authority {
     Device(Box<Via>),
     Worktree(HeaderValue),
     Run(HeaderValue),
 }
 
+#[derive(Clone)]
 pub struct Project {
     authority: Authority,
     client: Client,
@@ -49,7 +53,8 @@ pub struct Project {
     binding: String,
     packed: bool,
     reuse: bool,
-    binary: AtomicBool,
+    binary: Arc<AtomicBool>,
+    direct: Option<Arc<upload::Session>>,
     tracker: progress::Tracker,
 }
 
@@ -108,7 +113,8 @@ impl Project {
             binding,
             packed: false,
             reuse: false,
-            binary: AtomicBool::new(false),
+            binary: Arc::default(),
+            direct: None,
             tracker: progress::Tracker::default(),
         })
     }
@@ -165,6 +171,14 @@ impl Project {
     }
 
     pub async fn call(&self, mut request: Value) -> Result<Value> {
+        if request["kind"] == "manifest"
+            && self
+                .direct
+                .as_ref()
+                .is_some_and(|s| s.empty_manifest(&request))
+        {
+            return Ok(json!({"files":[],"next":null}));
+        }
         if request["kind"] == "part" && request.get("sourcePath").is_some() {
             ensure!(
                 self.reuse,
@@ -190,22 +204,39 @@ impl Project {
             Some("readPack" | "readFiles")
         );
         let (content_type, body) = wire::encode(value, self.binary.load(Ordering::Relaxed))?;
+        self.send(content_type, body, read, None).await
+    }
+
+    async fn send(
+        &self,
+        content_type: &str,
+        body: Vec<u8>,
+        read: bool,
+        ticket: Option<HeaderValue>,
+    ) -> Result<Value> {
         ensure!(
-            body.len() <= 6 << 20,
+            body.len() <= (6 << 20) + if ticket.is_some() { 4 } else { 0 },
             "This transfer page exceeds the limit."
         );
-        let digest = hash(&body);
-        let mut auth = self.authorization(&digest)?;
+        let digest = matches!(self.authority, Authority::Device(_)).then(|| hash(&body));
+        let mut auth = self.authorization(digest.as_deref().unwrap_or_default())?;
         auth.set_sensitive(true);
-        self.tracker.sending(body.len(), content_type == wire::MIME);
-        let mut response = self
+        self.tracker
+            .sending(body.len(), content_type == wire::MIME || ticket.is_some());
+        let mut post = self
             .client
             .post(self.url.clone())
             .header("authorization", auth)
             .header("content-type", content_type)
             .header("accept", wire::MIME)
-            .header("x-weave-content", digest)
-            .header("accept-encoding", "identity")
+            .header("accept-encoding", "identity");
+        if let Some(ticket) = ticket {
+            post = post.header("weave-upload", ticket);
+        }
+        if let Some(digest) = digest {
+            post = post.header("x-weave-content", digest);
+        }
+        let mut response = post
             .body(body)
             .send()
             .await
@@ -224,6 +255,9 @@ impl Project {
                 "Working Tree conflict. Check the current revision before preparing another publication."
             ),
             400 => bail!("Project page rejected. Check for unsupported files or paths."),
+            413 => bail!(
+                "This upload exceeds the Project page limit. Keep the checkout and transfer state."
+            ),
             404 => bail!("This Dispatcher does not support Project transfers."),
             _ => bail!(
                 "Could not confirm the transfer. Keep the source and retry the same operation."

@@ -27,6 +27,7 @@ mod tracking;
 pub(super) use engine::Worktree;
 pub use selection::preview;
 pub(super) use tracking::Selection;
+pub(super) use tracking::manifest_root;
 
 pub(super) fn check_worktree(project: &Project, root: &std::path::Path) -> Result<()> {
     schedule::available(false)?;

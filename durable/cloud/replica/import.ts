@@ -12,7 +12,7 @@ const data = z.union([
   z.string().max(Math.ceil(blockSize / 3) * 4),
   z.instanceof(Uint8Array).refine((b) => b.byteLength <= blockSize),
 ]);
-const token = z.string().min(1).max(8192);
+export const stageToken = z.string().min(1).max(8192);
 export const reuse = entry.extend({
   kind: z.literal("reuse"),
   sourcePath: path,
@@ -33,10 +33,12 @@ export const reusePart = z
       .max(256 << 20),
   })
   .refine((r) => r.index * blockSize < r.size);
+export const parts = entry.extend({ kind: z.literal("parts"), parts: z.array(stageToken).min(2).max(64) });
+export const chmod = z.strictObject({ kind: z.literal("chmod"), path, executable: z.boolean() });
 const change = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("put"), path, executable: z.boolean(), data }),
-  entry.extend({ kind: z.literal("parts"), parts: z.array(token).min(2).max(64) }),
-  z.strictObject({ kind: z.literal("chmod"), path, executable: z.boolean() }),
+  parts,
+  chmod,
 ]);
 export const importRequest = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("manifest"), base, cursor: z.string().max(8192).nullable() }),
@@ -45,10 +47,10 @@ export const importRequest = z.discriminatedUnion("kind", [
     kind: z.literal("stage"),
     base,
     operation,
-    previous: token.nullable(),
+    previous: stageToken.nullable(),
     changes: z.array(change).min(1).max(128),
   }),
-  z.strictObject({ kind: z.literal("publish"), operation, base, token }),
+  z.strictObject({ kind: z.literal("publish"), operation, base, token: stageToken }),
 ]);
 
 export function decode(data: string | Uint8Array) {

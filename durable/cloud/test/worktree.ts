@@ -148,6 +148,7 @@ function interruptedPack(deletions: boolean): Fault {
       export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
       const deletions = ${deletions};
       const seen = new Set();
+      const stored = new Set();
       let removing;
       export default { async fetch(req, env, ctx) {
         if (new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
@@ -161,8 +162,15 @@ function interruptedPack(deletions: boolean): Fault {
           seen.add(key);
         }
         const response = await worker.fetch(req,env,ctx);
-        if (targeted && response.ok && ((pack && action.index === 2) || (deletions && action?.kind === "publish")))
-          return new Response(null,{status:503});
+        if (targeted && response.ok && pack) {
+          stored.add(action.index);
+          if (action.index===2) {
+            // Four pages including the lost one must have reached storage.
+            for (let i=0; i<300 && ![0,1,3].every(n=>stored.has(n)); i++) await new Promise(r=>setTimeout(r,25));
+            return new Response(null,{status:[0,1,3].every(n=>stored.has(n)) ? 503 : 400});
+          }
+        }
+        if(targeted && response.ok && deletions && action?.kind==="publish") return new Response(null,{status:503});
         return response;
       }};
     `,
@@ -183,13 +191,21 @@ export const packGap: typeof losePack = (config) => {
       import worker from "./production.mjs";
       ${inspectPage}
       export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
-      let retry = false;
+      let retry = false, second = false;
       export default { async fetch(req, env, ctx) {
         if (new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
         const a = (await envelope(req)).request;
         if (a?.kind === "probePack") retry = true;
-        if (a?.kind === "pack" && a.index === (retry ? 1 : 0)) return new Response(null,{status:503});
-        return worker.fetch(req,env,ctx);
+        if (a?.kind === "pack" && a.index === 0 && !retry) {
+          // Ensure a later page reached storage before the missing page
+          // fails. A fast failure may otherwise prevent that admission.
+          for (let i=0; i<300 && !second; i++) await new Promise(r=>setTimeout(r,25));
+          return new Response(null,{status:second ? 503 : 400});
+        }
+        if (a?.kind === "pack" && a.index===1 && second) return new Response(null,{status:400});
+        const response = await worker.fetch(req,env,ctx);
+        if (a?.kind === "pack" && a.index===1 && response.ok) second=true;
+        return response;
       }};
     `,
   };
@@ -332,3 +348,110 @@ export async function gitWorktree(t: TestContext, origin: string) {
     roundTrip,
   };
 }
+
+// Hold the first receipt beyond one full client window. A fixed group
+// waiting for its slowest page cannot finish this transfer. No upload
+// bytes may pass through Dispatcher, or gate/control verbs through Tree.
+export const reorderedUpload: Fault = (config) => {
+  const modules = config.manifest!.modules;
+  modules["production.mjs"] = modules["pilot.mjs"];
+  modules["pilot.mjs"] = {
+    type: "esm",
+    contents: `
+      import worker,{Dispatcher as Live} from "./production.mjs";
+      ${inspectPage}
+      export { Authority, Compute, Tree, ModelGrant } from "./production.mjs";
+      export class Dispatcher extends Live {
+        fetch(req) {
+          if(req.headers.has("Weave-Upload")) return new Response(null,{status:400});
+          return super.fetch(req);
+        }
+      }
+      let seventh = false;
+      let issued = 0;
+      let published = 0;
+      export default { async fetch(req,env,ctx){
+        if(new URL(req.url).pathname!=="/mcp/worktree") return worker.fetch(req,env,ctx);
+        const action=(await envelope(req)).request;
+        if(action?.kind==="manifest" && action.base?.revision===1) return new Response(null,{status:400});
+        const direct=req.headers.has("Weave-Upload");
+        if(["stage","part","reusePart","pack"].includes(action?.kind)!==direct) return new Response(null,{status:400});
+        if(action?.kind==="lease" && ++issued>1) return new Response(null,{status:400});
+        if(action?.kind==="publish" && (++published>1 || !seventh)) return new Response(null,{status:400});
+        const response=await worker.fetch(req,env,ctx);
+        if(response.ok && action?.kind==="pack"){
+          if(action.index>=6)seventh=true;
+          if(action.index===0){
+            for(let n=0;n<300 && !seventh;n++)await new Promise(resolve=>setTimeout(resolve,30));
+            if(!seventh)return new Response(null,{status:503});
+          }
+        }
+        return response;
+      }};
+    `,
+  };
+};
+
+// Stop a receipt on its return path, after the Dispatcher has accepted
+// it. A successful unlink must also fence the reply at the Tree itself.
+export const holdPartReply: Fault = (config) => {
+  const modules = config.manifest!.modules;
+  modules["production.mjs"] = modules["pilot.mjs"];
+  modules["pilot.mjs"] = {
+    type: "esm",
+    contents: `
+      import worker, { Dispatcher as Live } from "./production.mjs";
+      export { Authority, Compute, Tree, ModelGrant } from "./production.mjs";
+      export class Dispatcher extends Live {
+        waiting = false;
+        release;
+        async acknowledgeUpload(ack) {
+          const accepted = super.acknowledgeUpload(ack);
+          if (accepted && ack.kind === "part" && !this.waiting) {
+            this.waiting = true;
+            await new Promise(resolve => {
+              const alarm = setTimeout(resolve, 20000);
+              this.release = () => { clearTimeout(alarm); resolve(); };
+            });
+          }
+          return accepted;
+        }
+        held(release) {
+          if (release) this.release?.();
+          return this.waiting;
+        }
+      }
+      export default { async fetch(req, env, ctx) {
+        if (new URL(req.url).pathname === "/fixture/held")
+          return Response.json(await env.DISPATCHERS.getByName("personal").held(req.method==="POST"));
+        return worker.fetch(req,env,ctx);
+      }};
+    `,
+  };
+};
+
+// Keep the real private token and alter just the reported projection.
+// A cooperating client must refuse to commit it. Retry gets the real seal.
+export const changeFirstSeal: Fault = (config) => {
+  const modules = config.manifest!.modules;
+  modules["production.mjs"] = modules["pilot.mjs"];
+  modules["pilot.mjs"] = {
+    type: "esm",
+    contents: `
+      import worker from "./production.mjs";
+      ${inspectPage}
+      export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
+      let changed=false;
+      export default { async fetch(req,env,ctx){
+        if(changed || new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
+        const kind=(await envelope(req)).request?.kind;
+        const res=await worker.fetch(req,env,ctx);
+        if(!res.ok || kind!=="seal") return res;
+        changed=true;
+        const answer=await res.json();
+        answer.value.root="f".repeat(64);
+        return Response.json(answer,{headers:{"Weave-Transfer":"binary-v1"}});
+      }};
+    `,
+  };
+};

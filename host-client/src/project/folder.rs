@@ -10,8 +10,6 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use anyhow::Result;
 use anyhow::ensure;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -132,6 +130,8 @@ struct Progress {
     packs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outstanding: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pending: BTreeMap<usize, pages::Pending>,
     publishing: bool,
     published: Option<Base>,
 }
@@ -292,7 +292,7 @@ pub async fn preview(project: &Project, root: &Path, include: bool) -> Result<Va
     )
 }
 
-fn chunk(root: &Path, file: &Local, index: usize) -> Result<String> {
+fn chunk(root: &Path, file: &Local, index: usize) -> Result<Vec<u8>> {
     let at = index * BLOCK;
     let expected = if file.parts.is_empty() {
         &file.entry.id
@@ -307,7 +307,7 @@ fn chunk(root: &Path, file: &Local, index: usize) -> Result<String> {
         hash(&bytes) == *expected,
         "The selected contents changed. Preview the folder again."
     );
-    Ok(STANDARD.encode(&bytes))
+    Ok(bytes)
 }
 
 fn token(value: &Value, key: &str) -> Result<String> {

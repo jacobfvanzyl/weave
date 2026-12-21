@@ -46,14 +46,57 @@ fn compress(data: Vec<u8>) -> Result<(&'static str, Vec<u8>)> {
 }
 
 fn frame(page: Value, bytes: Vec<u8>) -> Result<Vec<u8>> {
+    encode_frame(page, bytes, HEADER)
+}
+
+pub(super) fn upload(page: Value, bytes: Vec<u8>) -> Result<Vec<u8>> {
+    ensure!(bytes.len() <= BLOCK, "Oversized upload frame.");
+    encode_frame(page, bytes, 2 * HEADER)
+}
+
+fn encode_frame(page: Value, bytes: Vec<u8>, limit: usize) -> Result<Vec<u8>> {
     let (codec, data) = compress(bytes)?;
-    let mut body = vec![0u8; 4];
+    let mut body = Vec::with_capacity(data.len() + 4096);
+    body.extend_from_slice(&[0; 4]);
     serde_json::to_writer(&mut body, &json!({"codec":codec,"page":page}))?;
     let len = body.len() - 4;
-    ensure!(len <= HEADER, "Transfer metadata exceeds the page limit.");
+    ensure!(len <= limit, "Transfer metadata exceeds the page limit.");
     body[..4].copy_from_slice(&(len as u32).to_be_bytes());
     body.extend_from_slice(&data);
     Ok(body)
+}
+
+// Old servers and native paired imports consume V1 put entries.
+pub(super) fn legacy(request: &mut Value, mut bytes: &[u8]) -> Result<()> {
+    let mut restore = |item: &mut Value| -> Result<()> {
+        let obj = item.as_object_mut().context("Invalid legacy upload.")?;
+        let size = obj
+            .remove("size")
+            .and_then(|v| v.as_u64())
+            .filter(|n| *n <= bytes.len() as u64)
+            .context("Invalid legacy slice.")? as usize;
+        let (data, rest) = bytes.split_at(size);
+        obj.remove("id");
+        obj.insert("data".to_owned(), json!(STANDARD.encode(data)));
+        bytes = rest;
+        Ok(())
+    };
+    if request["kind"] == "part" {
+        if request.get("sourcePath").is_none() {
+            restore(request)?;
+        }
+    } else {
+        for change in request["changes"]
+            .as_array_mut()
+            .context("Missing changes.")?
+        {
+            if change["kind"] == "put" {
+                restore(change)?;
+            }
+        }
+    }
+    ensure!(bytes.is_empty(), "Unexpected legacy bytes.");
+    Ok(())
 }
 
 pub(super) fn encode(mut page: Value, binary: bool) -> Result<(&'static str, Vec<u8>)> {

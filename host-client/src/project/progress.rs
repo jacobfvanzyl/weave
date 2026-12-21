@@ -1,5 +1,6 @@
 //! The sync engine reports only counters. Neither the presentation callback
 //! nor this snapshot participates in checkpoints, authorization or launch.
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 use std::time::Instant;
@@ -94,13 +95,13 @@ pub(super) struct LocalReads {
     pub reused_bytes: u64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Tracker {
     report: Option<fn(&Value)>,
     pub share: bool,
-    timings: Mutex<Timings>,
-    wire: Mutex<Wire>,
-    local: Mutex<LocalReads>,
+    timings: Arc<Mutex<Timings>>,
+    wire: Arc<Mutex<Wire>>,
+    local: Arc<Mutex<LocalReads>>,
 }
 impl Tracker {
     pub fn begin(&mut self, report: fn(&Value)) {

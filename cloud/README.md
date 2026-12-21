@@ -560,6 +560,14 @@ deadline. Reading progress, reporting local counters and repeating a
 receipt do not. After an interruption keep the checkout, private sibling
 directory and helper state together. Resume the same request.
 
+On a compatible connection, the Dispatcher authorizes a
+[direct transfer to the Project Tree](../pandofs/README.md#packed-worktree-transfers).
+The helper renews its two-minute upload lease automatically while the
+authorization remains valid. Six pages can make progress independently.
+A lease never authorizes a read, publication or command. Unlinking a client
+also prevents it from collecting pending receipts. Keep the same request
+after a connection failure, including a lost seal or publication reply.
+
 Upgrade the Worker and [archive reader](../pandofs/README.md) before
 installing the matching sync engine and CLI. Existing clients can read
 published packs through the new Worker. A pre-pack Worker or offline
@@ -720,11 +728,11 @@ grants still use small snapshots.
 
 For Pi, narrow searches to a subtree with at most 4,096 files and 32 MiB
 of input. Globs and subtree moves can examine up to 16,384 descendants.
-These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0/docs/service/private.md).
+These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/1794ac391fbc04495bda0f559bfd598a05c39b8d/docs/service/private.md).
 For a broader search you can approve a shell on the Computer.
 
 Budget for retained history as well as the current tree. This [storage
-format](https://github.com/jacobfvanzyl/pandofs/blob/03cdbe9fc6c1f5facd0bf62ff2d6dec6e5d49fc0/docs/service/private.md)
+format](https://github.com/jacobfvanzyl/pandofs/blob/1794ac391fbc04495bda0f559bfd598a05c39b8d/docs/service/private.md)
 retains at most 16,384 revisions including genesis. Plan a verified export
 and migration before reaching that limit. The online audit has its own
 bounds including 9,000 verification reads and 512 MiB of distinct file

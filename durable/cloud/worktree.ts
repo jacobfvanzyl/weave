@@ -2,12 +2,13 @@
 // Upload and round-trip proofs use separate domains. Only the personal
 // MCP link can choose a command. The local helper never gets an OAuth key.
 import { z } from "zod";
+import { leaseRequest, leases, type LeasePort, type UploadAck } from "./upload-lease.ts";
 import type { CloudProject, CommandResult } from "../../protocol/thread/v2.ts";
 import type { Sql } from "../native/types.ts";
 import { publication, worktreeRun, type Publisher, type Permit } from "../mcp/worktree.ts";
 import { importRequest, applyPage, importBase } from "./replica/import.ts";
 import { applyPacked } from "./replica/packed.ts";
-import { BadPage, transferBody, transferReply } from "./replica/wire.ts";
+import { BadPage, binaryPage, transferBody, transferReply } from "./replica/wire.ts";
 import { sha, same } from "./replica/store.ts";
 import { projectId, type projects } from "./projects.ts";
 import { transferPost, proof, syncRequest, filePage, type ProjectStore } from "./project-files.ts";
@@ -50,6 +51,7 @@ export type WorktreeCommand = {
 export type WorktreeResult =
   (CommandResult & { copy?: ReplicaProgress }) | { kind: "absent" } | { kind: "discarded" };
 type Port = {
+  upload?: LeasePort;
   allowed(who: Permit): Promise<boolean>;
   initialize(project: CloudProject): Promise<void>;
   store(tree: string, who: Permit): ProjectStore;
@@ -66,6 +68,30 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
     "CREATE TABLE IF NOT EXISTS worktree_runs (request TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL, label TEXT NOT NULL, expires INTEGER NOT NULL, digest TEXT NOT NULL, computer TEXT NOT NULL, script TEXT, pin TEXT)",
   );
   const tracker = tracking(sql);
+  const direct = port.upload && leases(sql, port.upload);
+  // Only an internal Tree receipt can renew a direct transfer. No client
+  // report or lease request has access to this method.
+  function acknowledge({ lease, kind, value, progress }: UploadAck) {
+    const { owner: id, version, run, request, project, expires, grantExpires } = lease;
+    const now = Date.now();
+    if (!direct || direct.revoked(id) || grantExpires <= now || expires + inFlightMs <= now) return false;
+    const table = run ? "worktree_runs" : "worktree_requests";
+    const [row] = sql(
+      `SELECT expires FROM ${table} WHERE request=? AND owner=? AND version=?`,
+      request,
+      id,
+      version,
+    );
+    if (!row || Number(row.expires) < expires) return false;
+    tracker.record(
+      { request, run, who: { id, version, expiresAt: expires } },
+      project,
+      { kind },
+      value,
+      progress,
+    );
+    return true;
+  }
   async function status(who: Publisher, request: string) {
     if (!(await port.allowed({ ...who, expiresAt: Date.now() + idleMs }))) throw Error("Forbidden");
     return tracker.read(who, request);
@@ -165,14 +191,15 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
     try {
       const body = await req.arrayBuffer();
       if (body.byteLength !== Number(req.headers.get("Content-Length"))) return refused(400);
-      if (!(await port.allowed(who))) return refused(403);
+      if (direct?.revoked(who.id) || !(await port.allowed(who))) return refused(403);
       const input = transferBody(req, new Uint8Array(body));
       const opening = open.safeParse(input);
       const page = opening.success ? null : runPage.parse(input);
       // Only an admitted operation gets time to finish. The grant/version
       // checks still run before commit and reply. Persist an extension only
       // for an actual new transfer receipt or an accepted, active job.
-      if (page) who.expiresAt = Math.max(who.expiresAt, Date.now() + inFlightMs);
+      const lease = page && leaseRequest.safeParse(page.request);
+      if (page && !lease?.success) who.expiresAt = Math.max(who.expiresAt, Date.now() + inFlightMs);
       const expected = page?.project ?? opening.data?.project;
       const project = await registry.worktree(
         identity,
@@ -182,7 +209,7 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
       );
       if (!project || (expected !== null && project.id !== expected)) return refused(403);
       const store = port.store(project.id, who);
-      if (!(await port.allowed(who))) return refused(403);
+      if (expected === null && !(await port.allowed(who))) return refused(403);
       const ctx = { who, request, run };
       if (page?.progress) {
         const action = (page.request as { kind?: unknown } | null)?.kind;
@@ -201,7 +228,35 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
             base.revisionId,
             request,
           );
-        value = { project: project.id, base, ...(run ? { computer: row.computer } : {}) };
+        // Only the negotiated binary protocol piggybacks a manifest.
+        // Keep the original JSON reply shape for all other clients.
+        // Revision 1 alone never proves emptiness on an interrupted open.
+        const first =
+          direct &&
+          store.stagePack &&
+          req.headers.get("Accept") === binaryPage &&
+          expected === null &&
+          base.revision === 1
+            ? await store.manifest({ base, cursor: null, limit: 1 })
+            : undefined;
+        const empty = first?.files.length === 0 && first.next === null;
+        value = {
+          project: project.id,
+          base,
+          ...(run ? { computer: row.computer } : {}),
+          ...(empty && { empty: true }),
+        };
+      } else if (lease?.success) {
+        const { base, operation } = lease.data;
+        if (
+          !direct ||
+          !store.stagePack ||
+          (!run && (row.base !== base.revisionId || operation !== "sync-" + request))
+        )
+          return refused(403);
+        if (!same(await store.current(), base)) return refused(409);
+        const result = await direct.issue(new URL(req.url).origin, ctx, project.id, lease.data);
+        return result ? transferReply(req, result) : refused(403);
       } else if (report.safeParse(page.request).success) {
         if (!page.progress) return refused(400);
         value = true;
@@ -247,17 +302,24 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
               : await applyPage(store, action);
         }
       }
-      if (!(await port.allowed(who))) return refused(403);
+      if (!(await port.allowed(who)) || direct?.revoked(who.id)) return refused(403);
       if (page) tracker.record(ctx, project.id, page.request, value, page.progress);
       return transferReply(
         req,
         value,
         page?.request,
-        page ? undefined : { progress: true, packed: !!store.stagePack, reuse: !!store.stagePack },
+        page
+          ? undefined
+          : {
+              progress: true,
+              packed: !!store.stagePack,
+              reuse: !!store.stagePack,
+              ...(direct && store.stagePack && { upload: 1 }),
+            },
       );
     } catch (e) {
       return refused(e instanceof z.ZodError || e instanceof BadPage || e instanceof SyntaxError ? 400 : 503);
     }
   }
-  return { authorize, status, handle };
+  return { authorize, status, handle, acknowledge, unlink: direct?.unlink };
 }

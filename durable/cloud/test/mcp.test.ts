@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, readFile, readdir, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import {
   gitWorktree,
@@ -10,6 +21,9 @@ import {
   losePack,
   loseDeleteReplies,
   packGap,
+  reorderedUpload,
+  changeFirstSeal,
+  holdPartReply,
   renames,
   legacyTransfer,
 } from "./worktree.ts";
@@ -1427,7 +1441,8 @@ test(
     assert.equal((await prepareRun()).request, request);
     await assert.rejects(resume(request, 1, "--progress", "json"), /confirm the transfer/);
     const uploads = observations.filter((o) => o.value.phase === "upload");
-    assert.equal(uploads[0]?.value.resumedFiles, 2048);
+    // The final partial page may also have finished during the fault.
+    assert.ok([2048, 2100].includes(Number(uploads[0]?.value.resumedFiles)));
     assert.equal(uploads.at(-1)?.value.completedFiles, 2100);
     assert.equal(uploads.at(-1)?.value.completedBytes, 0);
     assert.equal((await resume(request, 1, "--progress", "json")).phase, "launch");
@@ -1469,22 +1484,26 @@ test(
   },
 );
 
-test("one-way recovery fills only the missing first pack of a concurrent pair", withCli, async (t) => {
-  const { p, f } = await fixture(t, true, false, true, packGap);
-  const { call } = await personalSession(t, p);
-  const { root, git, prepare, publish } = await gitWorktree(t, p.origin);
-  for (let n = 0; n < 1024; n++) writeFileSync(join(root, "entry-" + n), "file " + n);
-  await git(root, "add", "--", "entry-*");
-  const { request } = await prepare();
-  await call("weave_publish", { request });
-  await assert.rejects(publish(request), /confirm the transfer/);
-  assert.equal((await publish(request)).revision, 2);
-  const status = await call("weave_worktree_status", { request });
-  const counts = status?.transfer as Record<string, number>;
-  assert.equal(counts.completedFiles, 1027);
-  assert.equal(counts.resumedFiles, 512);
-  assert.equal(f.launches, 0);
-});
+test(
+  "one-way recovery fills the missing first pack without repeating its acknowledged sibling",
+  withCli,
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true, packGap);
+    const { call } = await personalSession(t, p);
+    const { root, git, prepare, publish } = await gitWorktree(t, p.origin);
+    for (let n = 0; n < 1024; n++) writeFileSync(join(root, "entry-" + n), "file " + n);
+    await git(root, "add", "--", "entry-*");
+    const { request } = await prepare();
+    await call("weave_publish", { request });
+    await assert.rejects(publish(request), /confirm the transfer/);
+    assert.equal((await publish(request)).revision, 2);
+    const status = await call("weave_worktree_status", { request });
+    const counts = status?.transfer as Record<string, number>;
+    assert.equal(counts.completedFiles, 1027);
+    assert.ok([512, 515].includes(counts.resumedFiles));
+    assert.equal(f.launches, 0);
+  },
+);
 
 test("packed Project reads survive a failed archive, restart and a cold restore", withCli, async (t) => {
   let online!: () => void;
@@ -1718,6 +1737,8 @@ test("a worktree request only authorizes its own upload under a live personal li
   assert.match(project, /^p-[0-9a-f]{20}$/);
   assert.equal(base.revision, 1);
   assert.deepEqual(await opened(), { project, base });
+  const binary = await post(open, proof, { Accept: "application/vnd.weave.page-v1" });
+  assert.deepEqual(((await binary.json()) as { value: unknown }).value, { project, base, empty: true });
   assert.equal((await post({ project, request: { kind: "readFiles", base, requests: [] } })).status, 400);
   assert.equal(
     (
@@ -2441,6 +2462,219 @@ test(
     assert.equal(review.tree, "working");
     await json("compute", "deny", review.id, "--approval", review.approval, "--json");
     await call("weave_status", { id: review.id }, true);
+    assert.equal(f.launches, 0);
+  },
+);
+
+async function whilePartHeld(origin: string, change: () => Promise<unknown>) {
+  const url = origin + "/fixture/held";
+  try {
+    for (let n = 0; n < 300; n++) {
+      if ((await (await fetch(url)).json()) === true) {
+        await change();
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.fail("Expected the Dispatcher to accept a part and hold the receipt.");
+  } finally {
+    await fetch(url, { method: "POST" });
+  }
+}
+
+test(
+  "the upload lease is staging-only, bound to its proof, request, tree and base and fenced on unlink",
+  withCli,
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true, holdPartReply);
+    const { call, json, grant } = await personalSession(t, p);
+    const proof = "a".repeat(64) + "." + "b".repeat(64);
+    const request = createHash("sha256")
+      .update(p.origin + " " + proof)
+      .digest("hex");
+    const authorization = "WeaveWorktree " + proof;
+    const post = (input: object) =>
+      fetch(p.origin + "/mcp/worktree", {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify(input),
+      });
+    await call("weave_publish", { request });
+    const {
+      value: { base, project },
+    } = (await (await post({ kind: "open", project: null })).json()) as {
+      value: { base: { revision: number; revisionId: string }; project: string };
+    };
+    const operation = "sync-" + request;
+    const {
+      value: { ticket },
+    } = (await (await post({ project, request: { kind: "lease", base, operation } })).json()) as {
+      value: { ticket: string };
+    };
+    const upload = (
+      request: object,
+      body = Buffer.from("x"),
+      tree = project,
+      headers: Record<string, string> = {},
+    ) => {
+      const header = Buffer.from(JSON.stringify({ codec: "raw", page: { project: tree, request } }));
+      const size = Buffer.alloc(4);
+      size.writeUInt32BE(header.length);
+      return fetch(p.origin + "/mcp/worktree", {
+        method: "POST",
+        headers: {
+          authorization,
+          "content-type": "application/vnd.weave.upload-v1",
+          "weave-upload": ticket,
+          ...headers,
+        },
+        body: Buffer.concat([size, header, body]),
+      });
+    };
+    const id = createHash("sha256").update("x").digest("hex");
+    const item = { kind: "put", path: "sample", id, size: 1, executable: false };
+    const pack = { kind: "pack", base, operation, index: 0, changes: [item] };
+    for (const kind of ["publish", "proof", "command", "head", "readPack", "probePack", "seal", "manifest"]) {
+      assert.equal((await upload({ ...pack, kind })).status, 400);
+    }
+    assert.equal(
+      (await upload(pack, undefined, undefined, { authorization: "WeaveRun " + proof })).status,
+      403,
+    );
+    assert.equal((await upload(pack, undefined, undefined, { "weave-upload": ticket + "0" })).status, 403);
+    assert.equal((await upload(pack, undefined, undefined, { origin: p.origin })).status, 404);
+    assert.equal((await upload(pack, undefined, "p-" + "f".repeat(20))).status, 400);
+    assert.equal((await upload({ ...pack, operation: "sync-" + id })).status, 400);
+    assert.equal((await upload({ ...pack, base: { ...base, revision: 2 } })).status, 400);
+    for (const path of [".git/HEAD", ".env", "../other", "node_modules/package/src"])
+      assert.equal((await upload({ ...pack, changes: [{ ...item, path }] })).status, 400);
+    assert.equal((await upload({ ...pack, changes: [{ ...item, kind: "copy" }] })).status, 400);
+    assert.equal((await upload(pack, Buffer.from("y"))).status, 400);
+    assert.equal((await upload(pack, Buffer.from("xx"))).status, 400);
+    const result = await upload(pack);
+    assert.equal(result.status, 200);
+    const {
+      value: { pack: receipt },
+    } = (await result.json()) as { value: { pack: string } };
+    assert.match(receipt, /^[a-f0-9]{64}$/);
+    assert.equal((await call("weave_worktree_status", { request }))?.phase, "upload");
+    assert.deepEqual((await call("weave_tree", { project }))?.head, base);
+    const pending = upload({ kind: "part", operation, base, path: "split", id, size: 1, index: 0 });
+    await whilePartHeld(p.origin, () => json("compute", "unlink", grant.id, "--json"));
+    assert.equal((await pending).status, 403, "Tree refused the late reply after unlink");
+    assert.equal((await upload(pack)).status, 403);
+    assert.equal(
+      (await post({ project, request: { kind: "seal", base, operation, packs: [receipt] } })).status,
+      403,
+    );
+    await p.restart();
+    assert.equal((await upload(pack)).status, 403);
+    assert.equal(f.launches, 0);
+  },
+);
+
+for (const mode of ["run", "publish"])
+  test(`a direct ${mode} rechecks Git selection after an in-flight split file`, withSync, async (t) => {
+    const { p, f } = await fixture(t, true, false, true, holdPartReply);
+    const { call } = await personalSession(t, p);
+    const { root, git, prepare, publish, prepareRun, resume } = await gitWorktree(t, p.origin);
+    const bytes = Buffer.alloc(5 << 20, 48);
+    await writeFile(join(root, "split"), bytes);
+    await git(root, "add", "--", "split");
+    const run = mode === "run";
+    const { request } = await (run ? prepareRun() : prepare());
+    if (run) await call("weave_worktree_run", { request, computer: "offline", command });
+    else await call("weave_publish", { request });
+    const attempt = (run ? resume(request) : publish(request)).then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    await whilePartHeld(p.origin, () => git(root, "rm", "--cached", "--", "split"));
+    const failure = await attempt;
+    assert.ok(failure);
+    assert.match(failure.message, /checkout changed|Git index changed|selection changed/i);
+    const projects = (await call("weave_projects"))?.projects as { id: string }[];
+    const project = projects.find((item) => item.id !== "working")!.id;
+    const current = async () => (await call("weave_tree", { project }))?.head as { revision: number };
+    assert.equal((await current()).revision, 1);
+    assert.deepEqual(await readFile(join(root, "split")), bytes);
+    await git(root, "add", "--", "split");
+    if (run) assert.equal((await resume(request, 1)).phase, "launch");
+    else assert.equal((await publish(request)).revision, 2);
+    assert.equal((await current()).revision, 2);
+    assert.equal(f.launches, 0);
+  });
+
+for (const mode of ["run", "publish"])
+  test(
+    `a direct ${mode} refills past a stalled first receipt, preserves split files and publishes once`,
+    withSync,
+    async (t) => {
+      const { p, f } = await fixture(t, true, false, true, reorderedUpload);
+      const { call } = await personalSession(t, p);
+      const { root, git, prepare, publish, prepareRun, resume, observations } = await gitWorktree(
+        t,
+        p.origin,
+      );
+      for (let i = 0; i < 8; i++)
+        await writeFile(join(root, "blob" + i), Buffer.alloc((i === 1 || i === 4 ? 5 : 3) << 20, 65 + i));
+      await git(root, "add", "--", "blob*");
+      let tree;
+      if (mode === "run") {
+        const { request } = await prepareRun();
+        await call("weave_worktree_run", { request, computer: "offline", command });
+        assert.equal((await resume(request, 1, "--progress", "json")).phase, "launch");
+        const samples = observations
+          .filter((o) => o.value.phase === "upload")
+          .map((o) => Number(o.value.completedBytes));
+        assert.ok(samples.length > 1 && samples.every((x, i) => i === 0 || x >= samples[i - 1]));
+        tree = (await call("weave_worktree_status", { request }))?.project;
+      } else {
+        const { request } = await prepare();
+        await call("weave_publish", { request });
+        tree = (await publish(request)).tree;
+      }
+      const head = (await call("weave_tree", { project: tree }))?.head as { revision: number };
+      assert.equal(head.revision, 2);
+      const items = (await call("weave_list", { project: tree, base: head }))?.items as {
+        path: string;
+        size: number;
+      }[];
+      for (const i of [1, 4]) assert.equal(items.find((v) => v.path === "blob" + i)?.size, 5 << 20);
+      assert.equal(f.launches, 0);
+    },
+  );
+
+test(
+  "a one-way seal must include the complete selected and retained tree before commit",
+  withSync,
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true, changeFirstSeal);
+    const { call } = await personalSession(t, p);
+    const { root, git, prepare, publish } = await gitWorktree(t, p.origin);
+    const initial = await prepare();
+    await call("weave_publish", { request: initial.request });
+    const { tree: project } = await publish(initial.request);
+    const head = async () => (await call("weave_tree", { project }))?.head as { revision: number };
+    assert.equal((await head()).revision, 2);
+    await call("weave_write", {
+      project,
+      base: await head(),
+      path: "remote",
+      data: "retained",
+      key: "remote",
+    });
+    for (let i = 0; i < 130; i++) writeFileSync(join(root, "entry-" + i), "fresh " + i);
+    await git(root, "add", "--", "entry-*");
+    await rm(join(root, "input"));
+    const { request } = await prepare();
+    await call("weave_publish", { request });
+    await assert.rejects(publish(request), /Sealed Working Tree differs/);
+    assert.equal((await head()).revision, 3);
+    assert.equal((await publish(request)).revision, 4);
+    const base = await head();
+    assert.equal((await call("weave_read", { project, base, path: "remote" }))?.data, "retained");
+    assert.equal((await call("weave_read", { project, base, path: "entry-129" }))?.data, "fresh 129");
     assert.equal(f.launches, 0);
   },
 );

@@ -323,6 +323,8 @@ fn changes<'a>(
 struct Opened {
     project: String,
     base: Base,
+    #[serde(default)]
+    empty: bool,
 }
 
 async fn open(record: &Record, pending: &Pending, request: &str) -> Result<(Project, Base)> {
@@ -345,6 +347,9 @@ async fn connect(
         .await?;
     project.packed = response["features"]["packed"] == true;
     project.reuse = project.packed && response["features"]["reuse"] == true;
+    let direct = project.reuse
+        && project.binary.load(std::sync::atomic::Ordering::Relaxed)
+        && response["features"]["upload"] == 1;
     project.tracker.share = response["features"]["progress"] == true;
     let opened: Opened = serde_json::from_value(
         response
@@ -362,6 +367,10 @@ async fn connect(
             && ledger::valid(&opened.base.revision_id),
         "Invalid worktree destination."
     );
+    if direct {
+        let empty = (opened.empty && opened.base.revision == 1).then(|| json!(opened.base));
+        project.direct = Some(crate::project::upload::Session::new(empty).into());
+    }
     project.id = opened.project;
     Ok((project, opened.base))
 }
