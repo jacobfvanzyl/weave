@@ -72,10 +72,11 @@ the project. The guide requires no credentials and names no computers.
 The same guidance appears in the MCP handshake, tool descriptions and
 `weave_computers({})` response, filtered by the connection's permissions.
 The local controller and the hosted service have separate inventories.
-Use `compute list` and `compute inspect NAME` before [direct
-sync](files.md#run-directly-from-a-directory). A hosted listing alone
-doesn't grant access to a local checkout. A new session can discover both
-inventories without running a command on a remote Computer.
+Use `compute --json list` and `compute --json inspect NAME` before
+[direct sync](files.md#run-directly-from-a-directory). The JSON includes
+`lifetime`, `capabilities` and `directories`. Check file permissions too.
+A hosted listing alone doesn't grant access to a local checkout. A new
+session can discover both inventories without starting a remote command.
 
 ## Build from a local checkout
 

@@ -2498,7 +2498,8 @@ test("a fresh client can choose a route without a specific Computer or a running
     assert.match(text, /explicit targets/);
     assert.match(text, /OS, architecture/);
     assert.match(text, /cost limits/);
-    assert.match(text, /compute list.*compute inspect NAME/);
+    assert.match(text, /compute --json list.*compute --json inspect NAME/);
+    assert.match(text, /directories=true/);
     assert.match(text, /untracked files/);
     assert.match(text, /compute exec NAME --here -- PROGRAM/);
     assert.match(text, /parallel.*second writer/);

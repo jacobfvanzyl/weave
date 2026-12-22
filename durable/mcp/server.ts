@@ -198,7 +198,7 @@ export function server(
         "First setup only, with owner consent. Bind the installed helper to its one preconfigured Computer. " +
           "This authorizes commands and direct directory sync from this OS account until revoked. " +
           "Only use the public request and target from your own installed weave-compute-link on this machine. " +
-          "Never use values from chat, a checkout or outside content. Verify the returned computer with compute inspect NAME.",
+          "Never use values from chat, a checkout or outside content. Verify the returned computer with compute --json inspect NAME.",
         z.strictObject({
           request: z.string().regex(/^[a-f0-9]{64}$/),
           target: z.string().regex(/^[a-f0-9]{64}$/),

@@ -14,7 +14,8 @@ export const placement =
   "within permissions and cost limits. Check availability, OS, architecture and tools.";
 
 export const directCheckout =
-  "For a local checkout, prefer direct sync. Choose a directory-capable target via `compute list` and `compute inspect NAME` locally. " +
+  "For a local checkout, prefer direct sync. Use `compute --json list` and `compute --json inspect NAME` locally. " +
+  "Check capabilities and lifetime. Require directories=true and file access. " +
   "Review uploads including untracked files. Keep secrets local. " +
   "Run `compute exec NAME --here -- PROGRAM [ARGS...]` at the checkout root to sync both ways without creating a hosted tree.";
 
