@@ -232,6 +232,10 @@ struct Writers {
     environment: String,
     root: Option<Root>,
     ids: BTreeSet<String>,
+    // A sealed, command-local checkout remains exclusively owned until
+    // finish observes the exit proof, including after a service restart.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    direct: BTreeMap<String, String>,
 }
 
 fn directory(root: &Path, relative: &str) -> Result<PathBuf> {
@@ -278,6 +282,17 @@ impl Service {
     }
 
     async fn request(&mut self, client: u64, request: Request) -> Result<Value> {
+        self.request_at(client, request, None).await
+    }
+
+    // Only the outbound connector can supply a verified private directory.
+    // A protocol caller can never pass a filesystem path here.
+    async fn request_at(
+        &mut self,
+        client: u64,
+        request: Request,
+        direct: Option<PathBuf>,
+    ) -> Result<Value> {
         let Request { id, action } = request;
         if matches!(action, Action::Hello) {
             return Ok(
@@ -382,7 +397,12 @@ impl Service {
                     return Ok(json!({"refused":true}));
                 }
             }
-            let Ok(cwd) = directory(&self.root, &start.directory) else {
+            let cwd = if let Some(ref path) = direct {
+                directory(path, "")
+            } else {
+                directory(&self.root, &start.directory)
+            };
+            let Ok(cwd) = cwd else {
                 return Ok(json!({"refused":true}));
             };
             // Even a crash between reservation and exec must not permit a second launch.
@@ -419,6 +439,7 @@ impl Service {
                     environment: start.environment.clone(),
                     root: start.root.clone(),
                     ids: BTreeSet::new(),
+                    direct: BTreeMap::new(),
                 },
             };
             // A new service or connection must repeat the read-only checks.
@@ -438,6 +459,9 @@ impl Service {
             file.write_all(hash.as_bytes())?;
             file.sync_all()?;
             writers.ids.insert(id.clone());
+            if direct.is_some() {
+                writers.direct.insert(id.clone(), start.directory.clone());
+            }
             write_private(&writer, &writers)?;
             File::open(&self.state)?.sync_all()?;
             let run = process::start(
@@ -472,6 +496,7 @@ impl Service {
             if let Some(mut writers) = self.writers()?
                 && writers.ids.remove(&id)
             {
+                writers.direct.remove(&id);
                 if writers.ids.is_empty() {
                     std::fs::remove_file(writer)?;
                 } else {

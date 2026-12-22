@@ -50,6 +50,9 @@ export class Computers {
   online(id: string) {
     return !!this.socket(this.stored(id));
   }
+  directories(id: string) {
+    return this.socket(this.stored(id))?.deserializeAttachment()?.directories === true;
+  }
   enabled(id: string) {
     return this.stored(id)?.revoked === 0;
   }
@@ -67,8 +70,13 @@ export class Computers {
       }));
   }
 
+  active() {
+    return this.list().filter((r) => !r.revoked);
+  }
+
   async register(raw: ComputerRegistration) {
     const info = registration.parse(raw);
+    if (info.id === "local") throw Error("Reserved Computer ID");
     if (info.origin !== this.origin || !["bash", "python3"].every((tool) => info.tools.includes(tool)))
       throw Error("Different installation or missing tools");
     await publicKey(info.publicKey);
@@ -79,8 +87,8 @@ export class Computers {
       return;
     }
     if (
-      (this.ctx.storage.sql.exec("SELECT count(*) AS n FROM permanent WHERE revoked=0").one()
-        .n as number) >= 32
+      (this.ctx.storage.sql.exec("SELECT count(*) AS n FROM permanent WHERE revoked=0").one().n as number) >=
+      32
     )
       throw Error("Too many Computers");
     // IDs and keys are never reassigned, even after revocation. A grant
@@ -111,6 +119,7 @@ export class Computers {
     const stamp = request.headers.get("x-weave-time") ?? "";
     const nonce = request.headers.get("x-weave-nonce") ?? "";
     const signed = request.headers.get("x-weave-proof") ?? "";
+    const directories = request.headers.get("x-weave-direct") === "1";
     if (
       url.href !== this.origin + "/compute/host" ||
       request.method !== "GET" ||
@@ -135,6 +144,7 @@ export class Computers {
       info.arch,
       info.tools.join(","),
       info.hardware.join(","),
+      ...(directories ? ["direct-v1"] : []),
     ].join("\n");
     const ok = await crypto.subtle.verify(
       { name: "ECDSA", hash: "SHA-256" },
@@ -160,7 +170,7 @@ export class Computers {
     for (const socket of this.ctx.getWebSockets(id)) this.close(socket);
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [id]);
-    server.serializeAttachment({ id, generation });
+    server.serializeAttachment({ id, generation, directories });
     return new Response(null, { status: 101, webSocket: client });
   }
   // Correlate both the socket and unpredictable request. A replacement

@@ -20,7 +20,7 @@ import {
 } from "../index.ts";
 import { assignment } from "../engine/sprites/assigned.ts";
 import { LocalMachine, privateDir } from "../adapters/local.ts";
-import { Relay, registration } from "../adapters/relay.ts";
+import { Relay, registration, type Registered } from "../adapters/relay.ts";
 import type { Channel } from "../adapters/channel.ts";
 import { ConnectedMachine, connect } from "../adapters/connected.ts";
 
@@ -62,7 +62,12 @@ export interface DirectoryAdapter extends Workspace {
   claim(path: string, computer: string, key: string, continuous: boolean): Promise<string>;
   directory?(computer: string, reference: string): string;
   readonly supportsAssignedVerifier?: boolean;
-  register?(computer: string, channel: Channel, options?: { uid: number; gid: number }): void;
+  register?(
+    computer: string,
+    channel: Channel,
+    options?: { uid: number; gid: number },
+    continuous?: boolean,
+  ): void;
   close?(): Promise<void>;
 }
 export type Context = { home: string; db: DatabaseSync; settings: Settings; options: unknown };
@@ -168,7 +173,9 @@ export async function open(root: string, binary: string, serve: boolean) {
     }
   };
   const remote = new Map<string, ConnectedMachine>();
-  const relays = new Map<string, Relay>();
+  const managed = new Map<string, { available: boolean } | null>();
+  const sources = new Map<Relay, { id: string; connect: (peer: Registered) => Registration }>();
+  const peers = new Map<string, { source: Relay; peer: Registered }>();
   const regs: Registration[] = cfg.computers.map((m) => {
     const id = m.kind === "connected" ? m.descriptor.id : m.id;
     const provider = database("computer-" + id);
@@ -197,7 +204,22 @@ export async function open(root: string, binary: string, serve: boolean) {
           () => originalKey.toString("hex"),
           () => authorize(id, "run"),
         );
-        relays.set(id, relay);
+        managed.set(id, { available: false });
+        sources.set(relay, {
+          id,
+          connect(peer) {
+            const child = database("computer-" + peer.id);
+            authorities.set(peer.id, () => peers.has(peer.id) && authorize(id, "run"));
+            const connected = new Relay(
+              { ...m, registered: peer },
+              child,
+              () => originalKey.toString("hex"),
+              () => authorize(peer.id, "run"),
+            );
+            workspace.register!(peer.id, connected.directory.bind(connected), undefined, false);
+            return register(connected, child);
+          },
+        });
         workspace.register(id, relay.directory.bind(relay), { uid: m.uid, gid: m.gid });
         return register(relay, provider);
       }
@@ -227,7 +249,70 @@ export async function open(root: string, binary: string, serve: boolean) {
       }
     }
   });
-  const c = new Compute({ db, computers: regs, budgetMicros: cfg.budgetMicros, workspace, authorize });
+  let running: Compute | undefined;
+  // Discovery is additive. Keep the provider that owns outstanding receipts,
+  // even if a registration goes offline. Never redirect a name to a new peer.
+  const pins = new Map<string, { source: Relay; identity: string }>();
+  let refreshing: Promise<void> | undefined;
+  let checked = 0;
+  async function discover() {
+    const listings = await Promise.all(
+      [...sources].map(async ([source, { id }]) => {
+        if (!authorize(id, "inspect")) return { source, id, computers: [], managed: null };
+        try {
+          return { source, id, ...(await source.inventory()) };
+        } catch {
+          // A network failure is not an unlink. Keep recovery routes for
+          // outstanding commands, but admit no new work on stale information.
+          const computers = [...peers.values()]
+            .filter((r) => r.source === source)
+            .map(({ peer }) => ({ ...peer, available: false, directories: false }));
+          return { source, id, computers, managed: managed.get(id) && { available: false } };
+        }
+      }),
+    );
+    const next = new Map<string, { source: Relay; peer: Registered }>();
+    for (const { source, computers } of listings) {
+      for (const peer of computers) {
+        const pin = pins.get(peer.id);
+        if (
+          next.has(peer.id) ||
+          (!pin && authorities.has(peer.id)) ||
+          (pin && (pin.source !== source || pin.identity !== peer.identity))
+        )
+          throw Error("Ambiguous Computer registration");
+        next.set(peer.id, { source, peer });
+      }
+    }
+    for (const [id, { source, peer }] of next) {
+      if (pins.has(id)) continue;
+      const reg = sources.get(source)!.connect(peer);
+      if (running) running.add(reg);
+      else regs.push(reg);
+      pins.set(id, { source, identity: peer.identity });
+    }
+    for (const entry of listings) managed.set(entry.id, entry.managed ?? null);
+    peers.clear();
+    for (const [id, info] of next) peers.set(id, info);
+    checked = Date.now();
+  }
+  // Recovery starts immediately in Compute's constructor. Restore routing
+  // first, even when the first request is history, output, stop or status.
+  if (sources.size) await discover();
+  const c = (running = new Compute({
+    db,
+    computers: regs,
+    budgetMicros: cfg.budgetMicros,
+    workspace,
+    authorize,
+  }));
+  const refresh = async (fresh: boolean) => {
+    if (!sources.size) return;
+    if (!refreshing && !fresh && Date.now() - checked < 2000) return;
+    await (refreshing ??= discover().finally(() => {
+      refreshing = undefined;
+    }));
+  };
   let server: WebSocketServer | undefined;
   if (serve && cfg.listen && remote.size) {
     server = new WebSocketServer({ host: "127.0.0.1", port: cfg.listen, maxPayload: 1024 * 1024 });
@@ -242,9 +327,21 @@ export async function open(root: string, binary: string, serve: boolean) {
   return {
     c,
     workspace,
-    async observe(info: ReturnType<Compute["inspect"]>) {
-      const remote = relays.get(info.id);
-      return remote ? { ...info, available: info.available && (await remote.available()) } : info;
+    refresh,
+    visible(info: ReturnType<Compute["inspect"]>) {
+      return managed.get(info.id) !== null;
+    },
+    observe(info: ReturnType<Compute["inspect"]>) {
+      const peer = peers.get(info.id)?.peer;
+      if (peer)
+        return {
+          ...info,
+          available: info.available && peer.available,
+          directories: peer.directories,
+          permissions: info.permissions.filter((p) => p !== "files" || peer.directories),
+        };
+      const remote = managed.get(info.id);
+      return remote === undefined ? info : { ...info, available: info.available && !!remote?.available };
     },
     async close() {
       if (server) {

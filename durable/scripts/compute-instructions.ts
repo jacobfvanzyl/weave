@@ -5,7 +5,7 @@ console.log([
   "## Weave Compute",
   placement,
   "Use configured tools only. Check `$HOME/.local/bin/compute` if needed. " +
-    "Hosted IDs from `weave_computers({})` can differ from local registrations.",
+    "Discover authorized remote Computers with `weave_computers({})`. Check the helper's own permissions before use.",
   directCheckout,
   directRecovery,
   hostedCheckout,

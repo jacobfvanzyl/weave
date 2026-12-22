@@ -7,7 +7,7 @@ import { command, parseCommand, type CommandPort } from "./commands.ts";
 import { Processes } from "./processes/index.ts";
 import { computerOnly } from "./processes/commands.ts";
 import type { Database } from "./engine/database.ts";
-import { ComputerPool, type Offer } from "./engine/pool.ts";
+import { ComputerPool } from "./engine/pool.ts";
 import { resolveEnvironment } from "./engine/environment.ts";
 import { digest } from "./engine/proposal.ts";
 import type { LeasedProvider } from "./engine/leased.ts";
@@ -80,6 +80,8 @@ export class Compute {
   readonly #registry = new Map<string, Entry>();
   readonly #jobs: Processes;
   readonly #pool: ComputerPool;
+  // Existing placements and histories never change when a peer joins.
+  readonly add: (registration: Registration) => void;
   readonly #options: Options;
   readonly #port: CommandPort;
   readonly #delivering = new Map<string, Promise<Delivery>>();
@@ -107,13 +109,12 @@ export class Compute {
       },
       capture: (k) => this.#capture(k),
     };
-    const offers: Offer[] = [];
+    this.#pool = new ComputerPool({ db: options.db, computers: [], budgetMicros: options.budgetMicros });
     const identities = new Set<string>();
-    for (const reg of options.computers) {
+    this.add = (reg) => {
       const { id, lifetime, capabilities, identity, price } = reg.description;
       if (!identity || this.#registry.has(target.parse(id)) || identities.has(identity))
         throw Error("Duplicate or missing Computer identity");
-      identities.add(identity);
       const plan = resolveEnvironment({ tree: scope.id, environment: { id: "installed", version: "1" } });
       const placement = {
         computer: { id, lifetime, capabilities },
@@ -133,8 +134,7 @@ export class Compute {
         hooks,
       );
       if (provider.inventory().placement.computer.id !== id) throw Error("Wrong Computer registration");
-      this.#registry.set(id, { ...reg, provider });
-      offers.push({
+      this.#pool.add({
         provider,
         price,
         online: reg.online,
@@ -147,8 +147,10 @@ export class Compute {
             }
           : undefined,
       });
-    }
-    this.#pool = new ComputerPool({ db: options.db, computers: offers, budgetMicros: options.budgetMicros });
+      identities.add(identity);
+      this.#registry.set(id, { ...reg, provider });
+    };
+    for (const reg of options.computers) this.add(reg);
     const route = (id?: string) => (id && this.#registry.get(id)) || undefined;
     this.#jobs = new Processes({
       pool: this.#pool,
@@ -378,6 +380,9 @@ export class Compute {
       remainingMicros: Math.max(0, (this.#options.budgetMicros ?? 0) - this.#pool.spentMicros),
     };
   }
+  recorded(key: string) {
+    return !!this.#jobs.store.prior("person", key);
+  }
   async exec(raw: Intent, waitMs = 0): Promise<ExecutionReport> {
     const request = intentSchema.parse(raw);
     const id = request.computer;
@@ -396,7 +401,7 @@ export class Compute {
     });
     if (launch.kind !== "exec") throw Error();
     const k = this.#runKey(request.key);
-    if (!this.#jobs.store.prior("person", request.key)) {
+    if (!this.recorded(request.key)) {
       if (!reg.online()) throw Error("Computer offline");
       if (this.inspect(id).remainingMicros < reg.description.price.runMicros) throw Error("Budget exhausted");
     }

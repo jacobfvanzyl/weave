@@ -612,9 +612,9 @@ reader cannot open a repository after the first packed publication.
 
 Use this on a trusted machine that has standalone Compute, the PandoFS
 directory adapter and the existing personal Weave MCP link. Direct runs
-stream a directory through the Dispatcher to the assigned Sprite. Files
+stream a directory through the Dispatcher to the selected Computer. Files
 return to the original checkout without a hosted Working Tree or R2 copy.
-They may persist on the Sprite. A command without `--here` uses scratch.
+The Computer retains a private copy. A command without `--here` uses scratch.
 
 Before enabling concurrent execution, verify the assignment is idle and
 install the pinned Linux `pandofs-attach`, [compute-directory](../pandofs/direct/compute-directory)
@@ -646,7 +646,32 @@ Do not run a separate Fly controller against this machine.
    Revocation or narrowing of the underlying grant blocks the helper too.
    Check `compute inspect fly-sprite` on the client.
 
-Run `compute exec fly-sprite --here -- make test` from the worktree
+### Enable registered Computers on a specific helper
+
+An existing helper stays limited to its assigned Sprite until the owner
+enables this option. It grants every process under the caller's OS account
+access to all current and future Computers on that personal link. Commands
+on a permanent Computer run as the registered OS user and can access files
+outside the checkout. Only enable this on a fully trusted client.
+
+1. On each registered Mac or Linux machine, put the matching pinned
+   `pandofs-attach` beside the outbound `weave` executable, owned by that
+   user or root and executable only by the intended account. Restart the
+   idle outbound Computer. No new pairing or Host join is required.
+2. Compare the public request and target from the original helper as above.
+   On the owner machine in `cloud/`, run
+   `npm run --silent owner -- computer-enable-fleet REQUEST.TARGET`.
+   Use `computer-check-fleet REQUEST.TARGET` to confirm. The setting is
+   specific to this helper, grant and version. `computer-disable-fleet`
+   with the same argument withdraws access to registered Computers.
+   Unlinking the personal client revokes both paths. Re-linking does not
+   restore this opt-in.
+3. Use `compute --json list` and `compute --json inspect NAME` on the caller.
+   Remote names match the authorized fleet. `local` stays on this machine.
+   Offline Computers cannot run commands. A Computer without the verifier
+   can accept plain commands and advertises `directories: false`.
+
+Run `compute exec NAME --here -- make test` from the worktree
 root. Use a distinct worktree for each independent build. Keep the local
 command ID for `compute status ID`, `compute stop ID` or `compute resume ID`.
 Check both the exit and the file result. The hosted entry has its own

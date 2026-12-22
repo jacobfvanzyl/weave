@@ -1,5 +1,6 @@
 // One permanent, private checkout per Computer and Working Tree. No authority
 // over attached user folders, no Sprite dependency and no deletion on release.
+import type { DirectRuns } from "./direct.ts";
 import { receipts } from "./ledger.ts";
 import { attachments } from "./attachments.ts";
 import { local, scratch } from "./scope.ts";
@@ -61,10 +62,21 @@ export function permanentOptions(
     });
 }
 
+export function machineFolder(db: Database, info: ComputerRegistration) {
+  return "weave-local-" + scratch(db, installed(local.id, info).grant + "/" + local.id);
+}
 class Permanent extends MachineProvider {
+  readonly #direct?: DirectRuns;
   readonly #connect;
   readonly #replica?: Replica;
-  constructor(db: Database, tree: string, store: Store, machines: Computers, info: ComputerRegistration) {
+  constructor(
+    db: Database,
+    tree: string,
+    store: Store,
+    machines: Computers,
+    info: ComputerRegistration,
+    direct?: DirectRuns,
+  ) {
     const { placement, plan, grant } = installed(tree, info);
     const key = grant + "/" + tree;
     const copy =
@@ -96,8 +108,12 @@ class Permanent extends MachineProvider {
       grant,
     );
     this.#replica = copy;
-    const folder = copy ? copy.directory.slice("/var/tmp/".length) : "weave-local-" + scratch(db, key);
+    this.#direct = copy ? undefined : direct;
+    const folder = copy ? copy.directory.slice("/var/tmp/".length) : machineFolder(db, info);
     this.#connect = () => machines.channel(info.id, folder);
+  }
+  protected override attachment(entry: Reservation) {
+    return this.#direct?.attachment(entry.request.key, this.placement.computer.id);
   }
   override inventory() {
     return { ...super.inventory(), terminals: true };
@@ -134,6 +150,7 @@ export function permanent(
   storeFor: (id: string) => Store,
   pool: ComputerPool,
   machines?: Computers,
+  direct?: DirectRuns,
 ) {
   // Keep the checkout and the execution history bound to the original
   // registration. Opening a history route is local-only, even when offline.
@@ -155,7 +172,7 @@ export function permanent(
         const open = (id: string) => {
           const existing = views.get(id);
           if (existing) return existing;
-          const view = new Permanent(db, id, storeFor(id), machines, info);
+          const view = new Permanent(db, id, storeFor(id), machines, info, direct);
           const source = view.inventory().source;
           db.prepare("INSERT OR IGNORE INTO permanent_checkouts VALUES(?,?,?)").run(source, info.id, id);
           const saved = db.prepare("SELECT * FROM permanent_checkouts WHERE source=?").get(source);

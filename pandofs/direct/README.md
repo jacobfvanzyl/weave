@@ -123,6 +123,23 @@ To turn an ordinary folder into a hosted Working Tree, use
 This is a separate, previewed handoff. The paired CLI checks this owner's
 pending results before proceeding.
 
+## Registered Mac and Linux Computers
+
+The [Weave relay](../../cloud/README.md#enable-registered-computers-on-a-specific-helper)
+uses the Computer's authenticated outbound connection. The connector
+advertises direct directory support only when a private `pandofs-attach`
+is available beside its executable. The Dispatcher binds each directory
+to the helper, registered identity and local pair. The connector chooses
+the path beneath its own private state and runs the verifier with a clean
+environment. The command runs as the local account. This is a storage
+boundary for independent builds, not an OS sandbox.
+
+The Host checks the exact input again before launch. An open writer
+receipt fences transfers until command exit is confirmed. Interrupted
+transfers can resume from the paired journals. Use `compute resume ID`
+for a retained return. Connections through this relay use synchronization
+before and after a command. Continuous mode requires a different adapter.
+
 ## Assigned Sprite
 
 Only enable `workspace.options.assignedVerifier` on a controller with

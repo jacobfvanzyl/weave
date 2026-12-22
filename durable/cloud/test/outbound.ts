@@ -37,8 +37,8 @@ export async function outbound(
     }
     await rm(home, { recursive: true, force: true });
   });
-  function start() {
-    const c = spawn(cli!, ["compute", "serve"], { env, cwd: home, stdio: "ignore" });
+  function start(binary = cli!) {
+    const c = spawn(binary, ["compute", "serve"], { env, cwd: home, stdio: "ignore" });
     children.push(c);
     return c;
   }

@@ -59,7 +59,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "Prefix Project commands with --project ID, including github-status, github-authorize OWNER/NAME read|write (token on stdin), github-revoke OWNER/NAME. Expected status, tree-status, tree-archive-status, tree-flush, tree-drain, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install-helper REQUEST.TARGET, computer-check-helper REQUEST.TARGET, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, computer-check-unknown ID, computer-release-unknown ID, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
+  "Prefix Project commands with --project ID, including github-status, github-authorize OWNER/NAME read|write (token on stdin), github-revoke OWNER/NAME. Expected status, tree-status, tree-archive-status, tree-flush, tree-drain, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install-helper REQUEST.TARGET, computer-check-helper REQUEST.TARGET, computer-enable-fleet REQUEST.TARGET, computer-disable-fleet REQUEST.TARGET, computer-check-fleet REQUEST.TARGET, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, computer-check-unknown ID, computer-release-unknown ID, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -112,6 +112,9 @@ async function run(input: string[]) {
         "computer-install",
         "computer-install-helper",
         "computer-check-helper",
+        "computer-enable-fleet",
+        "computer-disable-fleet",
+        "computer-check-fleet",
         "computer-renew",
         "computer-rescue",
         "computer-keep-both",
@@ -159,6 +162,9 @@ async function run(input: string[]) {
       "computer-install",
       "computer-install-helper",
       "computer-check-helper",
+      "computer-enable-fleet",
+      "computer-disable-fleet",
+      "computer-check-fleet",
       "computer-renew",
       "computer-rescue",
       "computer-keep-both",
@@ -247,6 +253,20 @@ async function run(input: string[]) {
       PUBLIC_URL,
     );
     console.log(JSON.stringify(output));
+    return;
+  }
+  if (["computer-enable-fleet", "computer-disable-fleet", "computer-check-fleet"].includes(command)) {
+    if (!arg || !/^[a-f0-9]{64}\.[a-f0-9]{64}$/.test(arg)) return fail(usage);
+    const [request, target] = arg.split(".");
+    const enabled = command === "computer-enable-fleet";
+    if (command !== "computer-check-fleet") await post("compute/authorize-fleet", { request, target, enabled });
+    const receipt = z.strictObject({
+      request: z.literal(request),
+      target: z.literal(target),
+      enabled: command === "computer-check-fleet" ? z.boolean() : z.literal(enabled),
+    });
+    const result = receipt.parse(await (await post("compute/check-fleet", { request, target })).json());
+    console.log(JSON.stringify({ enabled: result.enabled }));
     return;
   }
   if (command === "computer-install-helper" || command === "computer-check-helper") {

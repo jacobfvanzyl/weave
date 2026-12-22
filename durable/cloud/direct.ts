@@ -16,6 +16,9 @@ import { exchangeDirectory } from "../../compute/engine/sprites/directory.ts";
 import type { Bytes } from "../../compute/adapters/channel.ts";
 import { mayDirect, type Publisher } from "../mcp/worktree.ts";
 import { local } from "./scope.ts";
+import { exchangeHost } from "./direct-host.ts";
+import type { Computers } from "./machines.ts";
+import { machineFolder } from "./permanent.ts";
 import { helperTarget } from "./helper.ts";
 import { operation, owner, requireDirect as check, streamFiles, forward } from "./direct-files.ts";
 
@@ -24,13 +27,14 @@ const id = z.string().regex(/^wp-[\w-]{22}$/);
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("inspect") }),
+  z.strictObject({ kind: z.literal("inventory") }),
   z.strictObject({
     kind: z.literal("reserve"),
-    id: z.literal("fly-sprite"),
-    uid: z.literal(owner.uid),
-    gid: z.literal(owner.gid),
-    monthlyLimitMicros: z.int().positive(),
-    maxRuntimeMs: z.literal(lifetime),
+    id: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/),
+    uid: z.literal(owner.uid).optional(),
+    gid: z.literal(owner.gid).optional(),
+    monthlyLimitMicros: z.int().positive().optional(),
+    maxRuntimeMs: z.int().positive(),
   }),
   z.strictObject({
     kind: z.literal("start"),
@@ -44,7 +48,9 @@ const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("release") }),
 ]);
 type Action = z.infer<typeof action>;
-type Link = Publisher & { request: string; target: string };
+type Peer = { id: string; identity: string };
+type Link = Publisher & { request: string; target: string; peer?: Peer };
+const computer = (l: Link) => l.peer?.id ?? "fly-sprite";
 type Lease = {
   ticket: string;
   link: Link;
@@ -56,6 +62,7 @@ type Lease = {
   pair?: string;
   handed?: string;
   verified?: string;
+  verification?: { scope: string; operation: string };
   // An interrupted exchange cannot authorize launch. The protected
   // verifier also holds an OS lock on exactly this pair through exit.
   granted?: boolean;
@@ -65,8 +72,9 @@ type Lease = {
   returning?: boolean;
 };
 type Authority = {
-  slot: Assignment;
-  api: Api;
+  slot?: Assignment;
+  api?: Api;
+  machines?: Computers;
   db: Database;
   grants: ComputeGrants;
   users?: SpriteUsers;
@@ -75,7 +83,12 @@ type Authority = {
 };
 
 function folder(lease: Lease) {
-  return digest(["compute-directory/v1", lease.link.request, lease.link.target, lease.pair]);
+  return digest([
+    "compute-directory/v1",
+    lease.link.request,
+    lease.link.peer?.identity ?? lease.link.target,
+    lease.pair,
+  ]);
 }
 export function target(slot: Assignment) {
   return helperTarget(slot.organization, slot.machine.id, slot.machine.spendCents);
@@ -88,6 +101,9 @@ export function proof(secret: string) {
 export function initializeDirect(db: Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS direct_helpers(request TEXT PRIMARY KEY,target TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS direct_links (
+      request TEXT PRIMARY KEY, subject TEXT NOT NULL, version INTEGER NOT NULL, target TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS direct_fleets (
       request TEXT PRIMARY KEY, subject TEXT NOT NULL, version INTEGER NOT NULL, target TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS direct_runs (
@@ -106,27 +122,69 @@ function same(lease: Lease, job: Job) {
     clientPrefix + lease.link.id === job.caller &&
     job.op.key === lease.key &&
     job.info.tree === local.id &&
-    job.info.computer === "fly-sprite"
+    job.info.computer === computer(lease.link)
   );
 }
 export class DirectRuns {
   readonly #port: Authority;
-  readonly #target: string;
+  readonly #target?: string;
   #working = new Set<string>();
 
   constructor(port: Authority) {
     this.#port = port;
-    this.#target = target(port.slot);
+    this.#target = port.slot && target(port.slot);
+  }
+  #grant(l: Link) {
+    const g = this.#port.grants.active(l.id);
+    check(g.version === l.version && mayDirect(g));
+    return g;
+  }
+  #fleet(l: Link) {
+    const row = this.#port.db.prepare("SELECT * FROM direct_fleets WHERE request=?").get(l.request);
+    return row?.subject === l.id && row.version === l.version && row.target === l.target;
+  }
+  // This permission is opt-in and pinned to the exact existing personal
+  // connection. Neither enabling discovery nor relinking upgrades old keys.
+  authorizeFleet(data: unknown, write: boolean) {
+    const { request, target, enabled } = z
+      .strictObject({
+        request: hash,
+        target: hash,
+        enabled: z.boolean().optional(),
+      })
+      .parse(data);
+    const link = this.#link(request);
+    check(target === link.target);
+    if (write) {
+      check(enabled !== undefined);
+      if (enabled) {
+        this.#grant(link);
+        this.#port.db
+          .prepare("INSERT OR REPLACE INTO direct_fleets VALUES(?,?,?,?)")
+          .run(request, link.id, link.version, target);
+      } else {
+        this.#port.db.prepare("DELETE FROM direct_fleets WHERE request=?").run(request);
+      }
+    }
+    // Report effective authority. A revoked or replaced grant can leave
+    // the original opt-in row behind for auditing.
+    let active = this.#fleet(link);
+    if (active) {
+      try {
+        this.#grant(link);
+      } catch {
+        active = false;
+      }
+    }
+    return { request, target, enabled: active };
   }
   #allowed(l: Link) {
-    const g = this.#port.grants.active(l.id);
-    check(
-      this.#port.available() &&
-        this.#port.slot.machine.reusable &&
-        l.target === this.#target &&
-        g.version === l.version &&
-        mayDirect(g),
-    );
+    const g = this.#grant(l);
+    if (l.peer) {
+      check(this.#fleet(l) && this.#port.machines?.enabled(l.peer.id));
+    } else {
+      check(this.#port.available() && this.#port.slot?.machine.reusable && l.target === this.#target);
+    }
     return g;
   }
   // An MCP caller can bind only an installed helper. It cannot turn an
@@ -165,7 +223,7 @@ export class DirectRuns {
       computer: "fly-sprite",
       linked: true,
       request,
-      monthlyLimitCents: this.#port.slot.machine.spendCents,
+      monthlyLimitCents: this.#port.slot!.machine.spendCents,
     };
   }
   #link(request: string): Link {
@@ -181,7 +239,9 @@ export class DirectRuns {
       v.link.request === link.request &&
         v.link.target === link.target &&
         v.link.version === link.version &&
-        v.link.id === link.id,
+        v.link.id === link.id &&
+        v.link.peer?.id === link.peer?.id &&
+        v.link.peer?.identity === link.peer?.identity,
     );
     return v;
   }
@@ -207,15 +267,26 @@ export class DirectRuns {
   }
   // Called with the provider's private queue key, never an HTTP argument.
   // Once the key has been bound, an expired grant cannot fall back to scratch.
-  directory(key: string) {
+  #binding(key: string, id: string) {
     const row = this.#port.db.prepare("SELECT record FROM direct_runs WHERE provider_key=?").get(key);
     if (!row) return;
     const lease: Lease = JSON.parse(String(row.record));
     this.#allowed(lease.link);
+    check(computer(lease.link) === id);
     check(lease.granted && lease.held && !lease.closed && lease.launch && !lease.returning);
     if (!lease.pair) return;
-    check(lease.handed && lease.handed === lease.verified);
-    return folder(lease);
+    check(lease.verified && (lease.link.peer || lease.handed === lease.verified));
+    return lease;
+  }
+  directory(key: string) {
+    const lease = this.#binding(key, "fly-sprite");
+    if (lease) return folder(lease);
+  }
+  attachment(key: string, id: string) {
+    const lease = this.#binding(key, id);
+    if (!lease) return;
+    check(lease.link.peer && lease.verification && this.#port.machines?.directories(id));
+    return { folder: folder(lease), pair: lease.pair, root: lease.verified, ...lease.verification };
   }
 
   async #exclusive<T>(ticket: string, work: () => Promise<T>) {
@@ -238,7 +309,7 @@ export class DirectRuns {
         if (!current?.held || Date.now() - current.touched < 180000) return;
         const p = this.#prior(current);
         if (p?.approved && !p.receipt) return;
-        await this.#port.users!.leave(ticket);
+        if (!current.link.peer) await this.#port.users!.leave(ticket);
         current.held = false;
         if (!current.launch) delete current.verified;
         // A pending return keeps exclusive ownership of the pair on disk.
@@ -248,13 +319,30 @@ export class DirectRuns {
     }
     return held(this.#port.db) ? 30000 : undefined;
   }
-  async fetch(request: Request, port: CommandPort, ready: () => boolean, arm: () => Promise<void>) {
+  async fetch(
+    request: Request,
+    port: CommandPort,
+    managed: () => { available: boolean } | undefined,
+    arm: () => Promise<void>,
+  ) {
     const m = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get("authorization") ?? "");
-    check(m && request.headers.get("X-Compute-Target") === this.#target);
+    check(m);
     const ticket = z.uuid().parse(request.headers.get("X-Compute-Lease"));
     const link = this.#link(proof(m[1]));
-    this.#allowed(link);
+    check(request.headers.get("X-Compute-Target") === link.target);
+    const grant = this.#grant(link);
+    const { machines } = this.#port;
+    const registration = request.headers.get("X-Compute-Registration");
+    if (registration !== null) {
+      check(this.#fleet(link));
+      const peer = machines?.active().find((h) => digest(h.registration) === registration);
+      check(peer);
+      link.peer = { id: peer.registration.id, identity: registration };
+    }
+    const ready = () => (link.peer ? !!machines?.online(link.peer.id) : !!managed()?.available);
     if (request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      this.#allowed(link);
+      check(!link.peer || machines?.directories(link.peer.id));
       const lease = this.#saved(ticket, link);
       check(lease?.granted && !lease.closed && (!lease.launch || lease.returning));
       await arm();
@@ -294,8 +382,35 @@ export class DirectRuns {
     const a = action.parse(
       JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body.subarray(0, n))),
     );
+    if (a.kind === "inventory") {
+      check(!link.peer);
+      this.#grant(link);
+      const computers =
+        this.#fleet(link) && machines
+          ? machines.active().map(({ registration: info, online }) => ({
+              id: info.id,
+              identity: digest(info),
+              os: info.os,
+              arch: info.arch,
+              tools: info.tools,
+              hardware: info.hardware,
+              available: online,
+              directories: machines.directories(info.id),
+              maxRuntimeMs: grant.policy.maxSeconds * 1000,
+            }))
+          : [];
+      // The installed managed target stays pinned to the approved assignment.
+      // A replacement must never silently inherit this key.
+      const sprite = link.target === this.#target && managed();
+      return Response.json(
+        { computers, managed: sprite ? { available: sprite.available } : null },
+        {
+          headers: { "Cache-Control": "no-store" },
+        },
+      );
+    }
+    this.#allowed(link);
     if (a.kind === "inspect") {
-      this.#allowed(link);
       return Response.json({ available: ready() }, { headers: { "Cache-Control": "no-store" } });
     }
     const data = await this.#exclusive(ticket, async () => {
@@ -328,24 +443,38 @@ export class DirectRuns {
       );
       check(lease.returning || ready());
       const { slot, api } = this.#port;
-      const op = await operation(pair, body, !!lease.returning);
+      const op = await operation(pair, body, !!lease.returning, !link.peer);
       check(current() && !signal.aborted);
       lease.pair = pair;
       delete lease.verified;
+      delete lease.verification;
       if (op.kind !== "verify") delete lease.handed;
       lease.held = lease.streaming = true;
       this.#save(lease);
-      await this.#port.users!.enter(ticket);
-      check(current() && !signal.aborted);
-      const bytes = exchangeDirectory(
-        api.connect(slot.machine, { verifier: folder(lease) }),
-        op.stream,
-        current,
-        signal,
-      );
+      let bytes: Bytes;
+      if (link.peer) {
+        const machines = this.#port.machines!;
+        const info = machines.active().find((h) => h.registration.id === link.peer!.id)?.registration;
+        check(info && digest(info) === link.peer.identity && machines.directories(info.id));
+        const channel = machines.channel(info.id, machineFolder(this.#port.db, info));
+        bytes = exchangeHost(channel, folder(lease), op.stream, current, signal);
+      } else {
+        check(slot && api && this.#port.users);
+        await this.#port.users.enter(ticket);
+        check(current() && !signal.aborted);
+        bytes = exchangeDirectory(
+          api.connect(slot.machine, { verifier: folder(lease) }),
+          op.stream,
+          current,
+          signal,
+        );
+      }
       yield* forward(op, bytes, (kind, root) => {
         if (kind === "handover") lease.handed = root;
-        else if (lease.handed === root) lease.verified = root;
+        else if (link.peer || lease.handed === root) {
+          lease.verified = root;
+          if (link.peer) lease.verification = { scope: op.scope, operation: op.operation };
+        }
       });
       check(current() && !signal.aborted);
       lease.streaming = false;
@@ -358,7 +487,7 @@ export class DirectRuns {
   async #action(
     ticket: string,
     link: Link,
-    a: Exclude<Action, { kind: "inspect" }>,
+    a: Exclude<Action, { kind: "inspect" | "inventory" }>,
     port: CommandPort,
     ready: () => boolean,
   ) {
@@ -366,7 +495,23 @@ export class DirectRuns {
     const grant = this.#allowed(link);
     let lease = this.#saved(ticket, link);
     if (a.kind === "reserve") {
-      check(a.monthlyLimitMicros === slot.machine.spendCents * 10000);
+      check(a.id === computer(link));
+      if (link.peer) {
+        check(
+          a.uid === undefined &&
+            a.gid === undefined &&
+            a.monthlyLimitMicros === undefined &&
+            a.maxRuntimeMs === grant.policy.maxSeconds * 1000,
+        );
+      } else {
+        check(
+          slot &&
+            a.uid === owner.uid &&
+            a.gid === owner.gid &&
+            a.maxRuntimeMs === lifetime &&
+            a.monthlyLimitMicros === slot.machine.spendCents * 10000,
+        );
+      }
       if (lease?.closed) return { reserved: false };
       if (lease?.held && lease.granted) return { reserved: true };
       if (!ready()) return { reserved: false };
@@ -382,7 +527,7 @@ export class DirectRuns {
       check(!lease.launch);
       lease.held = true;
       this.#save(lease);
-      await verifyScope(slot);
+      if (!link.peer) await verifyScope(slot!);
       this.#allowed(link);
       lease.granted = true;
       this.#save(lease);
@@ -409,7 +554,7 @@ export class DirectRuns {
     this.#save(lease);
     if (a.kind === "release") {
       check(!lease.launch || (lease.returning && prior?.receipt));
-      await this.#port.users!.leave(ticket);
+      if (!link.peer) await this.#port.users!.leave(ticket);
       lease.closed = true;
       lease.held = false;
       this.#save(lease);
@@ -431,12 +576,13 @@ export class DirectRuns {
           !lease.streaming &&
           ready() &&
           lease.pair === a.directory &&
-          (!lease.pair || (lease.verified && lease.handed === lease.verified)),
+          (!lease.pair ||
+            (lease.verified && (link.peer ? lease.verification : lease.handed === lease.verified))),
       );
       const request = parseCommand({
         kind: "exec",
         key: lease.key,
-        computer: "fly-sprite",
+        computer: computer(link),
         command: a.command,
         pty: false,
         waitMs: 0,
@@ -447,7 +593,7 @@ export class DirectRuns {
       lease.intent = intent;
       this.#save(lease);
       const r = await command(port, request, grant, local.id);
-      check(r.kind === "execution" && r.info.computer === "fly-sprite" && r.info.tree === null);
+      check(r.kind === "execution" && r.info.computer === computer(link) && r.info.tree === null);
       return { id: r.info.id };
     }
     check(prior?.approved && prior.info.id === a.id);
@@ -462,7 +608,7 @@ export class DirectRuns {
         r.info.id === a.id &&
         r.info.tree === null &&
         !r.info.pty &&
-        r.info.computer === "fly-sprite",
+        r.info.computer === computer(link),
     );
     const result = { id: a.id, output: r.output, gap: r.gap, next: r.next };
     // Drain the last log page before the controller advances to capture.

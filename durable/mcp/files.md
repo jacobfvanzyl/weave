@@ -38,7 +38,11 @@ the local Compute registration. The hosted OAuth connection grants no
 access to the caller's local filesystem or standalone registry.
 
 On a machine with an owner-installed [Compute helper](../../cloud/README.md#link-a-direct-compute-helper),
-run `compute inspect fly-sprite`. If it needs linking, run the installed
+run `compute --json list` and `compute --json inspect NAME`. The owner can
+enable the same registered Computers as `weave_computers({})` through the
+trusted link. `local` runs on the caller. Check that the selected name is
+available and has `directories: true` and the `files` permission. If the
+helper needs initial linking, run the installed
 `$HOME/.local/bin/weave-compute-link` on that machine and pass its public
 `arguments` to `weave_link_compute` through the existing personal link.
 Only accept values from your trusted installation. The helper needs no
@@ -46,7 +50,7 @@ owner pairing or Fly token. All clients using that OS account share the
 link until the owner narrows or revokes it.
 
 From the root of each checkout, review `git status` including untracked
-files, then run `compute exec fly-sprite --here -- make test`. This
+files, then run `compute exec NAME --here -- make test`. This
 includes eligible non-ignored untracked files. Run independent commands
 or different checkouts in parallel. A second writer to the same checkout
 waits. The Git index stays local. Wait for the file result even on a

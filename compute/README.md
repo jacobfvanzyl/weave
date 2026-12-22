@@ -150,11 +150,16 @@ down a permanent machine.
   allowance before use. It stops cold for the writer barrier and keeps the
   disk. Metering lag and disk storage are outside that allowance. No
   provisioning, allowance changes, destruction or administrative token.
-* For a Sprite managed by Weave use the [relay registration](../cloud/README.md#link-a-direct-compute-helper)
-  on the client. It shares the existing named machine, command history and
-  budget through the trusted link. The controller stores a private helper
-  key. The Fly credential stays with the service. Choose this registration
-  **instead of** assigning the same machine to a second controller.
+* A [Weave relay registration](../cloud/README.md#link-a-direct-compute-helper)
+  connects the controller to a managed Computer. The owner can also enable
+  discovery of their registered Mac and Linux Computers through that link.
+  Use `compute --json list` and `compute --json inspect NAME` to check
+  availability and permissions. `local` stays on the caller. A disconnected
+  Computer stays named and offline. A connector without a verifier can run
+  plain commands but refuses `--here`. All clients share the existing machine,
+  command history and budget. The controller stores a private helper key.
+  The Fly credential stays with the service. Use a single controller for
+  the assigned machine.
   Independent commands and distinct directories run concurrently. Another
   writer to a busy checkout waits in order. A queued command can be stopped
   without interrupting active work. Use separate Git worktrees for parallel

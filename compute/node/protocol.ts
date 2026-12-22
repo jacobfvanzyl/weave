@@ -18,15 +18,16 @@ const launch = z.strictObject({
   hosted: z.strictObject({ tree: name, revision: z.int().positive(), revisionId: key }).optional(),
 });
 export type Call = (request: object) => Promise<any>;
-export async function respond({ c, workspace, observe }: Embedding, raw: unknown) {
+export async function respond({ c, workspace, observe, refresh, visible }: Embedding, raw: unknown) {
   const { kind } = z.object({ kind: z.string() }).parse(raw);
+  await refresh(["list", "inspect", "exec", "resume", "stop"].includes(kind));
   switch (kind) {
     case "list":
-      return { kind: "list", computers: await Promise.all(c.list().map(observe)) };
+      return { kind: "list", computers: c.list().filter(visible).map(observe) };
     case "inspect":
       return {
         kind: "inspect",
-        computer: await observe(c.inspect(z.object({ computer: name }).parse(raw).computer)),
+        computer: observe(c.inspect(z.object({ computer: name }).parse(raw).computer)),
       };
     case "discard": {
       const { id, root } = z.object({ id: key, root: z.string().regex(/^[a-f0-9]{64}$/) }).parse(raw);
@@ -50,14 +51,17 @@ export async function respond({ c, workspace, observe }: Embedding, raw: unknown
       const r = launch.parse(raw);
       if (!!r.argv === !!r.script || (r.here !== undefined && r.hosted) || (r.continuous && !r.here))
         throw Error("Select one program and file source");
-      const d = c.inspect(r.computer);
+      const d = observe(c.inspect(r.computer));
+      const prior = c.recorded(r.key);
+      if (!prior && !d.available) throw Error("Computer offline");
       if (r.pty && !d.terminal) throw Error("Computer has no PTY");
       const program = r.argv ? { argv: r.argv, pty: r.pty } : { script: r.script!, pty: r.pty };
       if (!r.here && !r.hosted) {
         if (r.here !== undefined) throw Error("Missing directory");
         return c.exec({ key: r.key, computer: r.computer, program }, r.waitMs);
       }
-      if (!workspace || !d.permissions.includes("files")) throw Error("Computer has no directory adapter");
+      if (!workspace || (!prior && !d.permissions.includes("files")))
+        throw Error("Computer has no directory adapter");
       const work = r.hosted
         ? { kind: "hosted" as const, ...r.hosted }
         : {

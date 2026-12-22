@@ -1,4 +1,4 @@
-// A managed Computer reached through an existing command authority. The
+// A named Computer reached through an existing command authority. The
 // controller never receives the authority's upstream provider credential.
 // Its own SQLite record survives losing an acquire, launch or release reply.
 import { once } from "node:events";
@@ -30,7 +30,26 @@ export const registration = z.strictObject({
   uid: z.int().positive(),
   gid: z.int().positive(),
 });
-type Settings = z.infer<typeof registration>;
+const feature = z.string().regex(/^[a-zA-Z0-9_.+-]{1,64}$/);
+const connected = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/),
+  identity: z.string().regex(/^[a-f0-9]{64}$/),
+  os: z.enum(["linux", "macos"]),
+  arch: feature,
+  tools: z.array(feature).max(64),
+  hardware: z.array(feature).max(32),
+  maxRuntimeMs: z.int().positive(),
+  available: z.boolean(),
+  directories: z.boolean(),
+});
+const inventory = z.strictObject({
+  computers: z.array(connected).max(32),
+  managed: z.strictObject({ available: z.boolean() }).nullable(),
+});
+export type Registered = z.infer<typeof connected>;
+// Discovery can only add a registration on this authenticated endpoint.
+// The registry can never supply a URL, credential, local path or price.
+type Settings = z.infer<typeof registration> & { registered?: Registered };
 const handle = z.string().regex(/^wp-[\w-]{22}$/);
 const receipt = z.strictObject({ id: handle });
 const page = z.strictObject({
@@ -64,22 +83,35 @@ export class Relay implements Machine {
       db.exec(
         "CREATE TABLE IF NOT EXISTS relay_tickets (command TEXT PRIMARY KEY,ticket TEXT UNIQUE NOT NULL)",
       );
-    this.description = {
-      id: options.id,
-      identity: "relay:" + options.target,
-      wake: "on-demand",
-      lifetime: "managed",
-      capabilities: { os: "linux", arch: "amd64", tools: [] },
-      terminal: false,
-      directories: true,
-      price: {
-        metered: "USD",
-        runMicros: 0,
-        warmMinuteMicros: 0,
-        monthlyLimitMicros: options.monthlyLimitMicros,
-      },
-      maxRuntimeMs: options.maxRuntimeMs,
-    };
+    const peer = options.registered;
+    this.description = peer
+      ? {
+          id: peer.id,
+          identity: "registered:" + peer.identity,
+          wake: "never",
+          lifetime: "permanent",
+          capabilities: { os: peer.os, arch: peer.arch, tools: peer.tools, hardware: peer.hardware },
+          terminal: false,
+          directories: true,
+          price: { runMicros: 0, warmMinuteMicros: 0 },
+          maxRuntimeMs: peer.maxRuntimeMs,
+        }
+      : {
+          id: options.id,
+          identity: "relay:" + options.target,
+          wake: "on-demand",
+          lifetime: "managed",
+          capabilities: { os: "linux", arch: "amd64", tools: [] },
+          terminal: false,
+          directories: true,
+          price: {
+            metered: "USD",
+            runMicros: 0,
+            warmMinuteMicros: 0,
+            monthlyLimitMicros: options.monthlyLimitMicros,
+          },
+          maxRuntimeMs: options.maxRuntimeMs,
+        };
   }
   online() {
     return this.#available();
@@ -100,7 +132,11 @@ export class Relay implements Machine {
       Authorization: "Bearer " + this.#token(),
       "X-Compute-Target": this.#options.target,
       "X-Compute-Lease": ticket,
+      ...(this.#options.registered ? { "X-Compute-Registration": this.#options.registered.identity } : {}),
     };
+  }
+  async inventory() {
+    return inventory.parse(await this.#ask({ kind: "inventory" }, crypto.randomUUID(), true));
   }
   async available() {
     try {
@@ -114,16 +150,18 @@ export class Relay implements Machine {
       return false;
     }
   }
-  async #ask(input: object, ticket?: string) {
+  async #ask(input: object, ticket?: string, discovery = false) {
     const response = await fetch(this.#options.endpoint, {
       method: "POST",
       headers: { ...this.#headers(ticket), "Content-Type": "application/json" },
       redirect: "error",
       body: JSON.stringify(input),
-      signal: AbortSignal.timeout(ticket ? 6000 : 95000),
+      signal: AbortSignal.timeout(discovery ? 3000 : ticket ? 6000 : 95000),
     });
     if (!response.ok) {
       await response.body?.cancel();
+      if (discovery && (response.status === 401 || response.status === 403))
+        return { computers: [], managed: null };
       throw Error("Computer unavailable");
     }
     const r: unknown = await response.json();
@@ -136,7 +174,12 @@ export class Relay implements Machine {
       .prepare("INSERT OR IGNORE INTO relay_tickets VALUES (?,?)")
       .run(this.#key, crypto.randomUUID());
     const { id, monthlyLimitMicros, maxRuntimeMs, uid, gid } = this.#options;
-    const result = await this.#ask({ kind: "reserve", id, monthlyLimitMicros, maxRuntimeMs, uid, gid });
+    const peer = this.#options.registered;
+    const result = await this.#ask(
+      peer
+        ? { kind: "reserve", id: peer.id, maxRuntimeMs: peer.maxRuntimeMs }
+        : { kind: "reserve", id, monthlyLimitMicros, maxRuntimeMs, uid, gid },
+    );
     if (z.strictObject({ reserved: z.boolean() }).parse(result).reserved) return;
     if (insert.changes) this.#db.prepare("DELETE FROM relay_tickets WHERE command=?").run(this.#key);
     throw Error("Computer unavailable");

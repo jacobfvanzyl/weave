@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import {
   chmod,
+  copyFile,
   mkdir,
   readFile,
   readdir,
@@ -873,10 +874,14 @@ async function personalSession(t: TestContext, p: Awaited<ReturnType<typeof fixt
 }
 
 import { randomUUID, randomBytes } from "node:crypto";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { mkdirSync, realpathSync } from "node:fs";
 import { promisify } from "node:util";
 import { proof, target } from "../direct.ts";
+import { digest as registrationDigest } from "../../../compute/engine/proposal.ts";
 test(
   "direct reservation and lost launch reply survive restart, release is idempotent and scoped",
   withCli,
@@ -952,6 +957,257 @@ const relayOptions = {
   skip:
     withCli.skip || !process.env.COMPUTE_BINARY || !process.env.PANDOFS_ATTACH || !process.env.DIRECT_MODULE,
 };
+test(
+  "one authorized fleet discovers a registered Computer and syncs directly without a hosted tree",
+  { ...relayOptions, timeout: 150000 },
+  async (t) => {
+    const installation = await fixture(t, true, false, true);
+    const { p, f } = installation;
+    const { call, json, grant } = await personalSession(t, p);
+    await p.operator("compute/authorize", f.grant);
+    const home = join(f.disk, "controller");
+    const src = join(f.disk, "client");
+    for (const dir of [home, src]) await mkdir(dir, { mode: 0o700 });
+    await writeFile(
+      join(home, "config.json"),
+      JSON.stringify({
+        computers: [{ kind: "local", id: "local" }],
+        workspace: {
+          module: process.env.DIRECT_MODULE,
+          options: {
+            binary: process.env.PANDOFS_ATTACH,
+            trustedLocal: true,
+          },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const env = { PATH: process.env.PATH, HOME: home, COMPUTE_HOME: home };
+    const { arguments: link } = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          join(import.meta.dirname, "../../scripts/weave-compute-link.mjs"),
+          "install",
+          p.origin,
+          target(f.grant),
+        ],
+        { env, encoding: "utf8" },
+      ),
+    );
+    await p.operator("compute/install-helper", link);
+    await call("weave_link_compute", link);
+    const binary = process.env.COMPUTE_BINARY!;
+    const controller = spawn(binary, ["serve"], { cwd: src, env, stdio: "ignore" });
+    const stopped = once(controller, "exit");
+    t.after(async () => {
+      if (controller.exitCode === null && !controller.signalCode) controller.kill();
+      await stopped;
+    });
+    for (let i = 0; !existsSync(join(home, "controller")) && i < 200; i++) await delay(25);
+    assert.ok(existsSync(join(home, "controller")));
+    const local = new Client({ name: "independent-fleet-client", version: "1" });
+    await local.connect(
+      new StdioClientTransport({
+        command: binary,
+        args: ["mcp", "--here"],
+        cwd: src,
+        env: { ...env, PATH: process.env.PATH! },
+      }),
+    );
+    t.after(() => local.close());
+    const cli = async (...args: string[]) => {
+      const result = await promisify(execFile)(process.env.COMPUTE_BINARY!, ["--json", ...args], {
+        cwd: src,
+        env,
+        timeout: 45000,
+      }).catch((e) => {
+        if (e.code !== 7 && e.code !== 75) throw e;
+        return e;
+      });
+      return JSON.parse(result.stdout);
+    };
+    const list = async () => (await cli("list")).computers.map((r: { id: string }) => r.id).sort();
+    const desk = await outbound(t, installation, "desk");
+    const { registration } = desk;
+    await desk.manage({ kind: "register", registration });
+    // An older helper must not gain access just because the owner upgraded.
+    assert.deepEqual(await list(), ["fly-sprite", "local"]);
+    const enable = (enabled: boolean) => p.operator("compute/authorize-fleet", { ...link, enabled });
+    await assert.rejects(
+      p.operator("compute/authorize-fleet", { ...link, target: "0".repeat(64), enabled: true }),
+    );
+    assert.deepEqual(await p.operator("compute/check-fleet", link), { ...link, enabled: false });
+    assert.deepEqual(await enable(true), { ...link, enabled: true });
+    const inventory = await call("weave_computers");
+    assert.ok(Array.isArray(inventory?.computers));
+    assert.deepEqual(await list(), [...inventory.computers.map((r) => r.id), "local"].sort());
+    assert.equal((await cli("inspect", "desk")).computer.available, false);
+    await assert.rejects(cli("exec", "desk", "--", "false"), /offline/);
+    // No verifier next to this copy. A command can still run, but a
+    // checkout must never be treated as a request for scratch.
+    const legacyPath = join(home, "basic-connector");
+    await copyFile(process.env.WEAVE_TEST_TREE_CLI!, legacyPath);
+    const basic = desk.start(legacyPath);
+    const connected = await desk.ready();
+    const basicInfo = (await cli("inspect", "desk")).computer;
+    assert.ok(basicInfo.available && !basicInfo.directories && !basicInfo.permissions.includes("files"));
+    await assert.rejects(cli("exec", "desk", "--here", "--", "false"), /directory adapter/);
+    assert.equal((await cli("exec", "desk", "--", "true")).info.exitCode, 0);
+    const closed = once(basic, "exit");
+    basic.kill();
+    await closed;
+    desk.start();
+    await desk.ready(connected.lastConnected!);
+    const d = (await cli("inspect", "desk")).computer;
+    const mcpList = await local.callTool({ name: "compute_list", arguments: {} });
+    assert.equal(mcpList.isError, undefined);
+    const offered = (await cli("list")).computers;
+    const caller = offered.find((c: { id: string }) => c.id === "local");
+    assert.ok(caller.permissions.includes("terminal"));
+    caller.permissions = caller.permissions.filter((p: string) => !["terminal", "control"].includes(p));
+    assert.deepEqual(mcpList.structuredContent, { kind: "list", computers: offered });
+    assert.equal(d.lifetime, "permanent");
+    assert.equal(d.capabilities.os, registration.os);
+    assert.equal(d.capabilities.arch, registration.arch);
+    assert.ok(d.available && d.directories && d.permissions.includes("files"), JSON.stringify(d));
+    const plain = await cli("exec", "desk", "--", "uname", "-sm");
+    assert.equal(plain.info.exitCode, 0, JSON.stringify(plain));
+    assert.equal(plain.files, undefined);
+    const content = randomBytes(2100000);
+    await writeFile(join(src, "large"), content);
+    await writeFile(join(src, ".env"), "excluded");
+    await writeFile(join(src, "input"), "original");
+    const run = () =>
+      cli(
+        "exec",
+        "desk",
+        "--here",
+        "--key",
+        "with-files",
+        "--script",
+        'test ! -e .env && test "$(cat input)" = original && cp large result && echo one >> count && echo changed > input && exit 7',
+      );
+    const result = await run();
+    assert.equal(result.info.exitCode, 7, JSON.stringify(result));
+    assert.equal(result.files.state, "applied");
+    assert.equal((await run()).info.id, result.info.id);
+    assert.deepEqual(await readFile(join(src, "result")), content);
+    assert.equal(await readFile(join(src, "input"), "utf8"), "changed\n");
+    assert.equal(await readFile(join(src, "count"), "utf8"), "one\n");
+    assert.equal(await readFile(join(src, ".env"), "utf8"), "excluded");
+    const same = await cli("exec", "desk", "--here", "--", "test", "-e", "result");
+    assert.equal(same.info.exitCode, 0, JSON.stringify(same));
+    assert.equal(same.files.state, "unchanged");
+    assert.equal(same.files.transferred, 0);
+    const conflict = await local.callTool({
+      name: "compute_exec",
+      arguments: {
+        key: "conflict",
+        computer: "desk",
+        here: true,
+        script: "echo ran >> times; sleep 2; echo remote > input",
+      },
+    });
+    assert.ok(!conflict.isError, JSON.stringify(conflict));
+    const {
+      info: { id },
+    } = conflict.structuredContent as { info: { id: string } };
+    for (let i = 0; i < 30; i++) {
+      if ((await cli("status", id)).info.state === "running") break;
+      await delay(75);
+    }
+    await writeFile(join(src, "input"), "concurrent");
+    const retained = await cli("follow", id);
+    assert.equal(retained.files.state, "conflict", JSON.stringify(retained));
+    assert.equal(await readFile(join(src, "input"), "utf8"), "concurrent");
+    controller.kill("SIGTERM");
+    await stopped;
+    await p.restart();
+    await desk.ready();
+    // Status, not list, is the first call on the restarted controller.
+    const variant = (await cli("status", id)).files.variants[0];
+    assert.equal(variant.path, "input");
+    assert.equal((await cli("resume", id, "--remote", variant.id)).files.state, "applied");
+    assert.equal(await readFile(join(src, "input"), "utf8"), "remote\n");
+    assert.equal(await readFile(join(src, "times"), "utf8"), "ran\n");
+    const history = await call("weave_commands");
+    assert.ok(Array.isArray(history?.commands) && history.commands.length === 5);
+    assert.ok(history.commands.every((r) => r.computer === "desk" && r.tree === null));
+    assert.equal(f.launches, 0);
+    assert.deepEqual(await enable(false), { ...link, enabled: false });
+    assert.deepEqual(await list(), ["fly-sprite", "local"]);
+    await assert.rejects(cli("exec", "desk", "--", "false"));
+    await enable(true);
+    await desk.manage({ kind: "unregister", id: registration.id, publicKey: registration.publicKey });
+    assert.deepEqual(await list(), ["fly-sprite", "local"]);
+    await json("compute", "unlink", grant.id, "--json");
+    assert.equal((await cli("inspect", "fly-sprite")).computer.available, false);
+    assert.deepEqual(await list(), ["local"]);
+    await assert.rejects(enable(true));
+    assert.deepEqual(await p.operator("compute/check-fleet", link), { ...link, enabled: false });
+  },
+);
+test(
+  "direct authority is per helper, exact machine and lease even under a single personal link",
+  withCli,
+  async (t) => {
+    const installation = await fixture(t, true, false, true);
+    const { p, f } = installation;
+    const { call, grant } = await personalSession(t, p);
+    await p.operator("compute/authorize", f.grant);
+    const host = await outbound(t, installation, "builder");
+    const { registration } = host;
+    await host.manage({ kind: "register", registration });
+    const identity = registrationDigest(registration);
+    const install = async () => {
+      const secret = randomBytes(32).toString("hex");
+      const link = { request: proof(secret), target: target(f.grant) };
+      await p.operator("compute/install-helper", link);
+      await call("weave_link_compute", link);
+      const send = async (lease: string, input: object, code: number, target?: string) => {
+        const r = await fetch(p.origin + "/compute/direct", {
+          method: "POST",
+          headers: {
+            "X-Compute-Lease": lease,
+            "Content-Type": "application/json",
+            "X-Compute-Target": link.target,
+            Authorization: "Bearer " + secret,
+            ...(target ? { "X-Compute-Registration": target } : {}),
+          },
+          body: JSON.stringify(input),
+        });
+        assert.equal(r.status, code);
+        return code === 200 ? await r.json() : null;
+      };
+      return { link, send };
+    };
+    const { link, send } = await install();
+    const other = await install();
+    const ticket = randomUUID();
+    const reserve = { kind: "reserve", id: registration.id, maxRuntimeMs: grant.policy.maxSeconds * 1000 };
+    await send(ticket, reserve, 403, identity);
+    await p.operator("compute/authorize-fleet", { ...link, enabled: true });
+    await other.send(ticket, reserve, 403, identity);
+    await send(ticket, reserve, 403, "1".repeat(64));
+    await send(ticket, { ...reserve, id: "fly-sprite" }, 403, identity);
+    await send(ticket, { ...reserve, directory: "/tmp" }, 403, identity);
+    assert.deepEqual(await send(ticket, reserve, 200, identity), { reserved: false });
+    host.start();
+    await host.ready();
+    assert.deepEqual(await send(ticket, reserve, 200, identity), { reserved: true });
+    const launch = { kind: "start", command: "exit 91", launch: randomUUID() };
+    await send(ticket, launch, 403);
+    await send(ticket, { ...launch, directory: "1".repeat(64) }, 403, identity);
+    await p.operator("compute/authorize-fleet", { ...link, enabled: false });
+    await send(ticket, launch, 403, identity);
+    await p.operator("compute/authorize-fleet", { ...link, enabled: true });
+    await send(ticket, { kind: "release" }, 200, identity);
+    await send(ticket, launch, 403, identity);
+    assert.deepEqual((await call("weave_commands"))?.commands, []);
+    assert.equal(f.launches, 0);
+  },
+);
 test(
   "direct relay through a personal link returns exit 7 and the original files once",
   relayOptions,
@@ -2500,6 +2756,8 @@ test("a fresh client can choose a route without a specific Computer or a running
     assert.match(text, /cost limits/);
     assert.match(text, /compute --json list.*compute --json inspect NAME/);
     assert.match(text, /directories=true/);
+    assert.match(text, /remote names match weave_computers/);
+    assert.match(text, /local target always runs on the caller/);
     assert.match(text, /untracked files/);
     assert.match(text, /compute exec NAME --here -- PROGRAM/);
     assert.match(text, /parallel.*second writer/);

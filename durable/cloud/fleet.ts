@@ -83,6 +83,7 @@ function open(
     db,
     grants,
     api: service,
+    machines,
     users,
     key: (caller, key) => pool.commandKey(caller, key),
     available: valid,
@@ -97,7 +98,7 @@ function open(
     users,
     (key) => direct.directory(key),
   );
-  const hosts = permanent(db, tree, storeFor, pool, machines);
+  const hosts = permanent(db, tree, storeFor, pool, machines, direct);
   const jobs = processes(
     pool,
     slot.machine.reusable ? launchHead(tree, copies) : copies,
@@ -127,7 +128,14 @@ function unassigned(
   initialize(db);
   const pool = new ComputerPool({ db, externalClock: true, computers: [] });
   const copies = storeFor(scope.id);
-  const hosts = permanent(db, scope.id, storeFor, pool, machines);
+  const direct = new DirectRuns({
+    db,
+    grants,
+    machines,
+    available: () => false,
+    key: (caller, key) => pool.commandKey(caller, key),
+  });
+  const hosts = permanent(db, scope.id, storeFor, pool, machines, direct);
   const { processes } = linux(scope.id, scope.name, "fly-sprite");
   const jobs = processes(
     pool,
@@ -142,7 +150,7 @@ function unassigned(
     (id) => label(storage, id),
   );
   hosts.refresh();
-  return { db, pool, jobs, hosts };
+  return { db, pool, jobs, hosts, direct };
 }
 type Fleet = Machine | ReturnType<typeof unassigned>;
 function occupied(current: Fleet) {
@@ -329,17 +337,12 @@ export class ComputerFleet {
     return state.direct.link(who, request, target);
   }
   async direct(request: Request) {
-    const state = await this.manager();
+    const state = await this.service();
     if (!state || this.changing === "assignment") throw Error("Computer unavailable");
     return state.direct.fetch(
       request,
       this,
-      () =>
-        this.changing !== "assignment" &&
-        !this.preserving &&
-        state.valid() &&
-        !state.sprite.lost() &&
-        !state.sprite.cleanup()?.blocked(),
+      () => this.managed(state),
       () => this.arm(180000),
     );
   }
@@ -496,7 +499,11 @@ export class ComputerFleet {
   }
   async owner(method: string, data: unknown) {
     if (method === "compute/authorize") await this.install(data);
-    else if (method === "compute/install-helper" || method === "compute/check-helper") {
+    else if (method === "compute/authorize-fleet" || method === "compute/check-fleet") {
+      const state = await this.service();
+      if (!state || this.changing === "assignment") throw Error("Computer unavailable");
+      return state.direct.authorizeFleet(data, method === "compute/authorize-fleet");
+    } else if (method === "compute/install-helper" || method === "compute/check-helper") {
       const state = await this.manager();
       if (!state || this.changing === "assignment") throw Error("Computer unavailable");
       return state.direct.install(data, method === "compute/install-helper");
@@ -627,27 +634,33 @@ export class ComputerFleet {
   registered(id: string) {
     return id === "fly-sprite" || this.machines?.list().some((r) => r.registration.id === id && !r.revoked);
   }
+  private managed(state?: Fleet) {
+    if (!state || !("slot" in state) || !state.slot.machine.reusable || state.retired) return;
+    return {
+      id: "fly-sprite",
+      os: "linux",
+      arch: "amd64",
+      managed: true,
+      available:
+        this.changing !== "assignment" &&
+        !this.preserving &&
+        state.valid() &&
+        !state.sprite.lost() &&
+        !state.sprite.cleanup()?.blocked(),
+      limitCents: state.slot.machine.spendCents,
+    };
+  }
   async inventory() {
-    const state = await this.service();
-    const computers = (this.machines?.list() ?? [])
-      .filter((r) => !r.revoked)
-      .map(({ registration: { id, os, arch }, online }) => ({
-        id,
-        os,
-        arch,
-        managed: false,
-        available: online,
-        limitCents: null as number | null,
-      }));
-    if (state && "slot" in state && state.slot.machine.reusable && !state.retired)
-      computers.push({
-        id: "fly-sprite",
-        os: "linux",
-        arch: "amd64",
-        managed: true,
-        available: state.valid() && !state.sprite.lost() && !state.sprite.cleanup()?.blocked(),
-        limitCents: state.slot.machine.spendCents,
-      });
+    const managed = this.managed(await this.service());
+    const computers = (this.machines?.active() ?? []).map(({ registration: { id, os, arch }, online }) => ({
+      id,
+      os,
+      arch,
+      managed: false,
+      available: online,
+      limitCents: null as number | null,
+    }));
+    if (managed) computers.push(managed);
     return computers;
   }
 
@@ -771,7 +784,7 @@ export class ComputerFleet {
     await this.storage.setAlarm(Date.now() + 30000);
     await jobs.tick();
     await current.pool.sweep();
-    const retry = sprite?.slot.machine.reusable && (await sprite.direct.park());
+    const retry = await current.direct.park();
     const active = jobs.store.active(Date.now()).map((id) => jobs.store.read(id).info);
     if (
       !this.pending &&

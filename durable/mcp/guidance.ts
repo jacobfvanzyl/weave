@@ -15,7 +15,8 @@ export const placement =
 
 export const directCheckout =
   "For a local checkout, prefer direct sync. Use `compute --json list` and `compute --json inspect NAME` locally. " +
-  "Check capabilities and lifetime. Require directories=true and file access. " +
+  "On a fleet-enabled helper, remote names match weave_computers. The local target always runs on the caller. " +
+  "Check availability, capabilities and lifetime. Require directories=true and file access. " +
   "Review uploads including untracked files. Keep secrets local. " +
   "Run `compute exec NAME --here -- PROGRAM [ARGS...]` at the checkout root to sync both ways without creating a hosted tree.";
 

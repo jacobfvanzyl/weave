@@ -1,13 +1,7 @@
 // The same Host receipts and execution semantics over either the local
 // private connector or an authenticated outbound Computer connection.
 import { Buffer } from "node:buffer";
-import {
-  SpawnRefused,
-  type Exit,
-  type Output,
-  type ProcessHandle,
-  type Size,
-} from "../contract/index.ts";
+import { SpawnRefused, type Exit, type Output, type ProcessHandle, type Size } from "../contract/index.ts";
 import { LeasedProvider, type ComputerOptions } from "./leased.ts";
 import type { Bootstrap } from "./bootstrap.ts";
 import { checkSize } from "./placement.ts";
@@ -110,6 +104,11 @@ export abstract class MachineProvider extends LeasedProvider {
   protected async cleanup() {
     await this.disconnect();
   }
+  // A deployment may supply a verified, machine-local attachment.
+  // Use a distinct action so an older connector cannot launch in scratch.
+  protected attachment(_entry: Reservation): object | undefined {
+    return undefined;
+  }
   protected async dispatch(entry: Reservation, current?: () => boolean) {
     const { directory, program } = entry.request;
     const run = entry.run!;
@@ -146,10 +145,20 @@ export abstract class MachineProvider extends LeasedProvider {
     }
     const access = this.#git;
     const git = access && { reference: access.reference, repository: access.repository };
+    let direct: object | undefined;
+    let refused = false;
+    try {
+      direct = this.attachment(entry);
+    } catch {
+      // No message was sent. A stale lease or connector with no verifier
+      // is a definite refusal, never permission to run in scratch.
+      refused = true;
+    }
     const result =
-      (access && !access.active()) || (current && !current())
+      refused || (access && !access.active()) || (current && !current())
         ? { refused: true }
-        : await link.call<{ refused: true } | null>("spawn", run.handle.id, {
+        : await link.call<{ refused: true } | null>(direct ? "spawnDirect" : "spawn", run.handle.id, {
+            ...(direct && { direct }),
             start: {
               directory,
               program,
@@ -161,8 +170,7 @@ export abstract class MachineProvider extends LeasedProvider {
             },
           });
     if (result?.refused) {
-      if ("reserve" in this.replica && run.reservation && !peer)
-        await this.replica.refused(run.reservation);
+      if ("reserve" in this.replica && run.reservation && !peer) await this.replica.refused(run.reservation);
       delete entry.run;
       this.store.save(entry);
       throw new SpawnRefused("Working directory unavailable or replica busy");

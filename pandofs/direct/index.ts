@@ -64,13 +64,13 @@ export class Direct implements Workspace {
   get supportsAssignedVerifier() {
     return this.#options.assignedVerifier === true;
   }
-  register(id: string, channel: Channel, ownership?: { uid: number; gid: number }) {
+  register(id: string, channel: Channel, ownership?: { uid: number; gid: number }, continuous = !ownership) {
     check(!this.#machines.has(id));
     this.#machines.set(id, {
       open: (pair, scope, current, key) =>
         client((ref, body, allowed) => channel(ref, body, allowed, key), pair, current),
       ownership,
-      continuous: !ownership,
+      continuous,
     });
   }
   #machine(computer: string) {

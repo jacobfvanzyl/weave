@@ -1,5 +1,6 @@
 //! Opt-in Computer transport. This is a separate listener-free role of the Host.
 //! It never reads the Host join, owner pairing, personal files or vendor keys.
+mod direct;
 mod replica;
 
 use std::collections::BTreeMap;
@@ -102,7 +103,7 @@ fn profile(id: String, origin: String, key: &DeviceKey) -> Result<Registration> 
             && id
                 .bytes()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-            && !matches!(id.as_str(), "sprite" | "fly-sprite"),
+            && !matches!(id.as_str(), "sprite" | "fly-sprite" | "local"),
         "choose a unique lowercase Computer ID"
     );
     let point = key.jwk();
@@ -268,6 +269,7 @@ struct Computer {
     service: Option<Service>,
     helper: Option<replica::Session>,
     sealed: Option<String>,
+    transfers: direct::Transfers,
 }
 
 impl Computer {
@@ -321,13 +323,34 @@ impl Computer {
         let Frame {
             serial: _,
             folder,
-            request,
+            mut request,
         } = frame;
         self.open(&folder)?;
         let service = self.service.as_mut().context("no Computer")?;
         let writers = service.writers()?;
         let local = folder.starts_with("weave-local-");
+        let mut checkout = None;
         match request["action"].as_str() {
+            Some("direct" | "abortDirect") => {
+                ensure!(local, "wrong transfer channel");
+                return self
+                    .transfers
+                    .exchange(&self.dir, &request, writers.as_ref())
+                    .await;
+            }
+            Some("spawnDirect") => {
+                ensure!(local && request["start"]["directory"] == "", "wrong launch");
+                let result = self
+                    .transfers
+                    .verify(&self.dir, request["direct"].take(), writers.as_ref())
+                    .await;
+                let Ok((name, path)) = result else {
+                    return Ok(json!({"refused":true}));
+                };
+                request["action"] = json!("spawn");
+                request["start"]["directory"] = json!(name);
+                checkout = Some(path);
+            }
             Some("replica") => {
                 ensure!(!local, "machine storage cannot be synchronized");
                 let packet = &request["packet"];
@@ -405,7 +428,7 @@ impl Computer {
             }
             _ => {}
         }
-        service.request(1, req).await
+        service.request_at(1, req, checkout).await
     }
 
     async fn serve(&mut self, info: &Registration, key: &DeviceKey) -> Result<()> {
@@ -415,7 +438,7 @@ impl Computer {
             .duration_since(UNIX_EPOCH)?
             .as_secs()
             .to_string();
-        let msg = format!(
+        let mut msg = format!(
             "weave-computer-v1\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             info.origin,
             info.id,
@@ -426,6 +449,10 @@ impl Computer {
             info.tools.join(","),
             info.hardware.join(",")
         );
+        if direct::verifier().is_ok() {
+            msg.push_str("\ndirect-v1");
+            request.headers_mut().insert("x-weave-direct", "1".parse()?);
+        }
         let signature = key.sign(&msg).map_err(anyhow::Error::msg)?;
         for (k, v) in [
             ("x-weave-id", &info.id),
@@ -450,6 +477,7 @@ impl Computer {
         loop {
             tokio::select! {
                 _=interval.tick()=>{
+                    self.transfers.expire();
                     ensure!(!pending,"Computer heartbeat timed out");
                     tx.send(Message::Text("weave-ping".into())).await?;
                     pending=true;
@@ -490,12 +518,14 @@ pub async fn serve(dir: &Path) -> Result<()> {
         service: None,
         helper: None,
         sealed: None,
+        transfers: direct::Transfers::default(),
     };
     let mut backoff = 1;
     loop {
         let started = std::time::Instant::now();
         let _ = computer.serve(&info, &key).await;
         computer.helper = None;
+        computer.transfers = direct::Transfers::default();
         computer.sealed = None;
         if let Some(s) = &mut computer.service {
             s.verified = None;
@@ -539,6 +569,7 @@ mod tests {
             service: None,
             helper: None,
             sealed: None,
+            transfers: direct::Transfers::default(),
         };
         assert!(c.open("../another").is_err());
         assert!(c.open("weave-work-../../other").is_err());
@@ -564,6 +595,7 @@ mod tests {
             "with/slash",
             "fly-sprite",
             "sprite",
+            "local",
             "Mixed",
             "untrusted\nmore",
         ] {

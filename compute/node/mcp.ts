@@ -64,7 +64,7 @@ export async function mcp(call: Call, directory: string | undefined, control: bo
   }
   tool(
     "list",
-    "List configured Computers and cost constraints without waking them.",
+    "List configured and authorized remote Computers and cost constraints without waking them. The local target runs on the caller. Check available, directories and permissions before using here.",
     z.strictObject({}),
     async () => ({ kind: "list", computers: (await call({ kind: "list" })).computers.map(restrict) }),
     true,

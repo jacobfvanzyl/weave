@@ -14,12 +14,18 @@ const limit = 16 << 20;
 type Operation = {
   pair: string;
   kind: string;
+  scope: string;
   operation: string;
   expectedRoot?: string;
   base: string | null;
   stream: Bytes;
 };
-export async function operation(pair: string, body: Bytes, returning: boolean): Promise<Operation> {
+export async function operation(
+  pair: string,
+  body: Bytes,
+  returning: boolean,
+  assigned = true,
+): Promise<Operation> {
   const it = body[Symbol.asyncIterator]();
   const chunks: Buffer[] = [];
   let n = 0;
@@ -74,7 +80,12 @@ export async function operation(pair: string, body: Bytes, returning: boolean): 
       requireDirect(Array.isArray(paths) && paths.every((s: unknown) => typeof s === "string" && safe(s)));
   if (kind === "handover")
     requireDirect(
-      !returning && req.uid === owner.uid && req.gid === owner.gid && base && expectedRoot === base,
+      assigned &&
+        !returning &&
+        req.uid === owner.uid &&
+        req.gid === owner.gid &&
+        base &&
+        expectedRoot === base,
     );
   else requireDirect(req.uid === undefined && req.gid === undefined);
   if (kind !== "receive") requireDirect((await it.next()).done);
@@ -84,7 +95,7 @@ export async function operation(pair: string, body: Bytes, returning: boolean): 
     yield Buffer.from(JSON.stringify(req) + "\n");
     if (kind === "receive") yield* { [Symbol.asyncIterator]: () => it };
   }
-  return { kind, operation, pair, base, expectedRoot, stream: data() };
+  return { kind, scope, operation, pair, base, expectedRoot, stream: data() };
 }
 export async function* forward(op: Operation, bytes: Bytes, receipt: (kind: string, root: string) => void) {
   if (op.kind !== "verify" && op.kind !== "handover") return yield* bytes;
