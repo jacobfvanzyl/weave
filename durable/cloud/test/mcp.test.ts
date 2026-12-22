@@ -1275,9 +1275,20 @@ test(
     const body = randomBytes(1200000);
     await writeFile(join(src, "file"), body);
     let handed = false;
+    let interrupted: { ref: string; data: Buffer } | undefined;
+    let recovered = false;
     f.verifyDirectory = (ref, data) => {
       const n = data.indexOf(10);
       const q = JSON.parse(data.subarray(0, n).toString());
+      if (!interrupted) {
+        assert.equal(q.kind, "offer");
+        interrupted = { ref, data };
+        return null;
+      }
+      if (!recovered) {
+        assert.deepEqual({ ref, data }, interrupted);
+        recovered = true;
+      }
       const dir = join(f.disk, "compute-" + ref, "work");
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       assert.equal(q.side, "right");
@@ -1326,6 +1337,7 @@ test(
     const launch = () => cli("exec", "fly-sprite", "--here", "--key", "relay-command", "--script", command);
     const r = await launch();
     assert.equal(r.info.exitCode, 7, JSON.stringify([r, f.events, f.bad]));
+    assert.ok(recovered);
     assert.equal(r.files.state, "applied");
     assert.equal(r.info.revision, null);
     assert.equal((await launch()).info.id, r.info.id);

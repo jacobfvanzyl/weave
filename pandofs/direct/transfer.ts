@@ -11,8 +11,9 @@ import type {
   TransferProposal,
 } from "@pandofs/contracts/attachment";
 import type { PendingStore } from "@pandofs/contracts/pending";
+import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual as equal } from "node:util";
-import { allowed, check, guarded, id, type Guard, type Peer } from "./helper.ts";
+import { allowed, check, guarded, id, InterruptedOffer, type Guard, type Peer } from "./helper.ts";
 import { policy, safe } from "./selection.ts";
 
 export type Plan = {
@@ -277,6 +278,25 @@ async function secure(c: Connection, l: Leg, send: () => Target) {
   l.done = true;
 }
 
+async function plan(c: Connection, l: Leg, s: Target): Promise<Plan> {
+  const v = await s.peer.run({
+    ...endpoint(c, l.operation, l.from, l.base, s),
+    paths: s.paths,
+    kind: "plan",
+    negotiate: true,
+  });
+  check(v.state === "ready" && id(v.root) && v.deletes && v.changed, "No approved transfer");
+  const decision = {
+    root: v.root,
+    deletes: v.deletes,
+    changed: v.changed,
+    proposal: v.proposal,
+    bases: v.suggestedBases ?? [],
+  };
+  approve(c, decision);
+  return decision;
+}
+
 export async function transfer(c: Connection, l: Leg): Promise<string> {
   allowed(c.current);
   let choices: Choices | undefined;
@@ -295,23 +315,7 @@ export async function transfer(c: Connection, l: Leg): Promise<string> {
   const receiving = l.from === "left" ? c.destination : c.source;
   const side = l.from === "left" ? "right" : "left";
   if (!l.plan) {
-    const s = sending();
-    const v = await s.peer.run({
-      ...endpoint(c, l.operation, l.from, l.base, s),
-      paths: s.paths,
-      kind: "plan",
-      negotiate: true,
-    });
-    check(v.state === "ready" && id(v.root) && v.deletes && v.changed, "No approved transfer");
-    const decision = {
-      root: v.root,
-      deletes: v.deletes,
-      changed: v.changed,
-      proposal: v.proposal,
-      bases: v.suggestedBases ?? [],
-    };
-    approve(c, decision);
-    l.plan = decision;
+    l.plan = await plan(c, l, sending());
     c.save();
   }
   const p = l.plan;
@@ -352,7 +356,18 @@ export async function transfer(c: Connection, l: Leg): Promise<string> {
       if (p.proposal) {
         const offer = { ...dest, ...pins, kind: "offer" as const, proposal: p.proposal, bases: p.bases };
         if (Buffer.byteLength(JSON.stringify(offer)) < 15 << 20) {
-          const v = await r.peer.run(offer);
+          let v: AttachmentResult;
+          try {
+            v = await r.peer.run(offer);
+          } catch (error) {
+            // A cold peer can disconnect during negotiation. Only a read-only
+            // offer with no response is repeatable, before sending file bytes.
+            if (!(error instanceof InterruptedOffer) || l.from !== "left" || l.sending) throw error;
+            await delay(400);
+            allowed(c.current);
+            check(equal(p, await plan(c, l, sending())), "Checkout changed during negotiation");
+            v = await r.peer.run(offer);
+          }
           check(
             v.state === "offered" && v.root === p.root && v.offer?.digest === p.proposal.digest,
             "Refused transfer",

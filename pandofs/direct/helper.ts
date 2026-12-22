@@ -11,6 +11,9 @@ import type { AttachmentRequest as Request, AttachmentResult as Result } from "@
 
 export type Bytes = AsyncIterable<Uint8Array>;
 export type Guard = () => boolean;
+// The remote stream broke before returning any part of a negotiation.
+// A malformed response or a refused transfer is a different outcome.
+export class InterruptedOffer extends Error {}
 export interface Peer {
   run(request: Request, body?: Bytes): Promise<Result>;
   send(request: Request): Bytes;

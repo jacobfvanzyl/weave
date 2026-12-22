@@ -73,7 +73,10 @@ The adapter doesn't authenticate or filter the content of your source code.
   synchronization. Review any private ignore rules before use.
 * Before launch the controller verifies the exact snapshot at both ends.
   Each new request checks the checkout identity, selection and permission.
-  The Rust verifiers negotiate reusable content and sparse changes. They
+  If the peer disconnects before replying to the initial offer, the
+  controller rechecks permissions, selection and the exact plan before
+  repeating the offer once. This never reruns a command or repeats a write.
+  The Rust verifiers negotiate reusable content and sparse changes and
   can fall back to a full transfer. They persist operation IDs, explicit
   deletes, receipts and acknowledgements. The receiving verifier can
   refuse an interrupted operation before a new plan replaces it.

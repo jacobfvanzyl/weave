@@ -52,6 +52,56 @@ function setup(t: { after: (fn: () => void) => void }) {
   }
   return { root, path, home, db, create, run, write, read, git };
 }
+
+for (const fault of ["offline", "edited", "ignored", "revoked", "partial", "malformed", "refused", "receive"]) {
+  test("interrupted direct negotiation stays bounded and fails closed when " + fault, async (t) => {
+    const { create, path, git, write } = setup(t);
+    git("init", "-b", "test");
+    write("input", "original");
+    const c = create();
+    const seen: string[] = [];
+    let active = true;
+    c.register("remote", async function* (_, data) {
+      const head = await data[Symbol.asyncIterator]().next();
+      const q = JSON.parse(Buffer.from(head.value).toString());
+      seen.push(q.kind);
+      if (q.kind === "offer") {
+        if (fault === "revoked") active = false;
+        if (fault === "edited") write("input", "new work");
+        if (fault === "ignored") write(".git/info/exclude", "input\n");
+        if (fault === "partial") yield Buffer.from("{");
+        if (fault === "malformed") return yield Buffer.from("invalid\n");
+        if (fault === "refused" || fault === "receive") {
+          const reply = {
+            version: 1,
+            operation: q.operation,
+            root: q.expectedRoot,
+            state: fault === "refused" ? "blocked" : "offered",
+            offer: { version: 2, digest: q.proposal.digest, have: 0, bases: [] },
+          };
+          yield Buffer.from(JSON.stringify(reply) + "\n");
+          return;
+        }
+      }
+      throw Error("disconnect");
+    });
+    const ref = await c.claim(path, "remote", "key", false);
+    const binding: Binding = {
+      computer: "remote",
+      identity: "peer",
+      key: "key",
+      id: "test",
+      work: { kind: "directory", reference: ref },
+    };
+    await assert.rejects(c.prepare(binding, () => active));
+    assert.deepEqual(
+      seen,
+      fault === "offline" ? ["offer", "offer"] : fault === "receive" ? ["offer", "receive"] : ["offer"],
+    );
+    await c.refused(binding);
+  });
+}
+
 test("direct Git worktree, selected dirty files, deletion, mode, reuse and conflict", async (t) => {
   const { create, write, read, git, run } = setup(t);
   git("init", "-b", "demo");

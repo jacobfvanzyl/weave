@@ -91,7 +91,7 @@ export async function fixture(
     work: "",
     run: (_work: string) => {},
     beforeTransfer: async () => {},
-    verifyDirectory: undefined as undefined | ((ref: string, data: Buffer) => Buffer),
+    verifyDirectory: undefined as undefined | ((ref: string, data: Buffer) => Buffer | null),
     cleaned: [] as string[],
     setupFault: "" as "" | "lost" | "missing" | "reject" | "disconnected" | "handshake",
     setupScripts: [] as string[],
@@ -282,6 +282,7 @@ export async function fixture(
                   }
                   assert.deepEqual(b, Buffer.from([4]));
                   const result = f.verifyDirectory!(ref, Buffer.concat(chunks));
+                  if (result === null) return server.close(1011);
                   for (let n = 0; n < result.length; n += 32768)
                     server.send(Buffer.concat([Buffer.from([1]), result.subarray(n, n + 32768)]));
                   server.send(Buffer.from([3, 0]));

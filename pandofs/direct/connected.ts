@@ -10,6 +10,7 @@ import {
   guarded,
   helper,
   id,
+  InterruptedOffer,
   packet,
   result,
   rootID,
@@ -25,9 +26,22 @@ export function client(channel: Channel, pair: string, current: Guard): Peer {
     yield packet(req);
     if (body) yield* guarded(body, current);
   }
+  async function* negotiate(req: Request) {
+    let received = false;
+    try {
+      for await (const chunk of channel(pair, data(req), current)) {
+        received = true;
+        yield chunk;
+      }
+    } catch (error) {
+      if (received || !current()) throw error;
+      throw new InterruptedOffer("Directory negotiation interrupted");
+    }
+  }
   return {
     run(req, body) {
       check(req.kind !== "send");
+      if (req.kind === "offer" && !body) return result(negotiate(req), req);
       return result(channel(pair, data(req, body), current), req);
     },
     send(req) {
