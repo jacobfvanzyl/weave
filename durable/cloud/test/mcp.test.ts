@@ -250,7 +250,7 @@ test(
     const first = await session(t, p.origin, creds.access_token);
     const { instructions, catalog } = await discovery(first.sdk);
     assert.match(instructions, /granted Working Tree/);
-    assert.doesNotMatch(catalog, /weave_tree|weave_projects|weave_attach/);
+    assert.doesNotMatch(catalog, /weave_tree|weave_projects|weave_attach|--here|weave_link_compute|weave_worktree_run/);
     const names = (await first.sdk.listTools()).tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
       "weave_commands",
@@ -266,7 +266,7 @@ test(
     const menu = await first.call("weave_computers");
     assert.equal(menu?.kind, "inventory");
     assert.match(String(menu.guidance), /owner approval/);
-    assert.doesNotMatch(String(menu.guidance), /weave_tree|weave_projects|weave_attach/);
+    assert.doesNotMatch(String(menu.guidance), /weave_tree|weave_projects|weave_attach|--here|weave_link_compute/);
     const input = { key: "once", command };
     await first.call("weave_plan", { ...input, kind: "decide", allow: true }, true);
     await first.call("weave_plan", { ...input, requirements: { computer: "other" } }, true);
@@ -520,7 +520,7 @@ test(
     assert.deepEqual(grant.policy.computers, []);
     const { instructions, catalog } = await discovery(sdk);
     assert.match(instructions, /PandoFS/);
-    assert.doesNotMatch(catalog, /weave_exec|weave_computers|weave_projects/);
+    assert.doesNotMatch(catalog, /weave_exec|weave_computers|weave_projects|--here|managed Computer/);
     assert.deepEqual((await sdk.listTools()).tools.map((t) => t.name).sort(), [
       "weave_edit",
       "weave_list",
@@ -2477,6 +2477,40 @@ test(
   },
 );
 
+test("a fresh client can choose a route without a specific Computer or a running machine", withCli, async (t) => {
+  const { p, f } = await fixture(t, true, false, true);
+  const { call, sdk } = await personalSession(t, p);
+  const { instructions, descriptions, catalog } = await discovery(sdk);
+  const inventory = await call("weave_computers");
+  assert.deepEqual(inventory?.computers, []);
+  assert.doesNotMatch(catalog, /fly-sprite|macbook|homelab|t3-cloud/i);
+  const account = execFileSync(process.execPath, [join(import.meta.dirname, "../../scripts/compute-instructions.ts")], {
+    encoding: "utf8",
+  });
+  for (const text of [
+    account,
+    instructions,
+    descriptions.get("weave_computers")!,
+    descriptions.get("weave_exec")!,
+    String(inventory.guidance),
+  ]) {
+    assert.doesNotMatch(text, /fly-sprite|macbook|homelab|t3-cloud/i);
+    assert.match(text, /explicit targets/);
+    assert.match(text, /OS, architecture/);
+    assert.match(text, /cost limits/);
+    assert.match(text, /compute list.*compute inspect NAME/);
+    assert.match(text, /untracked files/);
+    assert.match(text, /compute exec NAME --here -- PROGRAM/);
+    assert.match(text, /parallel.*second writer/);
+    assert.match(text, /compute status ID.*compute resume ID/);
+    assert.match(text, /weave_worktree_run/);
+    assert.match(text, /weave_publish/);
+  }
+  assert.match(descriptions.get("weave_link_compute")!, /owner consent/);
+  assert.equal(f.launches, 0);
+  assert.deepEqual(f.events, []);
+});
+
 test(
   "MCP discovery takes one PandoFS edit through two Computers and back without an explicit attach",
   withCli,
@@ -2486,8 +2520,8 @@ test(
     const { call, sdk } = await personalSession(t, p);
     const { instructions, descriptions } = await discovery(sdk);
     assert.match(instructions, /PandoFS/);
-    assert.match(instructions, /local.*(VPS|caller|client)|VPS.*local/i);
-    assert.match(instructions, /fly-sprite.*macbook/s);
+    assert.match(instructions, /caller's local directory/);
+    assert.match(instructions, /weave_computers.*tree:P.*info\.published/s);
     assert.match(instructions, /info\.published/);
     assert.match(instructions, /conflict/i);
     const exec = descriptions.get("weave_exec")!;

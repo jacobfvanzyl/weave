@@ -2,9 +2,29 @@
 // file contents and command output must never become server instructions.
 import type { ComputeGrant } from "../../protocol/thread/v2.ts";
 
-function sentences(...parts: (string | false)[]) {
+export function sentences(...parts: (string | false | undefined)[]) {
   return parts.filter(Boolean).join(" ");
 }
+
+// These rules also reach clients that decide where to run before opening MCP.
+// Keep them independent of the installation and the current inventory.
+export const placement =
+  "Honor explicit targets and project rules. Never silently switch targets. " +
+  "Default to local coordination, editing and light checks. Prefer compatible managed Computers for heavy builds and tests " +
+  "within permissions and cost limits. Check availability, OS, architecture and tools.";
+
+export const directCheckout =
+  "For a local checkout, prefer direct sync. Choose a directory-capable target via `compute list` and `compute inspect NAME` locally. " +
+  "Review uploads including untracked files. Keep secrets local. " +
+  "Run `compute exec NAME --here -- PROGRAM [ARGS...]` at the checkout root to sync both ways without creating a hosted tree.";
+
+export const directRecovery =
+  "Separate checkouts can run in parallel. A second writer to one checkout waits. " +
+  "Verify returned edits even on failure. Keep the local ID for `compute status ID` and `compute resume ID`. " +
+  "Preserve conflicts. Never repeat the command through weave_exec.";
+
+export const hostedCheckout =
+  "Only publish with permission. Use weave_worktree_run for hosted Git sync of tracked edits both ways or weave_publish for upload only.";
 
 export function guidance(
   grant: ComputeGrant,
@@ -53,17 +73,19 @@ export function guidance(
   );
   const example =
     personal && projects && read && edit && inspect && run
-      ? "Example if both Computers are available. For Working Tree P, call weave_tree({project:P}) and weave_edit with project=P and base=head. Test with weave_exec({computer:'fly-sprite',tree:P,revision:saved.head.revision,command:'make test',key:K1}). Follow the ID with weave_wait. After success, verify info.published is still the current head.revision, then build with weave_exec({computer:'macbook',tree:P,revision:info.published,command:'make build',key:K2}). Use fresh keys for distinct operations."
+      ? "For Working Tree P, edit with weave_edit using the head from weave_tree({project:P}). Run weave_exec({computer:ID,tree:P,revision:saved.head.revision,command:COMMAND,key:KEY}) with the chosen ID. Follow with weave_wait. Before another command, verify info.published matches the current head.revision. Use fresh keys for distinct operations."
       : "";
+  const choose = inspect && run ? placement : "";
   return {
     instructions: sentences(
+      choose,
+      inspect && "Call weave_computers({}) for the permitted IDs and limits.",
       (files || launch) &&
-        "PandoFS hosts Working Trees independently of their optional Projects. The caller's local directory, including a VPS clone, is separate until imported or synced.",
+        "PandoFS hosts Working Trees independently of their optional Projects. The caller's local directory is separate until imported or synced.",
       (files || launch) && selection,
       files && "Call weave_tree for the published head. File tools work without starting a Computer.",
       edit && "File saves publish directly to the shared tree.",
-      inspect && "Call weave_computers({}) for the permitted IDs and limits.",
-      launch && "Use only the requested Computer. Commands run as its OS user.",
+      launch && "Use only the selected Computer. Commands run as its OS user.",
       launch && sync,
       launch && personal && "weave_attach is optional and sets no default.",
       launch && revision,
@@ -82,9 +104,9 @@ export function guidance(
       launch && revision,
     ),
     computers: launch
-      ? sentences(selection, revision, approval)
+      ? sentences(choose, selection, revision, approval)
       : "Use weave_commands and weave_status to inspect existing commands. This connection cannot start a command.",
-    exec: sentences(selection, revision, sync, approval),
+    exec: sentences(choose, selection, revision, sync, approval),
     attachments:
       "weave_exec can reuse a replica. Always pass its tree ID and the intended revision. weave_attach only synchronizes files and sets no default.",
     outcome,

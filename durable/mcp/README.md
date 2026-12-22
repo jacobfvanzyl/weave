@@ -61,16 +61,34 @@ choose **Sign out of weave** in T3 and follow the sign-in steps above.
 Unlink the old grant in Weave once the new client works. Signing out of
 T3 alone does not revoke a connection on another device.
 
+## Teach new sessions about Compute
+
+Some clients choose a shell before they discover MCP tools. From the
+repository root, run `node durable/scripts/compute-instructions.ts` to print
+the short guide for the account running the client. Merge the output into
+that account's existing agent instructions once. Keep project rules in
+the project. The guide requires no credentials and names no computers.
+
+The same guidance appears in the MCP handshake, tool descriptions and
+`weave_computers({})` response, filtered by the connection's permissions.
+The local controller and the hosted service have separate inventories.
+Use `compute list` and `compute inspect NAME` before [direct
+sync](files.md#run-directly-from-a-directory). A hosted listing alone
+doesn't grant access to a local checkout. A new session can discover both
+inventories without running a command on a remote Computer.
+
 ## Build from a local checkout
 
-With a personal link, ask T3 to clone the desired branch on its own
-machine and [sync around a command](files.md#run-from-a-local-git-worktree).
+For a private checkout, prefer the direct path above. To share a hosted
+copy, ask T3 to clone the desired branch on its own machine and
+[sync around a command](files.md#run-from-a-local-git-worktree).
 Install the Linux or Mac `weave` CLI and `weave-sync-engine` beside each
 other on the machine with Git. The helper needs neither an owner pairing
 nor registration as a Computer. The hosted server cannot read its disk.
 
-> Run `make test` on fly-sprite with weave_worktree_run. Include my tracked
-> edits, bring changes back here and show me the exit code and Git diff.
+> Run the test suite on a compatible Computer with weave_worktree_run.
+> Include my tracked edits, bring changes back here and show me the exit
+> code and Git diff.
 
 For [upload only](files.md#publish-a-local-git-worktree), use `weave_publish`.
 
