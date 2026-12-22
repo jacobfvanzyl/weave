@@ -12,7 +12,13 @@ export function register(machine: Machine, db: Database): Registration {
   const description = structuredClone(machine.description);
   if (description.terminal && !(machine.write && machine.resize)) throw Error("Incomplete terminal support");
   const online = () => isDeepStrictEqual(description, machine.description) && machine.online();
-  return { description, db, online, open: (options, hooks) => new Driver(options, machine, hooks, online) };
+  return {
+    description,
+    db,
+    online,
+    independent: !!machine.forCommand,
+    open: (options, hooks) => new Driver(options, machine, hooks, online),
+  };
 }
 
 function validate(remote: Remote) {
@@ -28,6 +34,7 @@ class Driver extends LeasedProvider {
   constructor(options: ComputerOptions, machine: Machine, hooks: Hooks, available: () => boolean) {
     super(options, machine.description.identity);
     this.#machine = machine;
+    this.independent = !!machine.forCommand;
     this.#hooks = hooks;
     this.#available = available;
     this.runtime = machine.description.maxRuntimeMs ?? 0;
@@ -40,9 +47,15 @@ class Driver extends LeasedProvider {
       ? structuredClone(this.placement.computer)
       : null;
   }
-  protected async provision() {
+  #bound(key: string) {
+    return this.#machine.forCommand?.(key) ?? this.#machine;
+  }
+  #owner(handle: ProcessHandle) {
+    return this.#bound(this.store.find("id", handle.lease.id)!.request.key);
+  }
+  protected async provision(entry: Reservation) {
     await this.ready();
-    await this.#machine.acquire();
+    await this.#bound(entry.request.key).acquire();
   }
   protected async prepareEnvironment() {
     // This adapter runs in the existing installation, with no setup scripts.
@@ -68,7 +81,7 @@ class Driver extends LeasedProvider {
     }
     const program = entry.request.program;
     const request = this.#hooks.program(key);
-    const remote = await this.#machine.start({
+    const remote = await this.#bound(key).start({
       ...request,
       id: run.handle.id,
       directory,
@@ -82,7 +95,7 @@ class Driver extends LeasedProvider {
   protected override async refresh(entry: Reservation) {
     const run = entry.run!;
     if (!run.remote) {
-      const recovered = await this.#machine.lookup?.(run.handle.id);
+      const recovered = await this.#bound(entry.request.key).lookup?.(run.handle.id);
       if (!recovered) return;
       run.remote = validate(recovered);
       run.session = run.remote.process;
@@ -92,7 +105,7 @@ class Driver extends LeasedProvider {
     // A failed watcher cannot hide an exit or trigger a second dispatch.
     if (!run.exit && !run.lost) await this.#hooks.running?.(entry.request.key).catch(() => {});
     const previous = run.remote;
-    const page = await this.#machine.read({ ...previous });
+    const page = await this.#bound(entry.request.key).read({ ...previous });
     const next = validate(page.next);
     if (
       next.process !== previous.process ||
@@ -115,8 +128,11 @@ class Driver extends LeasedProvider {
     };
     this.store.frame(entry, updated, page.output);
   }
+  protected override async releaseLease(entry: Reservation) {
+    if (this.independent) await this.#bound(entry.request.key).release();
+  }
   protected async cleanup() {
-    await this.#machine.release();
+    if (!this.independent) await this.#machine.release();
   }
   protected disconnect() {
     return this.#machine.close();
@@ -128,15 +144,17 @@ class Driver extends LeasedProvider {
   }
   write(handle: ProcessHandle, data: Uint8Array) {
     return this.serial(async () => {
-      if (!this.#machine.write) throw Error("No terminal");
-      await this.#machine.write(this.#remote(handle), data);
+      const m = this.#owner(handle);
+      if (!m.write) throw Error("No terminal");
+      await m.write(this.#remote(handle), data);
     });
   }
   resize(handle: ProcessHandle, size: Size) {
     checkSize(size);
     return this.serial(async () => {
-      if (!this.#machine.resize) throw Error("No terminal");
-      await this.#machine.resize(this.#remote(handle), size);
+      const m = this.#owner(handle);
+      if (!m.resize) throw Error("No terminal");
+      await m.resize(this.#remote(handle), size);
     });
   }
   cancel(handle: ProcessHandle) {
@@ -144,7 +162,7 @@ class Driver extends LeasedProvider {
       const run = this.process(handle);
       if (run.exit || run.cancelling) return;
       const remote = this.#remote(handle);
-      await this.#machine.stop(remote);
+      await this.#owner(handle).stop(remote);
       run.cancelling = true;
       this.store.save(this.store.find("id", handle.lease.id)!);
     });

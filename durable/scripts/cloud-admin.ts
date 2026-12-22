@@ -9,6 +9,7 @@ import { z } from "zod";
 import { repository } from "../cloud/git/model.ts";
 import { projectId } from "../cloud/projects.ts";
 import { computer } from "./computer-admin.ts";
+import { helperTarget } from "../cloud/helper.ts";
 import { archiveStatus } from "../cloud/archive.ts";
 import { backup, treeStatus, verifyArchive, flushArchive } from "./tree-backup.ts";
 import { importTree, ImportError } from "./tree-import.ts";
@@ -58,7 +59,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "Prefix Project commands with --project ID, including github-status, github-authorize OWNER/NAME read|write (token on stdin), github-revoke OWNER/NAME. Expected status, tree-status, tree-archive-status, tree-flush, tree-drain, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, computer-check-unknown ID, computer-release-unknown ID, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
+  "Prefix Project commands with --project ID, including github-status, github-authorize OWNER/NAME read|write (token on stdin), github-revoke OWNER/NAME. Expected status, tree-status, tree-archive-status, tree-flush, tree-drain, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install-helper REQUEST.TARGET, computer-check-helper REQUEST.TARGET, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, computer-check-unknown ID, computer-release-unknown ID, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -109,6 +110,8 @@ async function run(input: string[]) {
         "tree-import",
         "computer-provision",
         "computer-install",
+        "computer-install-helper",
+        "computer-check-helper",
         "computer-renew",
         "computer-rescue",
         "computer-keep-both",
@@ -154,6 +157,8 @@ async function run(input: string[]) {
       "tree-verify",
       "computer-provision",
       "computer-install",
+      "computer-install-helper",
+      "computer-check-helper",
       "computer-renew",
       "computer-rescue",
       "computer-keep-both",
@@ -244,12 +249,29 @@ async function run(input: string[]) {
     console.log(JSON.stringify(output));
     return;
   }
+  if (command === "computer-install-helper" || command === "computer-check-helper") {
+    if (!arg || !/^[a-f0-9]{64}\.[a-f0-9]{64}$/.test(arg)) return fail(usage);
+    const [request, target] = arg.split(".");
+    const fields = { request, target };
+    if (command === "computer-install-helper") await post("compute/install-helper", fields);
+    const receipt = z.strictObject({
+      installed: z.boolean(),
+      request: z.literal(request),
+      target: z.literal(target),
+    });
+    const result = receipt.parse(await (await post("compute/check-helper", fields)).json());
+    console.log(JSON.stringify({ installed: result.installed }));
+    return;
+  }
   if (command.startsWith("computer-")) {
     const output = await computer(command, arg, dirname(file), async (method, data) =>
       (await post(method, data)).json(),
     );
     if ("reason" in output && output.reason) return fail(output.reason);
-    console.log(JSON.stringify(output));
+    if (command === "computer-status" && "reusable" in output && output.reusable) {
+      const target = helperTarget(output.organization, output.id, output.limitCents);
+      console.log(JSON.stringify({ ...output, helperTarget: target }));
+    } else console.log(JSON.stringify(output));
     return;
   }
   const archiveCall = async (method: string, data?: object) => {

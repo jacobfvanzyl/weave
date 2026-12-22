@@ -4,7 +4,7 @@ import { verifier } from "./directory.ts";
 import type { Execution } from "../../contract/index.ts";
 import { systemPath } from "../bootstrap.ts";
 import { bootstrapReplica } from "./stream.ts";
-import { type AssignedMachine, matches, isolated, unsampled, version } from "./assigned.ts";
+import { type AssignedMachine, matches, isolated, controlTask, unsampled, version } from "./assigned.ts";
 
 export interface Socket {
   readonly readyState: number;
@@ -322,7 +322,8 @@ export class Api {
       | { bootstrap: true }
       | { replica: true }
       | { verifier: string }
-      | { program: Execution["program"]; directory: string; environment: string },
+      | { control: "verify" | "TERM" | "KILL"; task: string }
+      | { program: Execution["program"]; directory: string; environment: string; task?: string },
   ) {
     this.#bound(machine);
     const url = new URL(this.#base + "/" + machine.name + "/exec");
@@ -364,12 +365,20 @@ export class Api {
       }
       const directory = "directory" in request ? request.directory : "/var/tmp";
       if ("verifier" in request && !this.#assigned?.reusable) throw Error("Private verifier unavailable");
+      if ("task" in request && request.task && !this.#assigned?.reusable) throw Error("Unassigned command");
       const command =
-        "verifier" in request
-          ? verifier(request.verifier)
-          : this.#assigned
-            ? isolated(argv, directory, replica ? "replica" : !program)
-            : argv;
+        "control" in request
+          ? controlTask(request.task, request.control)
+          : "verifier" in request
+            ? verifier(request.verifier)
+            : this.#assigned
+              ? isolated(
+                  argv,
+                  directory,
+                  replica ? "replica" : !program,
+                  "task" in request ? request.task : undefined,
+                )
+              : argv;
       query.set("dir", this.#assigned ? "/var/tmp" : directory);
       query.set("path", command[0]);
       for (const arg of command) query.append("cmd", arg);

@@ -1,4 +1,5 @@
 import type { Socket } from "./api.ts";
+import { exchange } from "./prepare.ts";
 import type { Program, Size } from "../../contract/index.ts";
 import { checkSize } from "../placement.ts";
 import type { Api } from "./api.ts";
@@ -66,7 +67,13 @@ export class Session {
       this.#run.cancelling = true;
       this.#store.save(this.#entry);
     }
-    await this.#api.signal(machine, this.#run.session!, signal);
+    if (this.#run.supervised) {
+      const reply = await exchange(this.#api, machine, "", AbortSignal.timeout(15000), 16, {
+        control: signal,
+        task: this.#run.handle.id,
+      });
+      if (reply.toString() !== "requested\n") throw Error("Unconfirmed stop request");
+    } else await this.#api.signal(machine, this.#run.session!, signal);
   }
 
   async cancel() {
@@ -187,7 +194,11 @@ export class Session {
         ? Buffer.concat([Buffer.from([0]), Buffer.from(program.command), Buffer.from([0])])
         : undefined;
     const request = launch
-      ? { ...launch, program: input ? { ...program, command: receive } : program }
+      ? {
+          ...launch,
+          ...(run.supervised ? { task: run.handle.id } : {}),
+          program: input ? { ...program, command: receive } : program,
+        }
       : { session: run.session!, offset: this.#store.offset(run.handle.id) };
     let ws: Socket;
     try {

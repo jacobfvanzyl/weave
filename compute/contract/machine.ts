@@ -43,6 +43,9 @@ export type Page = {
 export interface Machine {
   readonly description: Description;
   online(): boolean;
+  // Opt in only when every operation, including release and stop, can
+  // target an independent reservation across controller restarts.
+  forCommand?(key: string): Machine;
   acquire(): Promise<void>;
   start(launch: Launch): Promise<Remote>;
   /** Only exact evidence for the original dispatch can recover a lost reply. */
@@ -92,6 +95,9 @@ export type Delivery = {
 export type Workspace = {
   // Synchronous validation before any lease, setup or cloud spend.
   accepts(description: Description, work: Work): boolean;
+  // Stable across requests for the same writable checkout. Absence
+  // conservatively serializes all attached work on this registration.
+  ownershipKey?(work: Work): string;
   prepare(binding: Binding, current: () => boolean): Promise<Delivery>;
   // Verify exact input and destination just before dispatch. A folder
   // reference is private to the trusted adapter pair.
@@ -121,6 +127,7 @@ export type Registration = {
   description: Description;
   online(): boolean;
   db: Database;
+  independent?: boolean;
   resumeFiles?<T>(key: string, operation: () => Promise<T>): Promise<T>;
   open(options: ComputerOptions, hooks: Hooks): LeasedProvider;
 };

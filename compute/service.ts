@@ -134,7 +134,19 @@ export class Compute {
       );
       if (provider.inventory().placement.computer.id !== id) throw Error("Wrong Computer registration");
       this.#registry.set(id, { ...reg, provider });
-      offers.push({ provider, price, online: reg.online });
+      offers.push({
+        provider,
+        price,
+        online: reg.online,
+        lane: reg.independent
+          ? (key) => {
+              const work = this.#slot(key).request.work;
+              return work
+                ? digest(["checkout", options.workspace?.ownershipKey?.(work) ?? "exclusive"])
+                : key;
+            }
+          : undefined,
+      });
     }
     this.#pool = new ComputerPool({ db: options.db, computers: offers, budgetMicros: options.budgetMicros });
     const route = (id?: string) => (id && this.#registry.get(id)) || undefined;
@@ -360,7 +372,8 @@ export class Compute {
     return {
       ...descriptor,
       available: reg.online(),
-      busy: reg.provider.inventory().busy,
+      // An active command only excludes a second writer on its own path.
+      busy: !reg.independent && reg.provider.inventory().busy,
       permissions,
       remainingMicros: Math.max(0, (this.#options.budgetMicros ?? 0) - this.#pool.spentMicros),
     };

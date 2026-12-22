@@ -20,6 +20,7 @@ import {
 } from "../index.ts";
 import { assignment } from "../engine/sprites/assigned.ts";
 import { LocalMachine, privateDir } from "../adapters/local.ts";
+import { Relay, registration } from "../adapters/relay.ts";
 import type { Channel } from "../adapters/channel.ts";
 import { ConnectedMachine, connect } from "../adapters/connected.ts";
 
@@ -36,6 +37,7 @@ const installed = z.strictObject({
   price: z.strictObject({ runMicros: z.literal(0), warmMinuteMicros: z.literal(0) }),
 });
 const machine = z.discriminatedUnion("kind", [
+  registration,
   z.strictObject({ kind: z.literal("local"), id: name }),
   z.strictObject({ kind: z.literal("connected"), descriptor: installed, keyFile: path }),
   z.strictObject({ kind: z.literal("sprite"), id: name, assignmentFile: path }),
@@ -166,6 +168,7 @@ export async function open(root: string, binary: string, serve: boolean) {
     }
   };
   const remote = new Map<string, ConnectedMachine>();
+  const relays = new Map<string, Relay>();
   const regs: Registration[] = cfg.computers.map((m) => {
     const id = m.kind === "connected" ? m.descriptor.id : m.id;
     const provider = database("computer-" + id);
@@ -182,6 +185,21 @@ export async function open(root: string, binary: string, serve: boolean) {
         remote.set(id, r);
         if (m.descriptor.directories) workspace!.register!(id, r.directory);
         return register(r, provider);
+      }
+      case "relay": {
+        if (!workspace?.register || !workspace.supportsAssignedVerifier)
+          throw Error("Configure the managed directory verifier");
+        const originalKey = key(m.keyFile);
+        authorities.set(id, () => key(m.keyFile).equals(originalKey));
+        const relay = new Relay(
+          m,
+          provider,
+          () => originalKey.toString("hex"),
+          () => authorize(id, "run"),
+        );
+        relays.set(id, relay);
+        workspace.register(id, relay.directory.bind(relay), { uid: m.uid, gid: m.gid });
+        return register(relay, provider);
       }
       case "sprite": {
         const source = secret(m.assignmentFile);
@@ -224,6 +242,10 @@ export async function open(root: string, binary: string, serve: boolean) {
   return {
     c,
     workspace,
+    async observe(info: ReturnType<Compute["inspect"]>) {
+      const remote = relays.get(info.id);
+      return remote ? { ...info, available: info.available && (await remote.available()) } : info;
+    },
     async close() {
       if (server) {
         for (const peer of server.clients) peer.terminate();

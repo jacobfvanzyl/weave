@@ -37,6 +37,24 @@ for the command result and the separate file receipt. This path uses
 the local Compute registration. The hosted OAuth connection grants no
 access to the caller's local filesystem or standalone registry.
 
+On a machine with an owner-installed [Compute helper](../../cloud/README.md#link-a-direct-compute-helper),
+run `compute inspect fly-sprite`. If it needs linking, run the installed
+`$HOME/.local/bin/weave-compute-link` on that machine and pass its public
+`arguments` to `weave_link_compute` through the existing personal link.
+Only accept values from your trusted installation. The helper needs no
+owner pairing or Fly token. All clients using that OS account share the
+link until the owner narrows or revokes it.
+
+From the root of each checkout, review `git status` including untracked
+files, then run `compute exec fly-sprite --here -- make test`. This
+includes eligible non-ignored untracked files. Run independent commands
+or different checkouts in parallel. A second writer to the same checkout
+waits. The Git index stays local. Wait for the file result even on a
+nonzero exit or cancellation. Use `compute status ID` and
+`compute resume ID` with the local ID for an interrupted delivery. The
+hosted command history has its own process ID. Never also submit the
+same work through `weave_exec`.
+
 Use `weave trees make-available TREE .` and approve the preview to publish
 a snapshot to Weave. The older MCP tool name `weave_projects` and its
 `project` argument refer to Working Tree IDs, including ungrouped trees.

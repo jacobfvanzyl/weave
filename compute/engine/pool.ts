@@ -270,6 +270,7 @@ export class ComputerPool {
               placement.computer.id,
               source,
               this.#now() + this.#queueMs,
+              offer.lane?.(id, placement.tree),
             );
             this.#schedule();
           }
@@ -369,13 +370,13 @@ export class ComputerPool {
         if (!allowed()) return this.#stop(id, "denied");
         if (this.#now() >= item.deadline) return this.#stop(id, "expired");
         if (costMicros > this.#queue.remaining) return this.#stop(id, "budget");
-        const { busy, shareable, unavailable } = provider.inventory();
+        const { busy, shareable, unavailable, independent } = provider.inventory();
         if (
-          (busy && !(op.target.decision?.shared && shareable)) ||
+          (busy && !independent && !(op.target.decision?.shared && shareable)) ||
           unavailable ||
           !reachable(offer) ||
           this.status(computer).releasing ||
-          this.#queue.first(computer) !== id
+          this.#queue.first(computer, id) !== id
         )
           return retry;
       };

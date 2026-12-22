@@ -1,9 +1,15 @@
 // One authenticated, flow-controlled opaque stream in each direction. This
 // carries verifier bytes, never credentials, paths or runnable commands in
 // the control header. EOF is explicit. A disconnect is never an EOF.
-import { WebSocket, type RawData } from "ws";
+import type { RawData } from "ws";
+// Both Node and a Worker can carry the same bounded verifier stream.
+export interface ChannelSocket {
+  readonly readyState: number;
+  send(data: Buffer): void;
+  once(kind: "close", handler: () => void): void;
+}
 export type Bytes = AsyncIterable<Uint8Array>;
-export type Channel = (ref: string, data: Bytes, current: () => boolean) => Bytes;
+export type Channel = (ref: string, data: Bytes, current: () => boolean, key?: string) => Bytes;
 
 const open = 1,
   data = 2,
@@ -21,7 +27,7 @@ function valid(ref: string) {
 }
 class Stream {
   readonly queue: Buffer[] = [];
-  readonly #ws: WebSocket;
+  readonly #ws: ChannelSocket;
   readonly #id: string;
   readonly #current: () => boolean;
   #wake = Promise.withResolvers<void>();
@@ -29,7 +35,7 @@ class Stream {
   #done = false;
   #pending = 0;
   #timer?: NodeJS.Timeout;
-  constructor(ws: WebSocket, id: string, current: () => boolean) {
+  constructor(ws: ChannelSocket, id: string, current: () => boolean) {
     this.#ws = ws;
     this.#id = id;
     this.#current = current;
@@ -46,7 +52,7 @@ class Stream {
     this.#wake.resolve();
   }
   valid() {
-    return !this.#error && this.#ws.readyState === WebSocket.OPEN && this.#current();
+    return !this.#error && this.#ws.readyState === 1 && this.#current();
   }
   put(kind: number, content: Uint8Array = Buffer.alloc(0)) {
     requireValue(this.valid());
@@ -105,8 +111,8 @@ class Stream {
 }
 export class Channels {
   readonly #open = new Map<string, Stream>();
-  readonly #socket: WebSocket;
-  constructor(socket: WebSocket) {
+  readonly #socket: ChannelSocket;
+  constructor(socket: ChannelSocket) {
     this.#socket = socket;
     socket.once("close", () => {
       for (const s of this.#open.values()) s.abort(false);

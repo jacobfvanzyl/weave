@@ -4,6 +4,7 @@
 The machine controls the executable and paths. The trusted controller sends
 the operation on stdin, never through a shell or the provider URL.
 """
+import fcntl
 import os
 import re
 import stat
@@ -28,6 +29,11 @@ except FileExistsError:
 parent = os.lstat(base)
 if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022:
     sys.exit(4)
+# Keep one verifier on this copy even after an interrupted caller. A crash
+# releases the kernel lock, but never the publication or command receipt.
+lock = os.open(base, os.O_DIRECTORY | os.O_NOFOLLOW)
+fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+os.set_inheritable(lock, True)
 # The command account may traverse, never replace, the checkout root.
 os.chmod(base, 0o711)
 try:

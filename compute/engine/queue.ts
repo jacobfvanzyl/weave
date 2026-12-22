@@ -31,6 +31,7 @@ export class Queue {
         computer TEXT NOT NULL, source TEXT NOT NULL, state TEXT NOT NULL,
         deadline INTEGER NOT NULL, charge INTEGER NOT NULL DEFAULT 0, lease TEXT
       );
+      CREATE TABLE IF NOT EXISTS compute_lanes (id TEXT PRIMARY KEY, lane TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS compute_order ON compute_queue(computer,state,seq);
       CREATE INDEX IF NOT EXISTS compute_due ON compute_queue(state,deadline);
       CREATE INDEX IF NOT EXISTS compute_paid ON compute_queue(charge) WHERE charge>0;
@@ -76,7 +77,14 @@ export class Queue {
     return this.#db.prepare("SELECT * FROM compute_queue WHERE id=?").get(id) as Ticket | undefined;
   }
 
-  enqueue(id: string, digest: string, computer: string, source: string, deadline: number) {
+  enqueue(id: string, digest: string, computer: string, source: string, deadline: number, lane?: string) {
+    // A missing lane is the historical, machine-wide reservation. It
+    // conflicts with every new command, including after a rolling upgrade.
+    if (lane !== undefined) {
+      this.#db.prepare("INSERT OR IGNORE INTO compute_lanes VALUES (?,?)").run(id, lane);
+      if (this.#db.prepare("SELECT lane FROM compute_lanes WHERE id=?").get(id)?.lane !== lane)
+        throw Error("Command scope changed");
+    }
     this.#db
       .prepare(
         `INSERT INTO compute_queue(id,digest,computer,source,state,deadline)
@@ -86,13 +94,16 @@ export class Queue {
     return this.find(id)!;
   }
 
-  first(computer: string) {
+  first(computer: string, id: string) {
     return this.#db
       .prepare(
-        `SELECT id FROM compute_queue WHERE computer=?
-      AND state IN ('queued','running') ORDER BY seq LIMIT 1`,
+        `SELECT q.id FROM compute_queue q LEFT JOIN compute_lanes l ON l.id=q.id
+        LEFT JOIN compute_lanes mine ON mine.id=?
+        WHERE q.computer=? AND q.state IN ('queued','running')
+          AND (mine.lane IS NULL OR l.lane IS NULL OR l.lane=mine.lane)
+        ORDER BY seq LIMIT 1`,
       )
-      .get(computer)?.id;
+      .get(id, computer)?.id;
   }
 
   // Claim the oldest eligible job and debit its entire ceiling in one
@@ -102,10 +113,13 @@ export class Queue {
       .prepare(
         `UPDATE compute_queue SET state='running',charge=?
       WHERE id=? AND state='queued' AND deadline>?
-        AND seq=(SELECT min(seq) FROM compute_queue WHERE computer=? AND state IN ('queued','running'))
+        AND seq=(SELECT min(q.seq) FROM compute_queue q LEFT JOIN compute_lanes l ON l.id=q.id
+          LEFT JOIN compute_lanes mine ON mine.id=?
+          WHERE q.computer=? AND q.state IN ('queued','running')
+          AND (mine.lane IS NULL OR l.lane IS NULL OR l.lane=mine.lane))
         AND (?=0 OR ? >= (SELECT coalesce(sum(charge),0) FROM compute_queue WHERE charge>0))`,
       )
-      .run(cost, item.id, now, item.computer, cost, this.limit - cost);
+      .run(cost, item.id, now, item.id, item.computer, cost, this.limit - cost);
     return result.changes === 1;
   }
 

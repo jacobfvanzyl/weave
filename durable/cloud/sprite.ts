@@ -4,6 +4,7 @@
 import type { Database } from "../../compute/engine/database.ts";
 import type { ComputerPool } from "../../compute/engine/pool.ts";
 import { allowance, endpoint, lifetime, type Assignment } from "../../compute/engine/sprites/assigned.ts";
+import type { SpriteUsers } from "../../compute/engine/sprites/users.ts";
 import { SpriteRuntime } from "../../compute/engine/sprites/runtime.ts";
 import type { Copies } from "./checkout.ts";
 import { receipts } from "./ledger.ts";
@@ -23,6 +24,8 @@ export function registerSprite(
   initial: Scope,
   storeFor: (tree: string) => Copies & Store,
   online: () => boolean,
+  users?: SpriteUsers,
+  relayDirectory?: (key: string) => string | undefined,
 ) {
   const name = "fly-sprite";
   const { machine, organization, token } = slot;
@@ -56,6 +59,8 @@ export function registerSprite(
             )
           : undefined,
       scratch: machine.reusable && tree === local.id ? scratch(db, replicaId) : undefined,
+      users,
+      relayDirectory: machine.reusable && tree === local.id ? relayDirectory : undefined,
     });
     const nonce = view.inventory().source;
     ledger
@@ -91,6 +96,9 @@ export function registerSprite(
     provider,
     online,
     checkout: machine.reusable ? checkout : undefined,
+    // Machine-only launches have no writable checkout. Direct replicas
+    // additionally hold the unique pair in the trusted transfer ledger.
+    lane: users ? (key, tree) => (tree === local.id ? "task:" + key : "tree:" + tree) : undefined,
     // The grant applies to the machine, including commands without files.
     price: machine.reusable
       ? { metered: "USD", runMicros: 0, warmMinuteMicros: 0, monthlyLimitMicros: machine.spendCents * 10_000 }
@@ -98,7 +106,7 @@ export function registerSprite(
   });
   return {
     get: open,
-    busy: () => !!db.prepare("SELECT 1 FROM sprite_checkouts WHERE busy=1 LIMIT 1").get(),
+    busy: () => !!users?.busy() || !!db.prepare("SELECT 1 FROM sprite_checkouts WHERE busy=1 LIMIT 1").get(),
     lost: () => [...views.values()].some((v) => v.lost),
     cleanup: () => [...views.values()].map((v) => v.cleanupAttempts).find((c) => c?.blocked()),
     async close() {

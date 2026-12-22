@@ -101,7 +101,9 @@ export abstract class LeasedProvider implements ComputeProvider {
   abstract write(handle: ProcessHandle, bytes: Uint8Array): Promise<void>;
   abstract resize(handle: ProcessHandle, size: Size): Promise<void>;
   abstract cancel(handle: ProcessHandle): Promise<void>;
-  protected abstract provision(): Promise<void>;
+  protected abstract provision(entry: Reservation): Promise<void>;
+  protected independent = false;
+  protected async releaseLease(_entry: Reservation): Promise<void> {}
   protected abstract prepareEnvironment(step: Bootstrap, recheck: () => Bootstrap): Promise<void>;
   protected async materialize(_entry: Reservation): Promise<void> {}
   protected abstract ready(): Promise<void>;
@@ -155,6 +157,7 @@ export abstract class LeasedProvider implements ComputeProvider {
     return {
       // Retained machine state can be visible even with an exclusive writer.
       sharedMachine: permanent,
+      independent: this.independent,
       sharing,
       runtime: this.runtime,
       terminals: sharing,
@@ -205,7 +208,7 @@ export abstract class LeasedProvider implements ComputeProvider {
   }
 
   #compatible(entry: Reservation, other: Reservation) {
-    return entry.request.shared && this.#live(other) && this.shareable();
+    return this.independent || (entry.request.shared && this.#live(other) && this.shareable());
   }
 
   protected sibling(entry: Reservation) {
@@ -360,7 +363,7 @@ export abstract class LeasedProvider implements ComputeProvider {
       }
       if (r.state !== "acquired" && r.state !== "prepared") throw Error("Cannot prepare lease");
       this.authorize(current);
-      await this.provision();
+      await this.provision(r);
       this.authorize(current);
       await this.#prepareEnvironment(r.state === "acquired", current);
       r.state = "prepared";
@@ -537,6 +540,7 @@ export abstract class LeasedProvider implements ComputeProvider {
       const r = this.#lease(lease);
       if (r.state === "released") return;
       if (r.state === "attached") throw Error("Detach before release");
+      await this.releaseLease(r);
       if (this.store.active.size === 1) await this.cleanup();
       r.state = "released";
       this.store.save(r);

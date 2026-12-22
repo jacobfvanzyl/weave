@@ -18,13 +18,16 @@ const launch = z.strictObject({
   hosted: z.strictObject({ tree: name, revision: z.int().positive(), revisionId: key }).optional(),
 });
 export type Call = (request: object) => Promise<any>;
-export async function respond({ c, workspace }: Embedding, raw: unknown) {
+export async function respond({ c, workspace, observe }: Embedding, raw: unknown) {
   const { kind } = z.object({ kind: z.string() }).parse(raw);
   switch (kind) {
     case "list":
-      return { kind: "list", computers: c.list() };
+      return { kind: "list", computers: await Promise.all(c.list().map(observe)) };
     case "inspect":
-      return { kind: "inspect", computer: c.inspect(z.object({ computer: name }).parse(raw).computer) };
+      return {
+        kind: "inspect",
+        computer: await observe(c.inspect(z.object({ computer: name }).parse(raw).computer)),
+      };
     case "discard": {
       const { id, root } = z.object({ id: key, root: z.string().regex(/^[a-f0-9]{64}$/) }).parse(raw);
       return c.discard(id, root);

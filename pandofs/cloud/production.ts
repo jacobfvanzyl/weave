@@ -17,7 +17,8 @@ import {
 } from "../../durable/mcp/files.ts";
 import { serveFiles, publishing } from "./mcp.ts";
 import { McpGate, mcpPath } from "../../durable/mcp/gate.ts";
-import type { Permit } from "../../durable/mcp/worktree.ts";
+import type { Permit, Publisher } from "../../durable/mcp/worktree.ts";
+import { directPath } from "../../durable/cloud/direct.ts";
 import { worktreeRoute, worktrees, type WorktreeCommand } from "../../durable/cloud/worktree.ts";
 import { OAuthStore } from "../../durable/mcp/storage.ts";
 import type { Placement } from "../../durable/cloud/authority.ts";
@@ -74,10 +75,11 @@ export { ModelGrant } from "../../durable/cloud/entry.ts";
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/compute/host") {
+    if (url.pathname === "/compute/host" || url.pathname === directPath) {
       const port = compute(env);
       if (
         !port ||
+        (url.pathname === directPath && env.COMPUTE_MCP !== "enabled") ||
         url.origin !== env.PUBLIC_URL ||
         url.search ||
         url.hash ||
@@ -140,6 +142,8 @@ export class Compute extends DurableObject<Live> {
   private machines: Computers;
   async fetch(request: Request) {
     try {
+      if (new URL(request.url).pathname === directPath && this.env.COMPUTE_MCP === "enabled")
+        return await this.commands.direct(request);
       return await this.machines.accept(request);
     } catch {
       return new Response(null, { status: 403 });
@@ -192,6 +196,10 @@ export class Compute extends DurableObject<Live> {
   }
   manage(action: ComputeAction, project?: Scope, verifier?: string) {
     return this.commands.manage(action, project, verifier);
+  }
+  linkDirect(who: Publisher, request: string, target: string) {
+    if (this.env.COMPUTE_MCP !== "enabled") throw Error("Computer unavailable");
+    return this.commands.linkDirect(who, request, target);
   }
   access(fingerprint: string, redeemFor?: string) {
     return this.commands.access(fingerprint, redeemFor);
@@ -345,6 +353,9 @@ export class Dispatcher extends Basic {
     return (this.gate ??= new McpGate(this.env.PUBLIC_URL, new OAuthStore(this.sql), {
       access: (fingerprint, redeemFor) => compute(this.env)!.access(fingerprint, redeemFor),
       publish: this.uploads.authorize,
+      linkDirect: async (who, request, target) => ({
+        ...(await compute(this.env)!.linkDirect(who, request, target)),
+      }),
       status: this.uploads.status,
       projects: () => this.trees.visible().map(({ id, name }) => ({ id, name })),
       command: (fingerprint, action) => this.command(action, fingerprint),

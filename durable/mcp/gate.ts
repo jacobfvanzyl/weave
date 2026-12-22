@@ -16,6 +16,7 @@ type Authority = {
   access(verifier: string, redeemFor?: string): Promise<ComputeGrant>;
   projects?: Projects;
   publish?(who: Publisher, input: Publication): Promise<Record<string, unknown>>;
+  linkDirect?(who: Publisher, request: string, target: string): Promise<Record<string, unknown>>;
   status?(who: Publisher, request: string): Promise<Record<string, unknown>>;
   files?(identity: FileIdentity, input: Parameters<Files>[0]): ReturnType<Files>;
   command?(verifier: string, action: Parameters<Commands>[0]): ReturnType<Commands>;
@@ -119,6 +120,9 @@ export class McpGate {
               ? {
                   origin,
                   authorize: (input) => port.publish!({ id, version }, input),
+                  linkDirect: port.linkDirect
+                    ? (request, target) => port.linkDirect!({ id, version }, request, target)
+                    : undefined,
                   status: port.status ? (request) => port.status!({ id, version }, request) : undefined,
                 }
               : undefined,

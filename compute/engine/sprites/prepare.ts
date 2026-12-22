@@ -25,9 +25,10 @@ export async function exchange(
   script: string,
   signal: AbortSignal,
   limit: number,
+  task?: { control: "verify" | "TERM" | "KILL"; task: string },
 ) {
   signal.throwIfAborted();
-  const socket = api.connect(machine, { bootstrap: true });
+  const socket = api.connect(machine, task ?? { bootstrap: true });
   return new Promise<Buffer>((resolve, reject) => {
     const parts: Buffer[] = [];
     let offset = 0;

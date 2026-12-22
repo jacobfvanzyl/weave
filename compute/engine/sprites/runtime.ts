@@ -4,6 +4,7 @@ import { LeasedProvider, type ComputerOptions } from "../leased.ts";
 import type { Reservation } from "../receipts.ts";
 import { Api, ApiError, type Access, type Connector, type Spend } from "./api.ts";
 import { type AssignedMachine, matches } from "./assigned.ts";
+import type { SpriteUsers } from "./users.ts";
 import { cleanupGuard } from "./cleanup.ts";
 import { largeScript, Session } from "./session.ts";
 import type { Bootstrap } from "../bootstrap.ts";
@@ -50,6 +51,10 @@ type Options = Omit<ComputerOptions, "replica"> &
     connect: Connector;
     persistent?: PersistentReplica;
     scratch?: string;
+    users?: SpriteUsers;
+    // A trusted managed relay may substitute a verified checkout only
+    // for this reservation's private queue key.
+    relayDirectory?: (key: string) => string | undefined;
   };
 
 export class SpriteRuntime extends LeasedProvider {
@@ -60,6 +65,8 @@ export class SpriteRuntime extends LeasedProvider {
   #assigned?: AssignedMachine;
   #persistent?: PersistentReplica;
   #scratch?: string;
+  #users?: SpriteUsers;
+  #relayDirectory?: (key: string) => string | undefined;
   #direct?: Hooks & { confirm(): Promise<void> };
   #removed?: () => void;
   readonly cleanupAttempts?: ReturnType<typeof cleanupGuard>;
@@ -96,7 +103,32 @@ export class SpriteRuntime extends LeasedProvider {
                 await this.#api.cold(machine);
               }
             }
-          : options.onCapture,
+          : options.users
+            ? async (key) => {
+                const entry = this.store.find("request_key", key);
+                const r = entry?.run;
+                if (!entry || !r?.exit || !r.supervised || r.lost) throw Error("Missing supervised exit");
+                if (!r.reaped) {
+                  const reply = await exchange(
+                    this.#api,
+                    this.store.machine!,
+                    "",
+                    this.#lifetime.signal,
+                    16,
+                    { control: "verify", task: r.handle.id },
+                  );
+                  const text = reply.toString();
+                  if (
+                    !/^stopped (0|[1-9]\d{0,2})\n$/.test(text) ||
+                    (r.exit.kind === "exited" && text !== "stopped " + r.exit.code + "\n")
+                  )
+                    throw Error("Unconfirmed descendants");
+                  r.reaped = true;
+                  this.store.save(entry);
+                }
+                await options.onCapture?.(key);
+              }
+            : options.onCapture,
         replica: options.replica ?? {
           exclusive: true,
           revision: (tree) => (scratch ? 0 : transfer!.revision(tree)),
@@ -104,8 +136,14 @@ export class SpriteRuntime extends LeasedProvider {
             if (!final || scratch) return at;
             const entry = [...this.store.active.values()].find((r) => r.run?.handle.id === id);
             if (!entry?.run?.exit || entry.run.lost) throw Error("Missing exit receipt");
-            if (persistent)
-              return persistent.capture(entry.lease.id, at, id, (use) => this.#replica(true, use));
+            if (persistent) {
+              try {
+                return await persistent.capture(entry.lease.id, at, id, (use) => this.#replica(true, use));
+              } catch (error) {
+                if (entry.run.reaped) await this.#users?.leave(this.store.source);
+                throw error;
+              }
+            }
             return transfer!.capture(
               this.#workdir(entry),
               at,
@@ -117,10 +155,16 @@ export class SpriteRuntime extends LeasedProvider {
       },
       access.organization,
     );
+    if (options.users && (!options.assigned?.reusable || direct)) throw Error("Invalid reservation manager");
+    this.#users = options.users;
+    this.independent = !!options.users && !!scratch;
     this.#direct = direct;
     this.#transfer = transfer;
     this.#persistent = persistent;
     if (scratch) this.#scratch = "/var/tmp/weave-work-" + scratch;
+    if (options.relayDirectory && (!scratch || !options.assigned?.reusable || direct))
+      throw Error("Invalid relay");
+    this.#relayDirectory = options.relayDirectory;
     this.runtime = maxRuntimeMs;
     this.#assigned = options.assigned;
     if (options.assigned) this.#removed = options.removed;
@@ -207,7 +251,10 @@ export class SpriteRuntime extends LeasedProvider {
       const next = this.lostScratch(key);
       if (next.entry !== entry || next.machine !== machine || next.home !== home)
         throw Error("Computer changed");
-      this.store.releaseLost(entry, () => commit({ lease: entry.lease.id, home }));
+      this.store.releaseLost(entry, () => {
+        commit({ lease: entry.lease.id, home });
+        this.#users?.forgetStopped(this.store.source);
+      });
       this.forget(entry);
     });
   }
@@ -222,6 +269,11 @@ export class SpriteRuntime extends LeasedProvider {
   protected async provision() {
     await this.#direct?.confirm();
     let machine = this.store.machine;
+    if (this.#users) {
+      // Bind before waking. A lost response must still be releasable.
+      this.store.bind(machine ?? { ...this.#assigned! });
+      return this.#users.enter(this.store.source);
+    }
     if (!machine && this.#assigned) {
       if (this.#assigned.reusable) await this.#api.assignedCold(this.#assigned);
       else await this.#api.fresh(this.#assigned);
@@ -268,13 +320,19 @@ export class SpriteRuntime extends LeasedProvider {
     await this.#api.ready(machine);
   }
   #workdir(entry: Reservation) {
+    const ref = this.#relayDirectory?.(entry.request.key);
+    if (ref !== undefined) {
+      if (!/^[0-9a-f]{64}$/.test(ref) || entry.request.directory) throw Error("Invalid relay directory");
+      return "/var/tmp/compute-" + ref + "/work";
+    }
     if (this.#scratch) return this.#scratch;
     if (this.#persistent) return this.#persistent.directory;
     return this.#transfer ? "/var/tmp/weave-work-" + entry.lease.id : "/workspace";
   }
   async #replica<T>(capture: boolean, use: (talk: Talk) => Promise<T>): Promise<T> {
     const machine = this.store.machine!;
-    if (capture) await this.#api.cold(machine);
+    if (this.#users && capture) await this.#users.enter(this.store.source);
+    else if (capture) await this.#api.cold(machine);
     try {
       await this.#api.ready(machine, capture);
       const socket = this.#api.connect(machine, { replica: true });
@@ -282,7 +340,7 @@ export class SpriteRuntime extends LeasedProvider {
       await this.#api.ready(machine);
       return result;
     } finally {
-      if (capture) await this.#api.cold(machine);
+      if (capture && !this.#users) await this.#api.cold(machine);
     }
   }
   #exchange: Exchange = async (script, limit) => {
@@ -342,6 +400,7 @@ export class SpriteRuntime extends LeasedProvider {
   }
   protected override async materialize(r: Reservation) {
     if (this.#direct?.attached(r.request.key)) return this.#direct.prepare(r.request.key);
+    if (this.#relayDirectory?.(r.request.key)) return;
     if (this.#scratch) {
       const path = this.#scratch;
       // The setup helper and command run under the same isolated UID.
@@ -383,6 +442,10 @@ printf 'weave-ready\\n'
         throw new SpawnRefused("Unverified command input");
       }
     }
+    if (this.#users) {
+      r.run!.supervised = true;
+      this.store.save(r);
+    }
     const session = this.#track(r);
     await session.open({
       directory,
@@ -409,8 +472,8 @@ printf 'weave-ready\\n'
     this.#live(entry.run!.handle).rearm(deadline);
   }
 
-  // Keep the verified replica. Remove only the per-lease Environment
-  // directory after a cold stop and confirmed publication. A missing
+  // Keep the verified replica. Remove only this Environment after
+  // publication and proof that the last writer stopped. A missing
   // acknowledgement can repeat this step, never the user's command.
   async #park() {
     const [entry] = this.store.active.values();
@@ -421,8 +484,10 @@ printf 'weave-ready\\n'
     )
       throw Error("Unpublished Computer");
     const home = this.store.preparedDirectory();
-    if (home === undefined) await this.#api.cold(this.store.machine!);
-    else {
+    if (home === undefined || entry.cleaned) {
+      if (this.#users) await this.#users.leave(this.store.source);
+      else await this.#api.cold(this.store.machine!);
+    } else {
       if (typeof home !== "string" || !/^weave-env-[a-f0-9-]{36}$/.test(home))
         throw Error("Invalid lease directories");
       const clean = `set -eu
@@ -443,8 +508,19 @@ CLEAN
 printf 'weave-clean\n'
 `;
       await this.cleanupAttempts!.run(entry.lease.id, async () => {
-        const result = await this.#collect(clean, 12);
-        if (result.toString() !== "weave-clean\n") throw Error("Cleanup not confirmed");
+        try {
+          if (this.#users) await this.#users.enter(this.store.source);
+          const result = await (this.#users ? this.#exchange : this.#collect)(clean, 12);
+          if (result.toString() !== "weave-clean\n") throw Error("Cleanup not confirmed");
+          // Persist before the last-user stop. Losing its acknowledgement
+          // must never cost a second wake or another cleanup allowance.
+          if (this.#users) {
+            entry.cleaned = true;
+            this.store.save(entry);
+          }
+        } finally {
+          await this.#users?.leave(this.store.source);
+        }
       });
     }
     this.store.bind(null);

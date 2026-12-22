@@ -37,7 +37,7 @@ import { State, type Run } from "./state.ts";
 
 export type { Recovery, Choices, Peer };
 export type MachineFolder = {
-  open: (pair: string, scope: string, current: Guard) => Peer;
+  open: (pair: string, scope: string, current: Guard, key: string) => Peer;
   ownership?: { uid: number; gid: number };
   // A non-retaining provider requires independently recoverable storage.
   disposable?: boolean;
@@ -67,7 +67,8 @@ export class Direct implements Workspace {
   register(id: string, channel: Channel, ownership?: { uid: number; gid: number }) {
     check(!this.#machines.has(id));
     this.#machines.set(id, {
-      open: (pair, scope, current) => client(channel, pair, current),
+      open: (pair, scope, current, key) =>
+        client((ref, body, allowed) => channel(ref, body, allowed, key), pair, current),
       ownership,
       continuous: !ownership,
     });
@@ -89,6 +90,11 @@ export class Direct implements Workspace {
       );
     }
     return this.#state.register(key, { source, computer, continuous });
+  }
+  ownershipKey(work: Work) {
+    return work.kind === "directory"
+      ? hash(this.#state.claim(work.reference).source.root)
+      : hash("hosted:" + work.tree);
   }
   accepts(d: Description, w: Work) {
     if (!d.directories) return false;
@@ -140,7 +146,7 @@ export class Direct implements Workspace {
         return { peer: helper(o.binary, r.copy, current), live };
       }
       check(machine, "No verified peer");
-      return { peer: machine.open(r.pair, r.scope, current), live };
+      return { peer: machine.open(r.pair, r.scope, current, r.binding.key), live };
     };
     return {
       source,

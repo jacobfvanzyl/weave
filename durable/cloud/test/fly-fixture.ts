@@ -7,11 +7,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 import { bootstrapReplica } from "../../../compute/engine/sprites/stream.ts";
+import { verifier } from "../../../compute/engine/sprites/directory.ts";
 import { python } from "./replica.ts";
 import { tmpdir } from "node:os";
 import { Response, WebSocketPair } from "miniflare";
 import { simulatedAccount } from "./subscription.ts";
 import {
+  controlTask,
+  supervisor,
   actions,
   configuration,
   endpoint,
@@ -88,13 +91,17 @@ export async function fixture(
     work: "",
     run: (_work: string) => {},
     beforeTransfer: async () => {},
+    verifyDirectory: undefined as undefined | ((ref: string, data: Buffer) => Buffer),
     cleaned: [] as string[],
     setupFault: "" as "" | "lost" | "missing" | "reject" | "disconnected" | "handshake",
     setupScripts: [] as string[],
     loseClean: false,
     failClean: false,
+    loseStop: false,
     last: null as null | number,
     launches: 0,
+    tasks: new Map<string, { code?: number; stop?: () => void }>(),
+    loseExitProof: false,
     transfers: [] as { kind: string; entries: number; bytes: number }[],
     refuseLaunch: false,
     streamCommand: "",
@@ -211,8 +218,16 @@ export async function fixture(
           }
           if (req.method === "POST" && url.pathname === path + "/stop") {
             assert.deepEqual(await req.json(), { cold: true });
+            assert.ok(
+              [...f.tasks.values()].every((v) => v.code !== undefined),
+              "A command was still live during a cold stop",
+            );
             f.events.push("stop");
             f.phase = "cold";
+            if (f.loseStop) {
+              f.loseStop = false;
+              return new Response(null, { status: 502 });
+            }
             return new Response("stopped");
           }
           if (req.method === "DELETE" && url.pathname === path) {
@@ -224,6 +239,61 @@ export async function fixture(
           if (url.pathname === path + "/exec" && req.headers.get("upgrade") === "websocket") {
             assert.equal(f.phase, "running");
             const argv = url.searchParams.getAll("cmd");
+            if (argv.at(-3) === supervisor && argv.at(-2) !== "run") {
+              const [client, server] = Object.values(new WebSocketPair());
+              const action = argv.at(-2)!;
+              const id = argv.at(-1)!;
+              assert.ok(action === "verify" || action === "TERM" || action === "KILL");
+              assert.deepEqual(argv, controlTask(id, action));
+              const r = f.tasks.get(id);
+              assert.ok(r);
+              server.accept();
+              server.addEventListener("message", () => {
+                if (action === "verify") {
+                  if (f.loseExitProof || r.code === undefined) {
+                    server.send(Buffer.from([3, 1]));
+                    return;
+                  }
+                  server.send(Buffer.from("\x01stopped " + r.code + "\n"));
+                } else {
+                  f.events.push("signal");
+                  r.stop?.();
+                  server.send(Buffer.from("\x01requested\n"));
+                }
+                server.send(Buffer.from([3, 0]));
+              });
+              server.send(JSON.stringify({ type: "session_info", session_id: "receipt", tty: false }));
+              return new Response(null, { status: 101, webSocket: client });
+            }
+            if (argv.at(-2) === "/usr/local/libexec/compute-directory" && f.verifyDirectory) {
+              const ref = argv.at(-1)!;
+              assert.deepEqual(argv, verifier(ref));
+              assert.equal(url.searchParams.get("dir"), "/var/tmp");
+              assert.equal(url.searchParams.get("path"), "/usr/bin/sudo");
+              const [client, server] = Object.values(new WebSocketPair());
+              server.accept();
+              const chunks: Buffer[] = [];
+              server.addEventListener("message", (e) => {
+                try {
+                  const b = Buffer.from(e.data as ArrayBuffer);
+                  if (!b[0]) {
+                    chunks.push(b.subarray(1));
+                    return;
+                  }
+                  assert.deepEqual(b, Buffer.from([4]));
+                  const result = f.verifyDirectory!(ref, Buffer.concat(chunks));
+                  for (let n = 0; n < result.length; n += 32768)
+                    server.send(Buffer.concat([Buffer.from([1]), result.subarray(n, n + 32768)]));
+                  server.send(Buffer.from([3, 0]));
+                } catch (error) {
+                  if (process.env.WEAVE_TEST_HELPER_TRACE === "1") console.error(error);
+                  f.bad.push("verifier");
+                  server.close(1011);
+                }
+              });
+              server.send(JSON.stringify({ type: "session_info", session_id: "verifier-1", tty: false }));
+              return new Response(null, { status: 101, webSocket: client });
+            }
             for (const opt of [
               "--no-new-privs",
               "--clear-groups",
@@ -242,6 +312,27 @@ export async function fixture(
             }
             const [client, server] = Object.values(new WebSocketPair());
             server.accept();
+            const task: { code?: number; stop?: () => void } = {};
+            if (reusable && argv.at(-1) !== "-s" && argv.at(-1) !== bootstrapReplica) {
+              const offset = argv.indexOf(supervisor);
+              assert.ok(offset > 0);
+              assert.equal(argv[offset + 1], "run");
+              const key = argv[offset + 2];
+              assert.match(key, /^[a-f0-9-]{36}$/);
+              assert.ok(!f.tasks.has(key));
+              f.tasks.set(key, task);
+              const send = server.send.bind(server);
+              server.send = (body) => {
+                if (typeof body === "string") {
+                  const v = JSON.parse(body);
+                  if (v.type === "exit") task.code = v.exit_code;
+                } else {
+                  const frame = Buffer.from(body as ArrayBuffer);
+                  if (frame[0] === 3) task.code = frame[1];
+                }
+                send(body);
+              };
+            }
             if (argv.at(-1) === bootstrapReplica) {
               assert.ok(reusable);
               await f.beforeTransfer();
@@ -294,7 +385,7 @@ export async function fixture(
             if (argv.at(-1) === backgroundCommand) {
               f.events.push("launch");
               f.launches++;
-              f.release = () => server.send(Buffer.from([3, 143]));
+              task.stop = f.release = () => server.send(Buffer.from([3, 143]));
               server.send(JSON.stringify({ type: "session_info", session_id: "job-1", tty: false }));
               server.send(Buffer.from("\x01ready\n"));
               server.send(Buffer.from("\x02warning\n"));
@@ -305,7 +396,7 @@ export async function fixture(
               else assert.deepEqual(argv.slice(-4), ["/bin/bash", "--noprofile", "--norc", "-i"]);
               f.events.push("launch");
               f.launches++;
-              f.release = () => server.send(JSON.stringify({ type: "exit", exit_code: 0 }));
+              task.stop = f.release = () => server.send(JSON.stringify({ type: "exit", exit_code: 0 }));
               server.addEventListener("message", ({ data }) => {
                 if (typeof data === "string") {
                   const { type, cols, rows } = JSON.parse(data);
@@ -407,8 +498,11 @@ export async function fixture(
                   assert.equal(argv.at(-1), command);
                   if (reusable) {
                     const folder = argv[argv.indexOf("-C") + 1];
-                    assert.match(folder, /^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/);
-                    const work = join(disk, basename(folder));
+                    if (f.verifyDirectory) assert.match(folder, /^\/var\/tmp\/compute-[a-f0-9]{64}\/work$/);
+                    else assert.match(folder, /^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/);
+                    const work = f.verifyDirectory
+                      ? join(disk, basename(folder.slice(0, -5)), "work")
+                      : join(disk, basename(folder));
                     if (f.work) assert.equal(f.work, work);
                     f.work = work;
                     assert.equal(readFileSync(join(work, "project"), "utf8"), f.source);
@@ -418,7 +512,7 @@ export async function fixture(
                   f.events.push("launch");
                   f.launches++;
                   send("done");
-                  f.release = () => server.send(Buffer.from([3, 7]));
+                  task.stop = f.release = () => server.send(Buffer.from([3, 7]));
                   if (!f.delay) f.release();
                 }
               } catch (error) {

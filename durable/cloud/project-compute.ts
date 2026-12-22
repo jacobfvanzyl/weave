@@ -116,6 +116,13 @@ export class ProjectCompute {
     return { kind: "decision", id: action.id, allow: action.allow };
   }
 
+  linkDirect(who: Pick<Permit, "id" | "version">, request: string, target: string) {
+    return this.fleet.linkDirect(who, request, target);
+  }
+  direct(request: Request) {
+    return this.run(undefined, (fleet) => fleet.direct(request));
+  }
+
   access(verifier: string, redeemFor?: string) {
     return this.grants.authenticate(verifier, redeemFor);
   }

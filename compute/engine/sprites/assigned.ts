@@ -110,9 +110,20 @@ export async function verifyScope({ machine, token }: Assignment) {
 // Run even the transfer helpers as a separate unprivileged UID. Never
 // execute checkout contents during setup or as the image's sudo user.
 // The PID namespace dies with its init, including daemonized grandchildren.
-// A provider cold-stop separates the command from the final collector.
-export function isolated(argv: string[], directory: string, helper: boolean | "replica") {
-  if (helper ? directory !== "/var/tmp" : !/^\/var\/tmp\/(?:weave-work-[a-f0-9-]{36}|compute-[a-f0-9]{64}\/work)$/.test(directory))
+// On concurrent assignments a protected PID 1 verifies there are no
+// descendants left before an individual collector can enter the directory.
+export const supervisor = "/usr/local/libexec/compute-task";
+export function controlTask(id: string, mode: "verify" | "TERM" | "KILL") {
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw Error("Invalid command receipt");
+  return ["/usr/bin/sudo", "-n", "--", "/usr/bin/env", "-i", supervisor, mode, id];
+}
+export function isolated(argv: string[], directory: string, helper: boolean | "replica", task?: string) {
+  if (task !== undefined && (helper || !/^[0-9a-f-]{36}$/.test(task))) throw Error("Invalid command receipt");
+  if (
+    helper
+      ? directory !== "/var/tmp"
+      : !/^\/var\/tmp\/(?:weave-work-[a-f0-9-]{36}|compute-[a-f0-9]{64}\/work)$/.test(directory)
+  )
     throw Error("Invalid isolated directory");
   return [
     "/usr/bin/sudo",
@@ -125,6 +136,7 @@ export function isolated(argv: string[], directory: string, helper: boolean | "r
     "--mount-proc",
     "--kill-child",
     "--",
+    ...(task ? [supervisor, "run", task] : []),
     "/usr/bin/setpriv",
     "--reuid=23456",
     "--regid=23456",

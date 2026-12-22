@@ -28,6 +28,9 @@ export type Run = {
   deadline: number;
   session?: string;
   remote?: import("../contract/machine.ts").Remote;
+  // Persist before dispatch. Legacy sessions never acquire a new supervisor.
+  supervised?: true;
+  reaped?: true;
   cancelling?: boolean;
   disconnected?: number;
   lost?: boolean;
@@ -40,6 +43,8 @@ export type Reservation = {
   state: "acquired" | "prepared" | "installing" | "attached" | "detached" | "released";
   missing?: number;
   synchronized?: true;
+  // A confirmed Environment removal survives an ambiguous provider stop.
+  cleaned?: true;
   run?: Run;
 };
 

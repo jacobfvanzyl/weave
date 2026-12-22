@@ -4,7 +4,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { CommandAction, CommandResult } from "../../../protocol/thread/v2.ts";
-import { fixture, read, edit } from "./fly-fixture.ts";
+import { fixture, read, edit, backgroundCommand } from "./fly-fixture.ts";
 import { outbound } from "./outbound.ts";
 import { client } from "./paired-cli.ts";
 import { privateTree } from "./private.ts";
@@ -41,6 +41,158 @@ async function setup(
   return { host, mac, tablet, run };
 }
 
+test(
+  "independent Sprite writers overlap, a queued writer can stop and only the last release parks",
+  options,
+  async (t) => {
+    const { p, f, mac, ipad, status } = await fixture(t, true);
+    await p.operator("compute/authorize", f.grant);
+    const computer = "fly-sprite";
+    const a = device(mac),
+      b = device(ipad);
+    const other = await ipad.catalog({ kind: "createProject", name: "Another", key: "second-project" });
+    assert.equal(other.kind, "project");
+    const run = { kind: "exec", computer, command: backgroundCommand, tree, key: "active" } as const;
+    const first = execution(await a(run)).info.id;
+    const jobs = control(ipad);
+    await jobs.until(first, (j) => j.state === "running");
+    const behind = execution(await b({ ...run, key: "behind" })).info.id;
+    const second = execution(await b({ ...run, key: "independent", tree: other.project.id })).info.id;
+    await jobs.until(second, (j) => j.state === "running");
+    assert.equal(execution(await a({ kind: "status", id: behind })).info.state, "queued");
+    assert.equal(f.launches, 2);
+    const third = execution(
+      await b({ kind: "exec", computer, command: "uname -sm", key: "no-tree", waitMs: 8000 }),
+    );
+    assert.equal(third.info.exitCode, 0);
+    assert.equal(output(third), "Linux x86_64\n");
+    assert.equal(f.events.includes("stop"), false);
+    await a({ kind: "stop", key: "stop-queued", id: behind });
+    await jobs.until(behind, (j) => j.state === "cancelled");
+    await b({ kind: "stop", key: "stop-second", id: second });
+    await jobs.until(second, (j) => j.state === "cancelled");
+    assert.equal(f.phase, "running");
+    assert.equal(execution(await b({ kind: "status", id: first })).info.state, "running");
+    assert.equal(execution(await a(run)).info.id, first);
+    await a({ kind: "stop", key: "stop-first", id: first });
+    await jobs.until(first, (j) => j.state === "cancelled");
+    assert.equal(f.phase, "cold");
+    assert.equal(f.events.filter((e) => e === "stop").length, 1);
+    assert.equal(f.launches, 3);
+    assert.equal((await status()).state, "ready");
+  },
+);
+test("a lost final stop reply never repeats cleanup, command or paid wake", options, async (t) => {
+  const { p, f, mac, status } = await fixture(t, true);
+  await p.operator("compute/authorize", f.grant);
+  f.loseStop = true;
+  const action = {
+    kind: "exec",
+    computer: "fly-sprite",
+    key: "lost-stop",
+    command: "uname -sm",
+    waitMs: 0,
+  } as const;
+  const id = execution(await device(mac)(action)).info.id;
+  await control(mac).until(id, (r) => r.state === "succeeded");
+  for (let i = 0; i < 100 && (await status()).state !== "ready"; i++) await delay(90);
+  assert.equal((await status()).state, "ready");
+  assert.equal(execution(await device(mac)(action)).info.id, id);
+  assert.equal(f.launches, 1);
+  assert.equal(f.cleaned.length, 1);
+  assert.equal(f.events.filter((e) => e === "start").length, 1);
+  assert.equal(f.events.filter((e) => e === "stop").length, 1);
+  assert.equal(f.phase, "cold");
+});
+
+test(
+  "scratch processes stop independently and a missing writer proof prevents last release",
+  options,
+  async (t) => {
+    const { p, f, mac, ipad } = await fixture(t, true);
+    await p.operator("compute/authorize", f.grant);
+    const run = { kind: "exec", computer: "fly-sprite", command: backgroundCommand } as const;
+    const jobs = control(mac),
+      a = device(mac),
+      b = device(ipad);
+    const first = execution(await a({ ...run, key: "a" })).info.id;
+    await jobs.until(first, (j) => j.state === "running");
+    const second = execution(await b({ ...run, key: "b" })).info.id;
+    await jobs.until(second, (j) => j.state === "running");
+    assert.equal(f.launches, 2);
+    await a({ kind: "stop", key: "stop-a", id: first });
+    await jobs.until(first, (j) => j.state === "cancelled");
+    assert.equal(f.phase, "running");
+    assert.equal(execution(await b({ kind: "status", id: second })).info.state, "running");
+    f.loseExitProof = true;
+    await b({ kind: "stop", key: "stop-b", id: second });
+    await jobs.until(second, (j) => j.state === "publishing");
+    assert.equal(f.phase, "running");
+    f.loseExitProof = false;
+    await jobs.until(second, (j) => j.state === "cancelled");
+    assert.equal(f.phase, "cold");
+    assert.equal(f.launches, 2);
+  },
+);
+test(
+  "two native Threads overlap on the named Sprite and stopping one leaves the other active",
+  options,
+  async (t) => {
+    const { p, f, mac, ipad, account } = await fixture(t, true);
+    await p.operator("compute/authorize", f.grant);
+    await account.login(p);
+    const run = device(mac);
+    const start = async (name: string) => {
+      const thread = await mac.thread(await mac.create(name));
+      t.after(() => thread.close());
+      let requested = false;
+      account.usage.reply = () => {
+        if (requested) return "Done.";
+        requested = true;
+        return {
+          call_id: "call-" + name,
+          name: "weave_exec",
+          arguments: JSON.stringify({ computer: "fly-sprite", command: backgroundCommand }),
+        };
+      };
+      const turnId = "turn-" + name;
+      await thread.submit(turnId, "Start");
+      const { pending } = await thread.until("state", (s) => !!s.pending);
+      thread.send({
+        kind: "command",
+        generation: thread.generation,
+        key: "allow-" + name,
+        turnId,
+        action: { kind: "answer", requestId: pending!, answer: { kind: "decision", allow: true } },
+      });
+      return thread;
+    };
+    await start("first");
+    async function running(n: number) {
+      for (let i = 0; i < 110; i++) {
+        const r = await run({ kind: "commands" });
+        assert.equal(r.kind, "commands");
+        const items = r.commands.filter((job) => job.state === "running" && job.computer === "fly-sprite");
+        if (items.length === n) return items;
+        await delay(100);
+      }
+      throw Error("Commands did not overlap");
+    }
+    const [first] = await running(1);
+    await start("second");
+    const both = await running(2);
+    const second = both.find((r) => r.id !== first.id)!;
+    assert.equal(f.launches, 2);
+    await device(ipad)({ kind: "stop", key: "cancel-second", id: second.id });
+    await control(ipad).until(second.id, (r) => r.state === "cancelled");
+    assert.equal((await running(1))[0].id, first.id);
+    assert.equal(f.phase, "running");
+    await run({ kind: "stop", key: "cancel-first", id: first.id });
+    await control(ipad).until(first.id, (r) => r.state === "cancelled");
+    assert.equal(f.phase, "cold");
+    assert.equal(f.events.filter((e) => e === "stop").length, 1);
+  },
+);
 test("large standalone scripts cross workerd without an oversized Sprite URL", options, async (t) => {
   const { p, f, mac, status } = await fixture(t, true);
   await p.operator("compute/authorize", f.grant);

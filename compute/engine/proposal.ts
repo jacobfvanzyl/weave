@@ -12,6 +12,9 @@ export type Offer = Readonly<{
   price: Price & { monthlyLimitMicros?: number };
   // Cached control-plane observation. Must not probe or wake a Computer.
   online(): boolean;
+  // Only adapters that independently stop each command may narrow FIFO
+  // ownership. This is distinct from sharing a writable replica.
+  lane?(key: string, tree: string): string;
   // A Computer registration may own multiple private checkout directories.
   // Each one has its own receipt database, but shares the same queue and price.
   checkout?: {
@@ -117,7 +120,7 @@ export function propose(
     const availability: Availability =
       i.unavailable || !reachable(offer)
         ? "offline"
-        : (i.busy && !(processes && i.shareable)) || busy(i.placement.computer.id)
+        : (i.busy && !i.independent && !(processes && i.shareable)) || busy(i.placement.computer.id)
           ? "busy"
           : i.resident
             ? "ready"

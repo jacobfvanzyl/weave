@@ -49,9 +49,22 @@ export function mayRun(grant: ComputeGrant) {
   return mayPublish(grant) && permissions.includes("run") && permissions.includes("inspect");
 }
 
+export function mayDirect(grant: ComputeGrant) {
+  const p = grant.policy;
+  return !!(
+    mayRun(grant) &&
+    !grant.signInUntil &&
+    p.automatic &&
+    p.trustShared &&
+    p.allowMetered &&
+    p.permissions.includes("logs") &&
+    p.permissions.includes("stop")
+  );
+}
+
 export function runGuide(origin: string) {
   return (
-    "For a local directory with a separately configured Compute adapter, use compute list then compute exec NAME --here -- PROGRAM [ARG...] on that machine. This hosted link cannot authorize the local adapter. For Git through this link use weave_worktree_run. Select only an available Computer from weave_computers. Run `weave projects run . --origin " +
+    "For direct sync with a configured Computer, check compute list then run compute exec NAME --here -- PROGRAM [ARG...] locally. This needs no hosted tree. For a hosted copy of a Git checkout use weave_worktree_run. Select only an available Computer from weave_computers. Run `weave projects run . --origin " +
     origin +
     "` at the checkout root (or use $HOME/.local/bin/weave). Call weave_worktree_run with its public request, computer and command. " +
     "Then run `weave projects run . --request REQUEST` there. This syncs the worktree, runs once and syncs published edits back, even on failure. " +

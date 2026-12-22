@@ -150,6 +150,17 @@ down a permanent machine.
   allowance before use. It stops cold for the writer barrier and keeps the
   disk. Metering lag and disk storage are outside that allowance. No
   provisioning, allowance changes, destruction or administrative token.
+* For a Sprite managed by Weave use the [relay registration](../cloud/README.md#link-a-direct-compute-helper)
+  on the client. It shares the existing named machine, command history and
+  budget through the trusted link. The controller stores a private helper
+  key. The Fly credential stays with the service. Choose this registration
+  **instead of** assigning the same machine to a second controller.
+  Independent commands and distinct directories run concurrently. Another
+  writer to a busy checkout waits in order. A queued command can be stopped
+  without interrupting active work. Use separate Git worktrees for parallel
+  builds from the same repository. Resources and network ports are shared.
+  This relay supports commands and on-demand file sync. Use the paired
+  command surface for interactive Terminals.
 * A Boat registration takes `kind: "boat"`, an `id`, existing `sandbox`,
   absolute `directory`, `tokenFile` and positive `runMicros`. Set a
   controller `budgetMicros` for reservations. These owner estimates do not

@@ -131,9 +131,18 @@ by others [fixed entry point](compute-directory) and `pandofs-attach`
 under `/usr/local/libexec`, isolated verifier state, and the unprivileged
 command account with UID and GID 23456. The command account must have no
 access to administrative commands or credentials. The entry point accepts
-only the controller's 64-digit hexadecimal reference. The adapter confirms
-the cold stop before capturing writes and retains the disk. Boat currently
-accepts plain commands only. These provider checks use synthetic endpoints.
+only the controller's 64-digit hexadecimal reference. It locks that
+directory while a verifier is running. The standalone assignment adapter
+confirms a cold stop before capturing writes and retains the disk.
+
+For the [Weave relay](../../cloud/README.md#link-a-direct-compute-helper),
+the existing owner holds a reservation for each directory and maps the
+local pair to a private directory on that Sprite. The command supervisor
+mounts the selected copy and records an exit only after reaping all of the
+command's descendants. The controller returns edits using that proof, even
+while another directory is busy. The last user releases the machine. A
+missing proof blocks collection and preserves the checkout. Boat currently
+accepts plain commands only.
 
 ## Verification
 

@@ -146,11 +146,13 @@ the IDs from `weave trees` with your recovery
 records. That inventory contains private names.
 
 The reusable Sprite has a separate checkout directory for each Working Tree.
-One grant and one monthly spend limit cover them all. A running lease,
-unpublished changes or uncertain cleanup prevent switching. Review the
-original command before trying again. Commands on the same machine share
-a trust boundary and can access other directories on that machine. Run
-only code you trust on this personal Computer.
+One grant and one monthly spend limit cover them all. Different Threads
+can run simultaneously. Commands with no Working Tree share the machine's
+scratch space. Separate Working Trees can each have a writer. A second
+writer to one checkout waits and must still match its approved input.
+Pending changes and uncertain outcomes keep their original reservation.
+Review the existing command before trying again. CPU, memory, disk and
+network ports are shared. Run only code you trust on this personal Computer.
 
 ## Working Tree files
 
@@ -606,6 +608,51 @@ installing the matching sync engine and CLI. Existing clients can read
 published packs through the new Worker. A pre-pack Worker or offline
 reader cannot open a repository after the first packed publication.
 
+### Link a direct Compute helper
+
+Use this on a trusted machine that has standalone Compute, the PandoFS
+directory adapter and the existing personal Weave MCP link. Direct runs
+stream a directory through the Dispatcher to the assigned Sprite. Files
+return to the original checkout without a hosted Working Tree or R2 copy.
+They may persist on the Sprite. A command without `--here` uses scratch.
+
+Before enabling concurrent execution, verify the assignment is idle and
+install the pinned Linux `pandofs-attach`, [compute-directory](../pandofs/direct/compute-directory)
+and [compute-task](../compute/engine/sprites/compute-task) in
+`/usr/local/libexec` as root with mode 0700. Use the
+[assigned verifier requirements](../pandofs/direct/README.md#assigned-sprite).
+The supervisor needs Python 3, private PID and mount namespaces, procfs,
+setpriv and timeout. Keep `/var/lib/weave-compute` private to root.
+Do not run a separate Fly controller against this machine.
+
+1. From `cloud/` on the owner machine, use
+   `npm run --silent owner -- computer-status` to check the assigned
+   machine and read `helperTarget`. This public identifier pins the
+   organization, machine and monthly allowance.
+2. On the client, install [weave-compute-link](../durable/scripts/weave-compute-link.mjs)
+   beside `compute`. With the controller idle, run
+   `weave-compute-link install ORIGIN TARGET` with the exact HTTPS
+   origin and that identifier. Keep the private configuration and
+   `managed.key` on this machine. Running `weave-compute-link` again
+   prints only the public request.
+3. Compare the origin and target on both ends. Use the public request and
+   target from that machine alone. On the owner machine run
+   `npm run --silent owner -- computer-install-helper REQUEST.TARGET`.
+   Check a lost reply with `computer-check-helper REQUEST.TARGET`.
+4. Through the existing trusted personal MCP connection, call
+   `weave_link_compute` with the displayed `arguments`. This grants
+   everyone using that OS account direct execution and directory transfer
+   on the assigned machine. A scoped connection cannot activate a helper.
+   Revocation or narrowing of the underlying grant blocks the helper too.
+   Check `compute inspect fly-sprite` on the client.
+
+Run `compute exec fly-sprite --here -- make test` from the worktree
+root. Use a distinct worktree for each independent build. Keep the local
+command ID for `compute status ID`, `compute stop ID` or `compute resume ID`.
+Check both the exit and the file result. The hosted entry has its own
+process ID. A dropped client can leave the return pending. Keep the
+original state and resume that handle, even after a cold stop.
+
 ### Measure Git worktree sync locally
 
 See the [direct upload measurements](../docs/research/2026-12-21-binary-uploads.md)
@@ -721,8 +768,9 @@ attaches and checks the replica before launch. Use `weave compute detach`
 to remove an idle attachment. Local caches may remain. Read the [command
 reference](../protocol/api/README.md#compute) for exact retries and controls.
 
-The personal Sprite keeps a directory per Working Tree and gets a fresh
-home directory for each command. On first use Weave places the approved
+The personal Sprite keeps a directory per Working Tree. Overlapping
+machine-only runs may share an Environment until its last use. On first
+use Weave places the approved
 files on disk. A later command rechecks the actual files. An exact match
 skips both the manifest and the file transfer. When the revision changes,
 the Tree compares directory IDs, skips identical subtrees and sends only
@@ -782,15 +830,19 @@ Keep credentials out of commands, logs and project files.
 
 ### Recovery and cleanup
 
-Even after a nonzero exit or cancellation, Weave requires a confirmed exit,
-stops the machine cold, starts the collector alone, compares two scans and
-stops it again. The Compute object records the approved base, operation,
-digest, page position and private receipts. Files stay on the Computer
-while PandoFS saves the changes in SQLite and archives them to R2.
-Weave commits only a complete selection and checks its exact proof.
-Unchanged commands reuse the original revision. A private helper removes
-only the per-lease home, then confirms a cold stop. The replica, ID, spending
-limit and sealed grant survive. No wake is scheduled while idle. After
+Each command runs under its own PID namespace supervisor. Stop targets that
+command. Even after a nonzero exit or cancellation, collection requires a
+confirmed exit and a protected receipt that all descendants have stopped.
+A missing proof leaves the result uncertain. Other commands, verifier
+transfers and file returns keep the machine awake.
+
+For hosted trees, the Compute object records the approved base, operation,
+digest, page position and private receipts. Files stay on the Computer while
+PandoFS saves the changes in SQLite and archives them to R2. Weave commits
+only a complete selection and checks its exact proof. Unchanged commands
+reuse the original revision. A private helper removes the finished
+Environment. Only the last user confirms a cold stop. The replica, ID,
+spending limit and sealed grant survive. No wake is scheduled while idle. After
 a lost reply, check `computer-status` and the existing command before
 doing anything else. Never rerun the original command to recover publication.
 

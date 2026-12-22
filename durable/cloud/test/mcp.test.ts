@@ -872,6 +872,295 @@ async function personalSession(t: TestContext, p: Awaited<ReturnType<typeof fixt
   return { ...owner, auth, grant, creds, ...(await session(t, p.origin, creds.access_token)) };
 }
 
+import { randomUUID, randomBytes } from "node:crypto";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, realpathSync } from "node:fs";
+import { promisify } from "node:util";
+import { proof, target } from "../direct.ts";
+test(
+  "direct reservation and lost launch reply survive restart, release is idempotent and scoped",
+  withCli,
+  async (t) => {
+    const { p, f, status } = await fixture(t, true, false, true);
+    const { call, json, grant } = await personalSession(t, p);
+    await p.operator("compute/authorize", f.grant);
+    const secret = randomBytes(32).toString("hex");
+    const link = { request: proof(secret), target: target(f.grant) };
+    await p.operator("compute/install-helper", link);
+    assert.equal((await call("weave_link_compute", link))?.linked, true);
+    const reserve = {
+      kind: "reserve",
+      id: "fly-sprite",
+      uid: 23456,
+      gid: 23456,
+      maxRuntimeMs: 3600000,
+      monthlyLimitMicros: 5000000,
+    };
+    const release = { kind: "release" };
+    const op = async (ticket: string, action: object, code = 200, auth = secret) => {
+      const r = await fetch(p.origin + "/compute/direct", {
+        method: "POST",
+        headers: {
+          "X-Compute-Lease": ticket,
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + auth,
+          "X-Compute-Target": link.target,
+        },
+        body: JSON.stringify(action),
+      });
+      assert.equal(r.status, code);
+      return code === 200 ? await r.json() : null;
+    };
+    const a = randomUUID(),
+      b = randomUUID();
+    assert.equal(await op(a, reserve, 403, "0".repeat(64)), null);
+    f.extra = true;
+    await op(a, reserve, 403);
+    const start = { kind: "start", launch: randomUUID(), command: "uname -sm" };
+    await op(a, start, 403);
+    assert.equal(f.launches, 0);
+    f.extra = false;
+    assert.deepEqual(await op(a, reserve), { reserved: true });
+    assert.deepEqual(await op(a, reserve), { reserved: true });
+    assert.deepEqual(await op(b, reserve), { reserved: true });
+    await op(a, start);
+    for (let i = 0; i < 60 && !f.launches; i++) await new Promise((r) => setTimeout(r, 80));
+    assert.equal(f.launches, 1);
+    for (let i = 0; i < 100 && f.phase !== "cold"; i++) await new Promise((r) => setTimeout(r, 80));
+    await p.restart();
+    const seen = (await op(a, { kind: "lookup", launch: start.launch })) as { id: string };
+    assert.match(seen.id, /^wp-/);
+    assert.deepEqual(await op(a, start), seen);
+    await op(a, { ...start, command: "another command" }, 403);
+    await op(b, { kind: "stop", id: seen.id }, 403);
+    const page = (await op(a, { kind: "read", id: seen.id, cursor: 0 })) as { next: number };
+    assert.ok(page.next > 0);
+    const last = (await op(a, { kind: "read", id: seen.id, cursor: page.next })) as { exit: unknown };
+    assert.deepEqual(last.exit, { kind: "exited", code: 0 });
+    await op(a, release);
+    await op(a, release);
+    assert.deepEqual(await op(a, reserve), { reserved: false });
+    await op(b, release);
+    assert.equal((await status()).state, "ready");
+    assert.equal(f.launches, 1);
+    await json("compute", "unlink", grant.id, "--json");
+    await op(randomUUID(), reserve, 403);
+  },
+);
+const relayOptions = {
+  ...withCli,
+  skip:
+    withCli.skip || !process.env.COMPUTE_BINARY || !process.env.PANDOFS_ATTACH || !process.env.DIRECT_MODULE,
+};
+test(
+  "direct relay through a personal link returns exit 7 and the original files once",
+  relayOptions,
+  async (t) => {
+    const { p, f, status } = await fixture(t, true, false, true);
+    const { call, json, grant } = await personalSession(t, p);
+    await p.operator("compute/authorize", f.grant);
+    const home = join(f.disk, "owner"),
+      src = join(f.disk, "checkout");
+    for (const dir of [home, src]) await mkdir(dir, { mode: 0o700 });
+    const options = { binary: process.env.PANDOFS_ATTACH!, trustedLocal: true };
+    await writeFile(
+      join(home, "config.json"),
+      JSON.stringify({
+        computers: [{ kind: "local", id: "local" }],
+        workspace: { module: process.env.DIRECT_MODULE, options },
+      }),
+      { mode: 0o600 },
+    );
+    const targetId = target(f.grant);
+    const install = (...args: string[]) =>
+      JSON.parse(
+        execFileSync(
+          process.execPath,
+          [join(import.meta.dirname, "../../scripts/weave-compute-link.mjs"), ...args],
+          { env: { COMPUTE_HOME: home }, encoding: "utf8" },
+        ),
+      );
+    const request = install("install", p.origin, targetId);
+    assert.deepEqual(install(), request);
+    const token = await readFile(join(home, "managed.key"), "utf8");
+    const req = { request: proof(token), target: targetId };
+    assert.deepEqual(request, {
+      origin: p.origin,
+      computer: "fly-sprite",
+      tool: "weave_link_compute",
+      arguments: req,
+    });
+    const url = p.origin + "/compute/direct";
+    const headers = {
+      Authorization: "Bearer " + token,
+      "X-Compute-Target": targetId,
+      "X-Compute-Lease": randomUUID(),
+      "Content-Type": "application/json",
+    };
+    const reserve = JSON.stringify({
+      kind: "reserve",
+      id: "fly-sprite",
+      monthlyLimitMicros: 5000000,
+      maxRuntimeMs: 3600000,
+      uid: 23456,
+      gid: 23456,
+    });
+    const attempt = () => fetch(url, { method: "POST", headers, body: reserve });
+    assert.equal((await attempt()).status, 403);
+    await call("weave_link_compute", { ...req, target: "f".repeat(64) }, true);
+    await call("weave_link_compute", req, true);
+    await p.operator("compute/install-helper", req);
+    await call("weave_link_compute", { ...req, request: "e".repeat(64) }, true);
+    assert.equal((await call("weave_link_compute", req))?.linked, true);
+    assert.equal((await call("weave_link_compute", req))?.linked, true);
+    assert.equal(f.launches, 0);
+    await writeFile(join(src, "project"), f.source);
+    await writeFile(join(src, ".env"), "EXCLUDED");
+    const body = randomBytes(1200000);
+    await writeFile(join(src, "file"), body);
+    let handed = false;
+    f.verifyDirectory = (ref, data) => {
+      const n = data.indexOf(10);
+      const q = JSON.parse(data.subarray(0, n).toString());
+      const dir = join(f.disk, "compute-" + ref, "work");
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      assert.equal(q.side, "right");
+      // The unprivileged fixture verifies the same root. Linux separately
+      // runs the real UID handover and protected entry point.
+      const hand = q.kind === "handover";
+      if (hand) {
+        assert.equal(q.uid, 23456);
+        assert.equal(q.gid, 23456);
+        delete q.uid;
+        delete q.gid;
+        q.kind = "verify";
+        handed = true;
+      }
+      const a = spawnSync(options.binary, [realpathSync(dir), realpathSync(dir) + "-journal"], {
+        env: {},
+        input: Buffer.concat([Buffer.from(JSON.stringify(q) + "\n"), data.subarray(n + 1)]),
+        maxBuffer: 8 << 20,
+      });
+      assert.equal(a.status, 0, a.stderr.toString());
+      return hand
+        ? Buffer.from(
+            JSON.stringify({ ...JSON.parse(a.stdout.toString()), ownership: { uid: 23456, gid: 23456 } }) +
+              "\n",
+          )
+        : a.stdout;
+    };
+    f.run = (dir) => {
+      assert.ok(handed);
+      assert.equal(existsSync(join(dir, ".env")), false);
+      assert.deepEqual(readFileSync(join(dir, "file")), body);
+      writeFileSync(join(dir, "result"), body);
+    };
+    const cliAt = async (cwd: string, ...args: string[]) => {
+      const result = await promisify(execFile)(process.env.COMPUTE_BINARY!, ["--json", ...args], {
+        cwd,
+        env: { PATH: process.env.PATH, HOME: home, COMPUTE_HOME: home },
+        timeout: 45000,
+      }).catch((e) => {
+        if (e.code !== 7) throw e;
+        return e;
+      });
+      return JSON.parse(result.stdout);
+    };
+    const cli = (...args: string[]) => cliAt(src, ...args);
+    const launch = () => cli("exec", "fly-sprite", "--here", "--key", "relay-command", "--script", command);
+    const r = await launch();
+    assert.equal(r.info.exitCode, 7, JSON.stringify([r, f.events, f.bad]));
+    assert.equal(r.files.state, "applied");
+    assert.equal(r.info.revision, null);
+    assert.equal((await launch()).info.id, r.info.id);
+    assert.equal(f.launches, 1);
+    assert.deepEqual(f.bad, []);
+    assert.equal(f.phase, "cold");
+    assert.equal((await status()).state, "ready");
+    assert.equal(await readFile(join(src, "project"), "utf8"), "result\n");
+    assert.deepEqual(await readFile(join(src, "result")), body);
+    assert.equal(await readFile(join(src, ".env"), "utf8"), "EXCLUDED");
+    const history = await call("weave_commands");
+    assert.ok(Array.isArray(history?.commands) && history.commands.length === 1);
+    assert.equal(history.commands[0].exitCode, 7);
+    const inspect = async () => (await cli("inspect", "fly-sprite")).computer.available;
+    assert.equal(await inspect(), true);
+    f.delay = true;
+    f.source = "result\n";
+    const held = await cli("exec", "fly-sprite", "--here", "--detach", "--key", "hold", "--script", command);
+    for (let i = 0; i < 80 && f.launches < 2; i++) await new Promise((r) => setTimeout(r, 75));
+    assert.equal(f.launches, 2);
+    const follower = await cli(
+      "exec",
+      "fly-sprite",
+      "--here",
+      "--detach",
+      "--key",
+      "follower",
+      "--script",
+      command,
+    );
+    const other = await cli("exec", "fly-sprite", "--key", "independent", "--script", "uname -sm");
+    assert.equal(other.info.exitCode, 0);
+    assert.equal(f.phase, "running");
+    assert.equal(f.launches, 3);
+    assert.equal((await cli("status", follower.info.id)).info.state, "queued");
+    assert.equal((await cli("status", held.info.id)).info.state, "running");
+    // This independent return must be observed while the first command
+    // is still running and its second writer is queued.
+    const finishHeld = f.release,
+      heldWork = f.work;
+    const otherSource = join(f.disk, "second-checkout");
+    await mkdir(otherSource, { mode: 0o700 });
+    const originalRun = f.run;
+    await writeFile(join(otherSource, "project"), f.source);
+    f.delay = false;
+    f.work = "";
+    f.run = (dir) => {
+      assert.notEqual(dir, heldWork);
+      assert.equal(existsSync(join(dir, "file")), false);
+      writeFileSync(join(dir, "unique"), "second");
+    };
+    const independent = await cliAt(
+      otherSource,
+      "exec",
+      "fly-sprite",
+      "--here",
+      "--key",
+      "other-root",
+      "--script",
+      command,
+    );
+    assert.equal(independent.info.exitCode, 7);
+    assert.equal(independent.files.state, "applied");
+    assert.equal(await readFile(join(otherSource, "unique"), "utf8"), "second");
+    assert.equal(existsSync(join(src, "unique")), false);
+    assert.equal((await cli("status", follower.info.id)).info.state, "queued");
+    assert.equal((await cli("status", held.info.id)).info.state, "running");
+    assert.equal(f.phase, "running");
+    f.work = heldWork;
+    f.run = originalRun;
+    finishHeld();
+    for (let i = 0; i < 100 && (await status()).state !== "ready"; i++)
+      await new Promise((r) => setTimeout(r, 90));
+    let settled = false;
+    for (let i = 0; i < 90; i++) {
+      const r = await cli("status", follower.info.id);
+      if (r.info.state === "failed" && r.info.exitCode === 7) {
+        settled = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 75));
+    }
+    assert.ok(settled);
+    assert.equal(f.launches, 5);
+    assert.equal(f.phase, "cold");
+    await json("compute", "unlink", grant.id, "--json");
+    assert.equal((await attempt()).status, 403);
+    assert.equal(await inspect(), false);
+  },
+);
+
 const withSync = { ...withCli, skip: withCli.skip || process.env.WEAVE_TEST_SYNC !== "1", timeout: 150_000 };
 
 test(
@@ -2050,7 +2339,10 @@ test(
     const other = await session(t, p.origin, creds.access_token);
     const tools = (await sdk.listTools()).tools;
     assert.ok(tools.some((v) => v.name === "weave_projects"));
-    assert.ok(!tools.some((v) => /grant|admin|pair|push|link/.test(v.name)));
+    assert.deepEqual(
+      tools.filter((v) => /grant|admin|pair|push|link/.test(v.name)).map((t) => t.name),
+      ["weave_link_compute"],
+    );
     assert.deepEqual((await call("weave_projects"))?.projects, [{ id: "working", name: "Working Tree" }]);
     const created = await ipad.catalog({ kind: "createProject", name: "Second", key: "second" });
     assert.equal(created.kind, "project");

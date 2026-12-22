@@ -3,6 +3,9 @@
 
 import { z } from "zod";
 import { connect } from "./socket.ts";
+import { SpriteUsers } from "../../compute/engine/sprites/users.ts";
+import { DirectRuns, held, initializeDirect } from "./direct.ts";
+import type { Publisher } from "../mcp/worktree.ts";
 import { registerSprite } from "./sprite.ts";
 import { local, personal, launchHead, type Scope } from "./scope.ts";
 import { permanent } from "./permanent.ts";
@@ -72,8 +75,28 @@ function open(
     budgetMicros: slot.budget,
     computers: [],
   });
-  const sprite = registerSprite(db, pool, slot, scope, storeFor, (): boolean => !state.retired);
   const valid = (): boolean => !state.retired && Date.now() < deadline(slot);
+  const service = api(slot);
+  const users = slot.machine.reusable ? new SpriteUsers(db, service, slot.machine) : undefined;
+  const direct = new DirectRuns({
+    slot,
+    db,
+    grants,
+    api: service,
+    users,
+    key: (caller, key) => pool.commandKey(caller, key),
+    available: valid,
+  });
+  const sprite = registerSprite(
+    db,
+    pool,
+    slot,
+    scope,
+    storeFor,
+    (): boolean => !state.retired,
+    users,
+    (key) => direct.directory(key),
+  );
   const hosts = permanent(db, tree, storeFor, pool, machines);
   const jobs = processes(
     pool,
@@ -88,7 +111,7 @@ function open(
     (id) => label(storage, id),
   );
   hosts.refresh();
-  const state = { slot, db, jobs, pool, sprite, retired, valid, hosts };
+  const state = { slot, db, jobs, pool, sprite, retired, valid, hosts, direct };
   return state;
 }
 
@@ -148,7 +171,7 @@ function occupiedBy(current: Fleet, computer: string) {
   );
 }
 function busy(current: Machine) {
-  return current.sprite.busy() || occupied(current);
+  return !!held(current.db) || current.sprite.busy() || occupied(current);
 }
 
 function available(current: Machine) {
@@ -192,6 +215,7 @@ async function lostCommand(current: Machine, data: unknown, release: boolean) {
   const queue = pool.status("fly-sprite");
   if (
     !current.valid() ||
+    held(db) ||
     !route ||
     route.provider !== provider ||
     route.ticket.computer !== "fly-sprite" ||
@@ -259,6 +283,7 @@ export class ComputerFleet {
     this.storeFor = storeFor;
     this.copies = storeFor(scope.id);
     this.seal = seal;
+    initializeDirect(database(storage));
     storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS fly_slots (seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, retired INTEGER NOT NULL,removed INTEGER NOT NULL DEFAULT 0,iv BLOB,data BLOB)",
     );
@@ -297,6 +322,26 @@ export class ComputerFleet {
     if (current) return current;
     if (!this.machines?.list().length) return;
     return (this.local ??= unassigned(this.storage, this.scope, this.storeFor, this.grants, this.machines));
+  }
+  async linkDirect(who: Publisher, request: string, target: string) {
+    const state = await this.manager();
+    if (!state || this.changing === "assignment") throw Error("Computer unavailable");
+    return state.direct.link(who, request, target);
+  }
+  async direct(request: Request) {
+    const state = await this.manager();
+    if (!state || this.changing === "assignment") throw Error("Computer unavailable");
+    return state.direct.fetch(
+      request,
+      this,
+      () =>
+        this.changing !== "assignment" &&
+        !this.preserving &&
+        state.valid() &&
+        !state.sprite.lost() &&
+        !state.sprite.cleanup()?.blocked(),
+      () => this.arm(180000),
+    );
   }
   async plannedTree(id: string) {
     return (await this.service())?.jobs.store.read(id, true).info.tree;
@@ -451,7 +496,11 @@ export class ComputerFleet {
   }
   async owner(method: string, data: unknown) {
     if (method === "compute/authorize") await this.install(data);
-    else if (method === "compute/check-unknown" || method === "compute/release-unknown") {
+    else if (method === "compute/install-helper" || method === "compute/check-helper") {
+      const state = await this.manager();
+      if (!state || this.changing === "assignment") throw Error("Computer unavailable");
+      return state.direct.install(data, method === "compute/install-helper");
+    } else if (method === "compute/check-unknown" || method === "compute/release-unknown") {
       const current = await this.manager();
       if (!current || this.changing || this.pending || this.preserving || current.retired)
         throw Error("Computer unavailable");
@@ -610,11 +659,11 @@ export class ComputerFleet {
   // idle Computer it targets. Fence admission against the stored plan, not
   // caller input. Reads, replay and controls keep using the original job.
   private checkChange(admitting?: string) {
-    if (!this.changing) return;
     if (this.changing === "assignment") throw Error("Computer changing");
-    if (!admitting) return;
+    if (!admitting || !this.changing) return;
     const job = this.grants.jobs.read(admitting, true);
-    if (!job.approved && this.attaching(job.info.computer)) throw Error("Computer attaching a Working Tree");
+    if (!job.approved && this.changing.computer === job.info.computer)
+      throw Error("Computer attaching a Working Tree");
   }
 
   async person(
@@ -722,9 +771,11 @@ export class ComputerFleet {
     await this.storage.setAlarm(Date.now() + 30000);
     await jobs.tick();
     await current.pool.sweep();
+    const retry = sprite?.slot.machine.reusable && (await sprite.direct.park());
     const active = jobs.store.active(Date.now()).map((id) => jobs.store.read(id).info);
     if (
       !this.pending &&
+      !retry &&
       sprite?.sprite.cleanup()?.blocked() &&
       !active.some((a) => a.computer !== "fly-sprite")
     ) {
@@ -734,6 +785,7 @@ export class ComputerFleet {
     if (active.length || this.pending) {
       if (
         !this.pending &&
+        !retry &&
         (staged(current.db) || blockedCapture(current.db)) &&
         active.every((a) => a.state === "conflict")
       ) {
@@ -747,7 +799,10 @@ export class ComputerFleet {
       await this.storage.setAlarm(Date.now() + (publishing ? 500 * 2 ** this.failures : 750));
     } else if (!sprite || sprite.slot.machine.reusable) {
       // No polling, idle expiry or destruction for the private Computer.
-      if (!occupied(current)) await this.storage.deleteAlarm();
+      if (!occupied(current)) {
+        if (retry || held(current.db)) await this.storage.setAlarm(Date.now() + (retry || 30000));
+        else if (!this.pending && !occupied(current)) await this.storage.deleteAlarm();
+      }
     } else if (available(sprite)) await this.storage.setAlarm(deadline(sprite.slot));
     else {
       await this.retire(sprite);
