@@ -359,7 +359,7 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
     ...(c.service === "compute" ? { key } : {}),
   });
   if (!target) return refuse("Target unavailable");
-  const pin = file && !!services.files.pin;
+  const pin = file ? services.files.pin : c.service === "compute" && services.compute?.pin;
   if (c.service !== "mcp" && (target.tree !== context?.tree || (!pin && target.revision == null)))
     return refuse("Invalid working tree binding");
   c.target = target;

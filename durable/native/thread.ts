@@ -261,6 +261,21 @@ export class Thread {
     }));
   }
 
+  // For the private local owner only. Never add raw arguments to the
+  // public projection, nor resolve an answer against "whatever is pending".
+  reviewOperation(requestId: string) {
+    return this.#serial(() =>
+      this.#edit((s) => {
+        const c = s.turn?.call;
+        if (
+          !requestId || c?.requestId !== requestId || c.answer || s.turn?.cancel ||
+          (c.service !== "files" && c.service !== "compute")
+        ) return;
+        return copy({ tool: c.name, args: c.args, revision: c.target?.revision });
+      }),
+    );
+  }
+
   fileTarget() {
     return this.#serial(() => this.#edit((s) => selectFiles(s, this.services)?.tree ?? null));
   }
@@ -516,10 +531,8 @@ export class Thread {
     const work = async () => {
       const processes = c.service === "processes" ? this.services.processes : undefined;
       const preview = await processes?.preview(c).catch(() => undefined);
-      const binding =
-        c.service === "files" || c.service === "displays"
-          ? await files.pin?.(c.target).catch(() => undefined)
-          : undefined;
+      const service = c.service === "compute" ? this.services.compute : files;
+      const binding = processes ? undefined : await service?.pin?.(c.target).catch(() => undefined);
       await this.#serial(async () => {
         if (this.#stopping || this.#pinKey !== c.key) return;
         this.#pinKey = undefined;
@@ -565,7 +578,7 @@ export class Thread {
             return;
           }
           saved.target = { ...saved.target, revision: binding.revision, revisionId: binding.revisionId };
-          present(saved as Operation, c.service === "displays" ? this.services.displays! : files, append);
+          present(saved as Operation, c.service === "displays" ? this.services.displays! : service!, append);
         });
         await this.#advance();
       });

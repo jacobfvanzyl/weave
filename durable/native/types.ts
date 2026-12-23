@@ -89,6 +89,7 @@ type MaybeAsync<T> = T | Promise<T>;
 // A service may still be waiting for capacity after Pi records toolStarted.
 // Withdraw the wait on cancellation. A launch receipt still has to settle.
 export type Service = ComputeService<Operation, Receipt>;
+type Pin = (target: Target) => Promise<{ revision: number; revisionId: string }>;
 export type Services = {
   // Only explicit offers from the trusted service may be selected by the person.
   /** Refresh an optional remote inventory before a person reads or changes it. */
@@ -117,9 +118,9 @@ export type Services = {
     ): Promise<import("../../protocol/thread/v2.ts").Review>;
     repository?(target: Target): { repo: string; branch?: string } | undefined;
     // Select the grant synchronously. Resolve its revision outside Pi's commit.
-    pin?(target: Target): Promise<{ revision: number; revisionId: string }>;
+    pin?: Pin;
   };
-  compute?: Service;
+  compute?: Service & { pin?: Pin };
   processes?: Service & { named?: boolean; preview(op: Operation): Promise<Preview> };
   children?: Pick<Service, "start" | "authorized" | "reconcile" | "publish">;
   client?: Service & { caller: string; tools: ToolSpec[]; available(name: string): boolean };
