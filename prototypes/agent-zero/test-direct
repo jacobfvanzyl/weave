@@ -1,0 +1,15 @@
+#!/bin/bash
+# Offline test entrypoint supplied, byte-for-byte, in both disposable copies.
+set -euo pipefail
+cd "$(dirname "$0")/../pandofs"
+export PANDOFS_ATTACH="$PWD/../.tools/pandofs-attach"
+export GOMAXPROCS=2
+mkdir -p dist/direct
+if [[ ${1:-} == --check ]]; then
+  exec ../durable/node_modules/.bin/tsc -p ../.tools/direct.json
+fi
+../durable/node_modules/.bin/esbuild direct/index.ts direct/*.test.ts direct/hosted.fixture.ts \
+  --bundle --platform=node --format=esm --tsconfig=../.tools/direct.json \
+  --outdir=dist/direct --out-extension:.js=.mjs
+export LD_PRELOAD="$PWD/../.tools/descriptor.so"
+exec node --import ../.tools/scratch.mjs --test "$@" dist/direct/*.test.mjs

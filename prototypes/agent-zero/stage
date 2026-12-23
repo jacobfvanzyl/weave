@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Build the two offline projects outside this checkout. No later Git
+# objects, origin, evaluator scripts or ambient project configuration.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+base=82e342f35d51af4596436ba03537d38a25bc48d5
+pin=4803f8078c627e31f084166a0c05a96ed03095e6
+here=$PWD/prototypes/agent-zero
+out=$(mktemp -d /tmp/weave-lab-XXXXXXXX)
+repo=$out/baseline
+mkdir -p "$repo" "$out/empty"
+git archive "$base" | tar xf - -C "$repo"
+cd "$repo"
+(
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z
+  git init -q -b main --template="$out/empty"
+  git add --force --all
+  git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm 'Source snapshot'
+  mkdir -p .git/info
+  echo '/.tools/' >> .git/info/exclude
+)
+mkdir .tools
+cp "$here/test-direct" .tools/test
+cp "$here/scratch.mjs" .tools/
+gcc -Wall -Werror -O2 -fPIC -shared -o .tools/descriptor.so "$here/descriptor.c"
+for dir in compute durable; do
+  npm ci --prefix "$dir" --ignore-scripts --no-fund --no-audit >&2
+done
+manifest=$(cargo metadata --manifest-path pandofs/Cargo.toml --locked --format-version 1 \
+  --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" |
+  jq -er '.packages[] | select(.name == "pandofs") | .manifest_path')
+source_dir=$(dirname "$manifest")
+test "$(git -C "$source_dir" rev-parse HEAD)" = "$pin"
+mkdir "$out/native"
+git -C "$source_dir" archive "$pin" Cargo.toml Cargo.lock src | tar xf - -C "$out/native"
+git -C "$source_dir" archive "$pin" -- 'contracts/*.ts' 'service/*.ts' 'sdk/*.ts' | tar xf - -C .tools
+build_attach() {
+  cargo build --manifest-path "$out/native/Cargo.toml" --locked --target-dir "$out/build" --bin pandofs-attach
+  strip -o "$1" "$out/build/debug/pandofs-attach"
+}
+build_attach "$out/original-attach"
+# The historical verifier walks from /. Landlock denies listing ancestors.
+# Only the scratch build uses search-only descriptors for that traversal.
+python3 - "$out/native/src/native.rs" <<'PY'
+import json, subprocess, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+source = p.read_text()
+before = 'let mut dir = File::open(if path.is_absolute() { "/" } else { "." })?;'
+after = '''let mut dir: File = if path.is_absolute() {
+        fs::open("/", OFlags::PATH | OFlags::CLOEXEC | OFlags::DIRECTORY, Mode::empty())?.into()
+    } else { File::open(".")? };'''
+old = 'dir = child(&dir, n).with_context(|| format!("open directory {n:?}"))?'
+new = '''dir = match child(&dir, n) {
+    Ok(file) => file,
+    Err(err) if err.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::ACCESS) =>
+        fs::openat(&dir, n, OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::DIRECTORY | OFlags::PATH, Mode::empty())?.into(),
+    Err(err) => return Err(err),
+}'''
+assert source.count(before) == source.count(old) == 1
+p.write_text(source.replace(before, after).replace(old, new))
+# Derive the project's normal TypeScript aliases without embedding host paths.
+spec = Path("pandofs/build").read_text().split("jq -n --arg root \"$source_dir\" '")[1].split("' >dist/tsconfig.json")[0]
+config = json.loads(subprocess.check_output(["jq", "-n", "--arg", "root", ".", spec]).decode().replace("../../durable/","../durable/"))
+config["include"] = ["../pandofs/direct/*.ts"]
+Path(".tools/direct.json").write_text(json.dumps(config, indent=2))
+PY
+build_attach .tools/pandofs-attach
+# Make two copies with distinct inodes. Hard links could give a shell access
+# to its opponent's changes. Never include the parent directory in a grant.
+for name in a b; do
+  dest=$(mktemp -d /tmp/repo-XXXXXXXX)
+  cp --reflink=auto -a ./. "$dest/"
+  echo "$dest" > "$out/$name"
+done
+printf '%s\n' "$out"
