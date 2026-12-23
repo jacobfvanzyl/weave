@@ -4,6 +4,7 @@ import type { Socket } from "node:net";
 import { join } from "node:path";
 import type { Cursor, Frame, ResourceResult } from "../../protocol/thread/v2.ts";
 import type { Limits } from "./settings.ts";
+import type { Inference } from "../native/types.ts";
 
 export type Request =
   | { kind: "status" | "list" }
@@ -18,6 +19,8 @@ export type Request =
   | { kind: "frame"; frame: Frame; queuedOnly?: boolean }
   | { kind: "review"; requestId: string }
   | { kind: "inspect"; cursor: Cursor }
+  | { kind: "modelOptions" }
+  | { kind: "chooseModel"; generation: string; revision: number; choice: Inference }
   | { kind: "receipt"; generation: string; key: string; hash: string }
   | { kind: "usage" };
 

@@ -41,7 +41,12 @@ export type Settings = {
   billing: string;
   data: string;
 };
+export type Inference = { model: string; effort: Exclude<Settings["thinkingLevel"], "off" | "minimal"> };
+export type ModelOption = { model: string; efforts: Inference["effort"][] };
+export type InferenceState = { revision: number; current: Inference; next?: Inference };
 export type Grant = {
+  /** Optional choices within this provider and billing route, supplied by the local owner. */
+  choices?: () => Promise<ModelOption[]>;
   settings: Settings;
   apiKey?: string;
   subscription?: import("@earendil-works/pi-ai").CredentialStore;
@@ -179,6 +184,7 @@ export type PolicyState = {
   threadId: string;
   generation: string;
   settings: Settings & { placement: Placement };
+  inference?: InferenceState;
   /** Includes summary requests and attempts whose transport outcome was lost. */
   reserved?: number;
   home: string | null;

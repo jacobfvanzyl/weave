@@ -182,14 +182,29 @@ export async function renew(previous: Login): Promise<Login> {
   return { ...previous, ...session, idToken: session.idToken };
 }
 
-export async function supportsModel(access: string) {
+export async function planCatalog(access: string) {
   const r = await request("catalog", resource + "/models", {
     headers: { authorization: "Bearer " + access },
   });
-  const result = await r.json<{ models?: { slug: string; visibility: string }[] }>();
-  return (
-    Array.isArray(result.models) && result.models.some((m) => m.slug === planModel && m.visibility === "list")
-  );
+  const result = await r.json<{ models?: unknown[] }>();
+  if (!Array.isArray(result.models)) throw new GrantFailure("catalog");
+  const entry = z.object({
+    slug: z.string(),
+    visibility: z.literal("list"),
+    supported_reasoning_levels: z.array(z.union([z.string(), z.object({ effort: z.string() })])).nullish(),
+  });
+  return result.models.flatMap((raw) => {
+    const parsed = entry.safeParse(raw);
+    if (!parsed.success) return [];
+    const { slug, supported_reasoning_levels } = parsed.data;
+    return [
+      { id: slug, levels: supported_reasoning_levels?.map((l) => (typeof l === "string" ? l : l.effort)) },
+    ];
+  });
+}
+
+export async function supportsModel(access: string) {
+  return (await planCatalog(access)).some((m) => m.id === planModel);
 }
 
 export async function revoke(login: Login) {

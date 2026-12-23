@@ -2,7 +2,9 @@
 // The Thread sees an access-only Pi AI provider, never the renewal record.
 // No lookup of API keys, vendor logins, Dispatcher or Worker credentials.
 import { randomUUID } from "node:crypto";
-import { limits, type Limits } from "./settings.ts";
+import { effort as levels, limits, type Limits } from "./settings.ts";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
+import type { ModelOption } from "../native/types.ts";
 import { privateDatabase } from "../platform/subscription.ts";
 import { signIn } from "../scripts/chatgpt-login.ts";
 import {
@@ -11,6 +13,7 @@ import {
   exchange,
   GrantFailure,
   planModel,
+  planCatalog,
   renew,
   revoke,
   start,
@@ -74,6 +77,31 @@ export function account(path: string) {
       () => {},
     );
     return run;
+  }
+
+  // Only cache public model metadata. A new grant must fetch its own catalogue.
+  let catalog: { epoch: number; until: number; models: ModelOption[] } | undefined;
+  async function choices(provider: ReturnType<typeof plan>["provider"]) {
+    const epoch = Number(db.prepare("SELECT epoch FROM installation").get()!.epoch);
+    if (!status().ready) throw new GrantFailure("unavailable");
+    if (catalog?.epoch === epoch && catalog.until > Date.now()) return catalog.models;
+    const credential = await access();
+    if (!credential) throw new GrantFailure("unavailable");
+    const listed = await planCatalog(credential.access);
+    const known = provider.getModels();
+    const models = listed.flatMap(({ id, levels: allowed }) => {
+      const model = known.find((m) => m.id === id && m.api === "openai-responses");
+      if (!model) return [];
+      const supported = getSupportedThinkingLevels(model);
+      const efforts = levels.options.filter(
+        (e) => supported.includes(e) && (!allowed || allowed.includes(e)),
+      );
+      return efforts.length ? [{ model: id, efforts }] : [];
+    });
+    if (!models.length || db.prepare("SELECT epoch FROM installation").get()!.epoch !== epoch)
+      throw new GrantFailure("catalog");
+    catalog = { epoch, until: Date.now() + 60_000, models };
+    return models;
   }
 
   async function login(offer: (local: string) => void) {
@@ -143,6 +171,7 @@ export function account(path: string) {
         "local",
       );
       Object.assign(grant.settings, { thinkingLevel: effort, requests, tokens: requests * output });
+      grant.choices = () => choices(grant.provider);
       return grant;
     },
     async close() {

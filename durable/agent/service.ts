@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { z } from "zod";
 import { fingerprint } from "../../compute/canonical.ts";
 import type { Frame } from "../../protocol/thread/v2.ts";
-import type { View } from "../native/types.ts";
+import type { Inference, View } from "../native/types.ts";
 import { local } from "../native/local.ts";
 import { platformStore } from "../platform/store.ts";
 import { privateDatabase } from "../platform/subscription.ts";
-import { limits, type account } from "./account.ts";
+import { effort, limits, type account } from "./account.ts";
 import { capturedOutput, instructions, project, select, tools, workspace } from "./workspace.ts";
 import { endpoint, read, write, type Request } from "./wire.ts";
 
@@ -25,6 +25,7 @@ const creation = z.strictObject({
 });
 const threadId = z.string().regex(/^wt-d_[A-Za-z0-9_-]{20}$/);
 type Instance = {
+  selected?: Inference;
   viewers: Set<View>;
   active: ReturnType<typeof local>;
   output(key: string): string | undefined;
@@ -92,6 +93,16 @@ function supervisor(path: string, access: Access) {
           }
         });
       },
+    }).then(async (opened) => {
+      if (!grant.choices) return opened;
+      try {
+        const { inference } = await opened.thread.usage();
+        instance.selected = inference?.next ?? inference?.current;
+        return opened;
+      } catch (error) {
+        await opened.dispose();
+        throw error;
+      }
     });
     const instance: Instance = { active, viewers, output: (key) => output(key) };
     instances.set(id, instance);
@@ -130,6 +141,7 @@ function supervisor(path: string, access: Access) {
           readOnly: project.readOnly,
           yolo: !project.readOnly && project.yolo === true,
           ...limits,
+          ...instances.get(id)?.selected,
           updated: Number(row?.updated),
           title: summary?.title ?? null,
           activity: unhealthy.has(id) ? "unavailable" : (summary?.activity ?? "idle"),
@@ -170,11 +182,23 @@ function supervisor(path: string, access: Access) {
           return null;
         }
         case "review":
+        case "modelOptions":
+        case "chooseModel":
         case "receipt":
         case "inspect":
         case "usage": {
           if (!current || !view.attached) throw Error();
           const { thread } = await current.active;
+          if (request.kind === "modelOptions") return thread.modelOptions();
+          if (request.kind === "chooseModel") {
+            const prefs = await thread.chooseModel(
+              z.uuid().parse(request.generation),
+              z.int().nonnegative().parse(request.revision),
+              z.strictObject({ model: z.string().min(1).max(128), effort }).parse(request.choice),
+            );
+            current.selected = prefs.next ?? prefs.current;
+            return prefs;
+          }
           if (request.kind === "usage") return thread.usage();
           if (request.kind === "review") return (await thread.reviewOperation(request.requestId)) ?? null;
           if (request.kind === "receipt")

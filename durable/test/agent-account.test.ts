@@ -77,6 +77,59 @@ test("a local installation verifies its own plan once and offers only supported 
   await again.close();
 });
 
+test("model and effort change together at the next turn, across a parked question and restart", async (t) => {
+  const { a, login, usage } = setup(t);
+  await login();
+  await a.check();
+  usage.catalog.push(
+    { slug: "gpt-6.2-astra", visibility: "list", supported_reasoning_levels: [{ effort: "high" }] },
+    { slug: "gpt-6.2-sol", visibility: "hidden" },
+    { slug: "unknown", visibility: "list" },
+  );
+  const c = await open(t, fixtures, a.grant(limits.parse({})));
+  const { generation, models } = await c.thread.modelOptions();
+  assert.deepEqual(
+    models.map((m) => m.model),
+    ["gpt-6.3-astra", "gpt-6.2-astra"],
+  );
+  assert.deepEqual(models[1].efforts, ["high"]);
+  const choice = { model: "gpt-6.2-astra", effort: "high" } as const;
+  await assert.rejects(c.thread.chooseModel(generation, 0, { ...choice, effort: "max" }));
+  await assert.rejects(c.thread.chooseModel(generation, 0, { ...choice, model: "gpt-6.2-sol" }));
+  await assert.rejects(c.thread.chooseModel("wrong", 0, choice));
+  usage.reply = () =>
+    usage.requests.length === 1
+      ? { name: "weave_ask", call_id: "call_1", arguments: JSON.stringify({ question: "Continue?" }) }
+      : "done";
+  await c.submit("a", "ask");
+  const { requestId } = await c.wait("question");
+  await c.submit("b", "queued");
+  const prefs = await c.thread.chooseModel(generation, 0, choice);
+  assert.deepEqual(prefs.next, choice);
+  assert.equal(prefs.current.effort, "medium");
+  await assert.rejects(c.thread.chooseModel(generation, 0, choice));
+  await c.restart();
+  assert.deepEqual((await c.thread.usage()).inference, prefs);
+  await c.command("ok", "a", { kind: "answer", requestId, answer: { kind: "text", text: "yes" } });
+  await c.wait("turnEnded", 2);
+  assert.deepEqual(
+    usage.requests.map((r) => [r.model, r.reasoning?.effort]),
+    [
+      ["gpt-6.3-astra", "medium"],
+      ["gpt-6.3-astra", "medium"],
+      ["gpt-6.2-astra", "high"],
+    ],
+  );
+  await c.restart();
+  assert.deepEqual((await c.thread.usage()).inference, { revision: 1, current: choice });
+  await c.thread.chooseModel(generation, 1, { model: "gpt-6.3-astra", effort: "max" });
+  await c.submit("c", "third");
+  await c.wait("turnEnded", 3);
+  assert.equal(usage.requests.at(-1)?.reasoning?.effort, "max");
+  assert.equal(usage.requests.at(-1)?.model, "gpt-6.3-astra");
+  assert.equal((await c.thread.usage()).reserved, 4);
+});
+
 test("a failed or over-budget check cannot authorize a turn or retry after restart", async (t) => {
   const { a, dir, usage, login } = setup(t);
   usage.fault = "too-many";

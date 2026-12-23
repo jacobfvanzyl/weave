@@ -1,12 +1,12 @@
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { TemplateDefinition } from "../../protocol/thread/v2.ts";
-import type { Grant, Placement, AgentScope } from "./types.ts";
+import type { Grant, Inference, Placement, AgentScope } from "./types.ts";
 import { createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 
 // Install one pre-authorized provider. No ambient key lookup or fallback.
 // Only the non-secret configuration is bound to the private checkpoint.
 export function configure(
-  { provider, apiKey, settings, subscription, brokered }: Grant,
+  { provider, apiKey, settings, subscription, brokered, choices }: Grant,
   placement: Placement,
 ) {
   const { thinkingLevel, requests, tokens, billing, data } = settings;
@@ -54,7 +54,9 @@ export function configure(
     binding: { model, thinkingLevel, requests, tokens, billing, data, placement },
     agent: { model, thinkingLevel, instructions: "Use Weave tools. Never repeat an uncertain operation." },
     install(
-      reserve: () => Promise<false | { template?: TemplateDefinition; standing?: string }>,
+      reserve: () => Promise<
+        false | { template?: TemplateDefinition; standing?: string; inference?: Inference }
+      >,
       available: (name: string) => boolean = () => true,
       scope?: AgentScope,
     ) {
@@ -67,6 +69,24 @@ export function configure(
           const reservation = await reserve();
           if (!reservation) throw Error("Request limit reached");
           const policy = reservation.template;
+          // Pi can prepare a queued follow-up in the same commit that ends
+          // its predecessor. The reservation observes the actual turn even
+          // when that first request checkpoint still has the previous pair.
+          const pick = reservation.inference;
+          if (pick) {
+            const resolved = models.getModel(model.provider, pick.model);
+            if (!choices || !resolved || !getSupportedThinkingLevels(resolved).includes(pick.effort))
+              throw Error("Unsupported model selection");
+            if (
+              pick.model !== model.modelId &&
+              !(await choices()).some(
+                (item) => item.model === pick.model && item.efforts.includes(pick.effort),
+              )
+            )
+              throw Error("Model unavailable for this account");
+            m = resolved;
+            options = { ...options, reasoning: pick.effort };
+          }
           const instructions = [reservation.standing, policy?.instructions].filter(Boolean).join("\n\n");
           const maxTokens = Math.min(
             Math.floor((policy?.tokens ?? tokens) / (policy?.requests ?? requests)),

@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Action, Body, Cursor, Frame } from "../../protocol/thread/v2.ts";
 import { Transcript, type Batch } from "../ag-ui/transcript.ts";
 import type { Thread } from "../native/thread.ts";
+import type { Inference } from "../native/types.ts";
 import type { Limits, account } from "./account.ts";
 import { endpoint, read, write, type Detail, type Request } from "./wire.ts";
 
@@ -16,6 +17,7 @@ type Status = ReturnType<ReturnType<typeof account>["status"]> & {
   unhealthy: string[];
 };
 export type Listing = Limits & {
+  model?: string;
   id: string;
   path: string;
   activity: string;
@@ -117,6 +119,9 @@ export async function connect(path: string, expectedOwner?: string, signal?: Abo
     status,
     list: () => call<Listing[]>({ kind: "list" }),
     usage: () => call<Awaited<ReturnType<Thread["usage"]>>>({ kind: "usage" }),
+    modelOptions: () => call<Awaited<ReturnType<Thread["modelOptions"]>>>({ kind: "modelOptions" }),
+    chooseModel: (generation: string, revision: number, choice: Inference) =>
+      call<Awaited<ReturnType<Thread["chooseModel"]>>>({ kind: "chooseModel", generation, revision, choice }),
     create: (
       path: string,
       { review, ...config }: Partial<Limits> & { review?: boolean } = {},

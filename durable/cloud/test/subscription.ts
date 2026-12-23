@@ -8,6 +8,7 @@ import { Response, type DevConfig, type MiniflareWorkerConfig } from "miniflare"
 type Declaration = { type: string; name: string };
 type Payload = {
   model: string;
+  reasoning?: { effort: string };
   max_output_tokens?: number;
   tools?: Declaration[];
   input: { type?: string; tools?: Declaration[] }[];
@@ -71,6 +72,7 @@ export function simulatedAccount() {
     checks: 0,
     revoked: 0,
     lists: 0,
+    catalog: [] as { slug: string; visibility: string; supported_reasoning_levels?: { effort: string }[] }[],
     requests: [] as Payload[],
     rejected: [] as string[],
     reply: (_payload: Payload): Reply => "From the pilot",
@@ -163,13 +165,20 @@ export function simulatedAccount() {
             usage.lists++;
             if (broken("catalog")) return Response.json({ detail: "private detail" }, { status: 403 });
             return Response.json({
-              models: [{ slug: "gpt-6.3-astra", visibility: broken("model") ? "hidden" : "list" }],
+              models: [
+                { slug: "gpt-6.3-astra", visibility: broken("model") ? "hidden" : "list" },
+                ...usage.catalog,
+              ],
             });
           }
           if (target.pathname === "/v1/responses" && req.method === "POST") {
             const input = JSON.parse(text);
             assert.equal(input.max_output_tokens, undefined);
-            assert.ok(input.store === false && input.stream === true && input.model === "gpt-6.3-astra");
+            assert.ok(input.store === false && input.stream === true);
+            assert.ok(
+              input.model === "gpt-6.3-astra" ||
+                usage.catalog.some((m) => m.slug === input.model && m.visibility === "list"),
+            );
             assert.equal(req.headers.get("chatgpt-account-id"), null);
             if (text.includes("Reply with only the exact text WEAVE_OK")) {
               usage.checks++;

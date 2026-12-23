@@ -27,7 +27,7 @@ async function until(f: () => unknown) {
   }
   assert.fail("Timed out waiting for a Thread state transition");
 }
-async function setup(t: TestContext, review = true) {
+async function setup(t: TestContext, review = true, provide = () => grant()) {
   const dir = mkdtempSync(join(tmpdir(), "weave-service-"));
   const path = join(dir, "state"),
     repo = join(dir, "repo");
@@ -35,7 +35,7 @@ async function setup(t: TestContext, review = true) {
     env: { PATH: "/usr/bin:/bin", HOME: dir, GIT_CONFIG_NOSYSTEM: "1" },
   });
   const access = {
-    grant: () => grant(),
+    grant: provide,
     status: () => ({ model: "faux-1", configured: true, ready: true, check: null }),
   };
   let stop = await serve(path, access);
@@ -70,6 +70,68 @@ async function setup(t: TestContext, review = true) {
     },
   };
 }
+
+test(
+  "private model choices persist on exactly one Thread and stale pickers cannot overwrite them",
+  linux,
+  async (t) => {
+    const { client, c, id, view, repo, path, restart } = await setup(t, true, () => {
+      const g = grant({
+        models: [
+          { id: "faux-1", reasoning: true },
+          { id: "faux-2", reasoning: true },
+        ],
+      });
+      g.settings.thinkingLevel = "high";
+      g.choices = async () => [
+        { model: "faux-1", efforts: ["high"] },
+        { model: "faux-2", efforts: ["medium", "high"] },
+      ];
+      return g;
+    });
+    const other = await client();
+    await assert.rejects(other.modelOptions());
+    await other.attach(new Transcript(id));
+    const picker = await other.modelOptions();
+    const choice = { model: "faux-2", effort: "medium" } as const;
+    await assert.rejects(
+      c.chooseModel(picker.generation, picker.revision, { ...choice, model: "arbitrary" }),
+    );
+    assert.deepEqual((await c.chooseModel(picker.generation, picker.revision, choice)).current, choice);
+    await assert.rejects(other.chooseModel(picker.generation, picker.revision, picker.current));
+    const second = await other.create(repo, { effort: "high", review: true });
+    assert.equal((await c.list()).find((t) => t.id === second)?.model, "faux-1");
+    c.close();
+    other.close();
+    await restart();
+    const resumed = await client();
+    await resumed.attach(view);
+    const listing = (await resumed.list()).find((t) => t.id === id)!;
+    assert.equal(listing.model, "faux-2");
+    assert.equal(listing.effort, "medium");
+    assert.equal(listing.yolo, false);
+    assert.deepEqual((await resumed.modelOptions()).current, choice);
+    await resumed.submit("test", "first");
+    await until(() => view.outcome("first"));
+    assert.equal(view.outcome("first")?.kind, "completed");
+    assert.equal((await resumed.usage()).reserved, 1);
+    const { spawn } = await import("node:child_process");
+    const { once } = await import("node:events");
+    const cli = spawn(process.execPath, [join(import.meta.dirname, "../agent/cli.ts"), "attach", id], {
+      env: { PATH: "/usr/bin:/bin", WEAVE_AGENT_HOME: path },
+      cwd: repo,
+    });
+    let out = "";
+    cli.stdout.on("data", (chunk) => (out += chunk));
+    cli.stdin.end("/model\n/effort high\n/model faux-1\n");
+    const [code] = await once(cli, "close");
+    assert.equal(code, 0);
+    assert.match(out, /Current · faux-2 · medium/);
+    assert.match(out, /Current · faux-2 · high/);
+    assert.match(out, /Current · faux-1 · high/);
+    assert.equal((await resumed.usage()).reserved, 1);
+  },
+);
 
 test("writable Threads default to automatic edits, patches and shell but still ask questions", linux, async (t) => {
   const { client, c, id, view, seen, repo, restart } = await setup(t, false);

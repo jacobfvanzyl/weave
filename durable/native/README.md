@@ -73,6 +73,10 @@ to the running Thread.
   There is no automatic conversion of running v1 work.
 * The owner injects the model provider, model ID, reasoning effort, data
   choice, billing mode and turn limits separately from Session selection.
+  The local Agent can grant a choice of model and effort within that same
+  provider and account. Pi records the selected pair and any pending change
+  in the private Thread policy. A change takes effect after the current
+  turn settles, including when Pi starts a queued follow-up immediately.
   Each model request reserves its share of output before transport.
   The fixtures only allow synthetic input. The local adapter also accepts
   an explicit OpenAI API grant with consent to send data. No hosted

@@ -14,10 +14,10 @@ import type {
   TurnOutcome,
   TemplateVersion,
 } from "../../protocol/thread/v2.ts";
-import type { Append, PolicyState, Services, Settings, Snapshot, Turn } from "./types.ts";
+import type { Append, Inference, PolicyState, Services, Settings, Snapshot, Turn } from "./types.ts";
 import { threadChoices } from "./selection.ts";
 import type { Incoming } from "./protocol.ts";
-import { defineDoc, defineDocFamily, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
+import { configure, defineDoc, defineDocFamily, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
 import { canonical } from "../../compute/canonical.ts";
 import { validCommand, visible } from "./protocol.ts";
 
@@ -89,6 +89,16 @@ type Inbox = {
 };
 export type Session = { tx: Tx; root: Conversation; append: Append; live: LiveState; inbox: Inbox };
 export type Change<T> = (s: PolicyState, pi: Session) => T | Promise<T>;
+
+export async function activate(tx: Tx, root: Conversation, s: PolicyState, choice: Inference) {
+  await configure(tx, root.id, {
+    model: { provider: s.settings.model.provider, modelId: choice.model },
+    thinkingLevel: choice.effort,
+  });
+  s.inference!.current = choice;
+  delete s.inference!.next;
+}
+
 export async function session<T>(tx: Tx, root: Conversation, change: Change<T>): Promise<T> {
   const s = await tx.doc(Policy, root.id);
   const live = await tx.doc(LiveDoc, root.id);
@@ -110,6 +120,9 @@ export async function session<T>(tx: Tx, root: Conversation, change: Change<T>):
     const requests = s.template?.definition.requests ?? s.settings.requests;
     append({ kind: "turnEnded", outcome: terminal(s.turn, sub, { ...s.settings, requests }, answer) });
     delete s.turn;
+    // A continuation or steer retains its turn. Activate only after the
+    // previous turn settles, even if Pi already placed the next input.
+    if (s.inference?.next) await activate(tx, root, s, { ...s.inference.next });
   }
   if (current && !s.turn) {
     s.turn = { id: input!.turnId, submission: current, spent: 0 };

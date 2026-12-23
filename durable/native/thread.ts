@@ -1,12 +1,22 @@
 import type { LiveState, Conversation, ConversationWatch, EntryId } from "@earendil-works/pi-durable";
 import type { Body, Frame, Cursor, ResourceResult } from "../../protocol/thread/v2.ts";
 import type { Change } from "./state.ts";
-import type { Call, Operation, Receipt, Runtime, Send, Services, Snapshot, View } from "./types.ts";
+import type {
+  Call,
+  Inference,
+  Operation,
+  Receipt,
+  Runtime,
+  Send,
+  Services,
+  Snapshot,
+  View,
+} from "./types.ts";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { Harness, ToolTask, type TaskId, type ToolTaskInput } from "@earendil-works/pi-durable";
 import { ready, result, waitingTools } from "../waits.ts";
 import { digest, project, protocol, validate, validCommand } from "./protocol.ts";
-import { admit, bind, checkReceipt, close, session, snapshot } from "./state.ts";
+import { activate, admit, bind, checkReceipt, close, session, snapshot } from "./state.ts";
 import { configure } from "./model.ts";
 import { canonical } from "../../compute/canonical.ts";
 import { capabilities } from "./templates.ts";
@@ -32,6 +42,7 @@ export class Thread {
   #retryReport = false;
   private scope?: Runtime["scope"];
   private blocked: Runtime["grant"]["blocked"];
+  private choices?: Runtime["grant"]["choices"];
   #revoke = () => {
     if (!this.#stopping) this.background(this.closeThread());
   };
@@ -53,6 +64,16 @@ export class Thread {
     if (options.resumeAfter) thread.#last = { head: options.resumeAfter };
     thread.blocked = grant.blocked;
     const model = configure(grant, placement);
+    if (grant.choices) {
+      if (
+        placement !== "local" ||
+        options.scope ||
+        options.resolveTemplate ||
+        (grant.brokered !== "local" && grant.settings.billing !== "none")
+      )
+        throw Error("Model selection unavailable for this grant");
+      thread.choices = grant.choices;
+    }
     if (options.instructions) model.agent.instructions += "\n\n" + options.instructions;
     const tools = { ...(await services(sql, options.atomic, threadId)) };
     const { scope } = options;
@@ -154,6 +175,7 @@ export class Thread {
                 template: s.template ? copy(s.template.definition) : undefined,
                 turnId: s.turn.id,
                 first: s.turn.spent === 1,
+                inference: s.inference ? copy(s.inference.current) : undefined,
                 standing: s.standing,
               };
             });
@@ -196,6 +218,12 @@ export class Thread {
     await thread.#edit(async (s, { tx, root }) => {
       const first = !s.generation;
       bind(s, threadId, model.binding);
+      if (s.inference && !thread.choices) throw Error("Missing model selection grant");
+      if (thread.choices && !s.inference) {
+        const level = model.binding.thinkingLevel;
+        if (level === "off" || level === "minimal") throw Error("Invalid initial effort");
+        s.inference = { revision: 0, current: { model: model.binding.model.modelId, effort: level } };
+      }
       if (first && scope) {
         if (!options.initialTemplate) throw Error("Application Template required");
         s.application = scope.ref;
@@ -254,10 +282,50 @@ export class Thread {
     return this.#serial(async () => (await this.#publish()).head);
   }
 
+  // Private owner management. A delayed picker cannot overwrite another
+  // viewer's selection or change a replacement conversation.
+  async modelOptions() {
+    if (!this.choices) throw Error("No model choices");
+    const models = await this.choices();
+    return this.#serial(() =>
+      this.#edit((s) => ({
+        generation: s.generation,
+        ...copy(s.inference!),
+        models,
+      })),
+    );
+  }
+
+  async chooseModel(generation: string, revision: number, choice: Inference) {
+    const models = await this.choices?.();
+    if (!models?.some((m) => m.model === choice.model && m.efforts.includes(choice.effort)))
+      throw Error("Unavailable selection");
+    return this.#serial(() =>
+      this.#edit(async (s, { tx, root }) => {
+        const prefs = s.inference;
+        if (
+          !prefs ||
+          s.closed ||
+          this.#stopping ||
+          s.generation !== generation ||
+          prefs.revision !== revision
+        )
+          throw Error("Stale model selection");
+        if (!s.turn) await activate(tx, root, s, choice);
+        else if (prefs.current.model === choice.model && prefs.current.effort === choice.effort)
+          delete prefs.next;
+        else prefs.next = choice;
+        prefs.revision++;
+        return copy(prefs);
+      }),
+    );
+  }
+
   usage() {
     return this.#serial(async () => ({
       ...(await this.#edit((s) => ({
         reserved: s.reserved ?? 0,
+        ...(s.inference ? { inference: copy(s.inference) } : {}),
         turn: s.turn
           ? {
               id: s.turn.id,
