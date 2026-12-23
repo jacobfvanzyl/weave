@@ -27,10 +27,14 @@ and tool results via Weave's dedicated ChatGPT sign-in.
   --review         Require approval for each edit, patch and shell command
   --read-only      Omit edits and shell for the lifetime of the Thread
   --prompt TEXT    Submit initial text on creation or attach
+  --tui            Full-screen Thread with a local draft and Activity
   --detach         Print the Thread ID and leave the service running
   --json           Print machine-readable status or list
 
-${controls}`;
+${controls}
+
+In --tui, Enter steers active work. Tab switches to queue. Ctrl+O opens
+Activity, Ctrl+R answers or reviews, Ctrl+C stops work and Ctrl+D detaches.`;
 const safe = (text: string) =>
   text.replace(
     /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu,
@@ -234,6 +238,7 @@ async function main() {
       "read-only": { type: "boolean" },
       review: { type: "boolean" },
       prompt: { type: "string" },
+      tui: { type: "boolean" },
       detach: { type: "boolean" },
       json: { type: "boolean" },
     },
@@ -249,12 +254,16 @@ async function main() {
     (!create && !attach && arg) ||
     (create && arg && v.repo) ||
     (v.review && v["read-only"]) ||
-    (!create && [v.repo, v.effort, v.requests, v.output, v["read-only"], v.review].some((x) => x !== undefined)) ||
-    (!create && !attach && (v.prompt !== undefined || v.detach)) ||
+    (!create &&
+      [v.repo, v.effort, v.requests, v.output, v["read-only"], v.review].some((x) => x !== undefined)) ||
+    (!create && !attach && (v.prompt !== undefined || v.detach || v.tui)) ||
+    (v.tui && v.detach) ||
     (v.json && !["status", "list"].includes(action)) ||
     (!ownerCommand && !create && !attach && action !== "list" && action !== "status")
   )
     invalid("Invalid command or options.");
+  if (v.tui && (!process.stdin.isTTY || !process.stdout.isTTY))
+    invalid("--tui needs an interactive terminal.");
   if (ownerCommand) return owner(action);
   const parsed = limits.safeParse({
     effort: v.effort,
@@ -303,10 +312,30 @@ async function main() {
       return;
     }
     if (create && !status.ready) throw Error("Sign in and verify the grant with weave agent login.");
+    if (v.tui && !status.owner) throw Error("Update the Agent service before using the full-screen view.");
     const id = create
-      ? await client.create(resolve(arg ?? v.repo ?? "."), { ...parsed.data, review: v.review }, !!v["read-only"])
+      ? await client.create(
+          resolve(arg ?? v.repo ?? "."),
+          { ...parsed.data, review: v.review },
+          !!v["read-only"],
+        )
       : arg!;
     const view = new Transcript(id);
+    if (v.tui) {
+      if (attach && !(await client.list()).some((t) => t.id === id)) throw Error("Unknown Thread");
+      if (v.prompt !== undefined) {
+        await client.attach(view);
+        const receipt = await client.submit(v.prompt);
+        if (receipt.kind === "rejected") throw Error("Rejected — " + receipt.reason);
+      }
+      client.close();
+      const { runTui } = await import("./tui.ts");
+      return await runTui(
+        id,
+        { owner: status.owner, open: (signal) => connect(home, status.owner, signal) },
+        { directory: join(home, "viewer") },
+      );
+    }
     if (!v.detach) {
       const info = (await client.list()).find((t) => t.id === id);
       if (!info) throw Error("Unknown Thread");
