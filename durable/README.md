@@ -5,6 +5,9 @@ Object. Pi owns each Thread's persistent log, pending decisions and turn
 queue. The Dispatcher routes [Thread operations](../protocol/api/README.md)
 to that authority. A Bot names one such Thread.
 
+The [Linux coding pilot](agent/README.md) runs `weave agent` against a private
+local Pi service and a trusted Git checkout.
+
 The [cloud pilot](cloud/README.md) runs the TypeScript Dispatcher and
 Pi in local workerd. Its [two-device rehearsal](cloud/README.md#rehearse-the-handoff-wve-344)
 uses isolated app clients, an emulated R2 bucket and synthetic providers.

@@ -1,0 +1,172 @@
+# Weave Agent on Linux
+
+Open a terminal on the service computer as the owner. Start in a **trusted,
+standalone Git checkout without secrets**. A project grants access to that
+checkout's root, even if you start in a subdirectory. Project instructions,
+prompts, file contents and command results can go to the model provider.
+Every edit and every shell command needs its own decision.
+
+```sh
+weave agent status
+cd /path/to/checkout
+weave agent --effort high
+```
+
+Enter a task. Text during a run queues a follow-up. `/steer TEXT` intervenes
+in the active turn. Review the full JSON arguments and use the exact ID
+printed by the terminal, e.g. `/approve 39`, `/deny 39` or
+`/answer 42 Only the client`. Use `/usage` for totals, `/stop` for the current
+turn, or `/stop TURN` for a specific active or queued turn. Ctrl-C cancels
+active work. Ctrl-D, `/detach`, closing the terminal or losing the viewer
+leaves the service running.
+
+```sh
+weave agent list
+weave agent attach THREAD_ID
+weave agent new /path/to/checkout --read-only --prompt 'Explain the test layout' --detach
+weave agent new /path/to/checkout --effort high --requests 60 --output 16384
+```
+
+`--detach` prints the ID. `list` and `status` accept `--json`. A new terminal
+replays the public transcript. The [client](client.ts) can also reuse its
+AG-UI Transcript and resume after the last complete batch. If a connection
+breaks after submission, reattach first. Programmatic clients can retry the
+same turn, key and payload for the original receipt. Never repeat an
+uncertain operation without checking its effects. Cancelling after launch
+can leave a partial change.
+
+`weave-agent` is the same client as `weave agent`. Rex can launch it in a
+terminal Block. This example uses a local Rex server on the service computer.
+
+```sh
+rex new coding --cwd "$PWD" --shell=none -- "$HOME/.local/bin/weave-agent" --effort high
+```
+
+## Model and project permissions
+
+The subscription route uses Weave's own Sign in with ChatGPT grant and Pi AI.
+A one-request check confirms `gpt-6.3-astra` before use. Available reasoning
+levels are `low`, `medium` (default), `high`, `xhigh` and `max`. Pick settings
+when creating the Thread. Unsupported levels such as `persistent` fail. The local service never
+looks up a vendor CLI login, API key or alternate model.
+
+The default turn has 24 requests and 4,096 output tokens per response.
+Use 1–128 requests and 256–32,768 output tokens. Pi's blocking context
+compaction uses the same request budget. The plan endpoint does not accept
+a server-side output cap. Weave bounds streamed bytes, checks final reported
+usage before accepting a tool call and disables request retries. The provider
+can count tokens already generated before interruption. Any Pi catalog cost
+estimates are not a billing statement.
+
+- Project guidance is pinned when it first enters the Thread. The initial
+  folder selects the chain from the root, preferring `AGENTS.override.md`,
+  `AGENTS.md`, then `CLAUDE.md` per directory. The prompt includes up to
+  48,000 bytes of guides, flags truncation and asks for nearer instructions
+  before editing. It offers up to 64 local `.agents/skills` and `.pi/skills`
+  descriptions from simple single-line front matter. The model reads skill
+  bodies on demand. Start a new Thread to refresh this context.
+- Listing, literal search, glob, stat and offset reads omit private and
+  generated paths under [the shared path policy](../../pandofs/paths.json).
+  File tools reject traversal, symlinks, multiply linked files and binary
+  text. A patch replaces one exact match. Creation and replacement use a
+  sibling temporary file. Revisions are local metadata fingerprints including
+  Git state. A changed index can invalidate an approval. Re-read before
+  retrying. Avoid concurrent external writers. There is no filesystem-wide
+  transaction with another editor.
+- Shell permission is broader than file-tool access. Shell commands can read
+  and write **all** checkout contents, including ignored files and `.git`.
+  Each gets a fresh non-login Bash, a private scratch HOME and TMPDIR, system
+  tools on `/usr/bin:/bin`, 180 seconds and up to 32 KiB of combined output.
+  Use Git and local tests there. Prepare dependencies before starting.
+  Home-directory tools such as a private rustup installation are outside
+  this grant. Landlock and seccomp restrict access to the checkout, scratch
+  and selected system paths, deny network sockets and restrict signals and
+  metadata changes. Some builds, Git operations, process management and
+  tests that require a writable global `/tmp` will fail. The boundary can
+  expose filesystem metadata and assumes a trusted single owner. Keep
+  hostile code, sensitive files and vendor profiles out. Use `--read-only`
+  to omit edits and shell entirely.
+
+## Install and operate
+
+The pilot was exercised on x86-64 Linux with Bash, Git, Node 26 at `/usr/bin/node`,
+Python 3 at `/usr/bin/python3`, libseccomp 2.5.5, Landlock ABI 4 and a
+systemd user manager with lingering enabled. ABI 3 or newer is required.
+The helper fails closed without its restrictions. A systemd user manager
+that exits at logout cannot keep the service running after the last login.
+Use the repository's [build guide](../../docs/agents/builds.md) and run
+from the root of a committed revision. The installer builds its JS bundle
+from `HEAD` with the locked dependencies.
+
+```sh
+npm ci --prefix durable --ignore-scripts
+durable/agent/install
+systemctl --user daemon-reload
+systemctl --user enable --now weave-agent.service
+weave-agent status
+weave-agent login
+```
+
+For the optional Rust subcommand, build `cargo build --release --locked -p
+weave-cli` and run `durable/agent/install target/release/weave`. This saves
+the existing regular CLI under its SHA-256, prints the backup path and
+installs the new binary beside the client. The client also works on its
+own. Keep `~/.local/bin` on PATH. An update needs a service restart.
+
+`login` prints a short-lived loopback link and an SSH local forwarding
+command. For a remote browser, forward the printed port to the service
+computer before opening the link. Keep the link and callback private. Use
+`weave-agent check` to inspect verification. An attempted inference check
+is spent even if its outcome was lost. `weave-agent logout` removes the
+local grant and requests revocation. Renewal stays in the private account
+database. A replacement sign-in must match the original account identity.
+
+```sh
+systemctl --user status weave-agent.service
+systemctl --user restart weave-agent.service
+weave-agent status --json
+systemctl --user stop weave-agent.service
+systemctl --user start weave-agent.service
+```
+
+The service runs independently of T3, Rex, a Host and the Dispatcher.
+Its only client endpoint is `~/.local/state/weave-agent/agent.sock` (0600)
+in an owner-only directory (0700). The unit limits the service and all
+its commands together to 175% CPU, 2,304 MiB of RAM and 160 tasks. Restarting
+the unit removes its temporary command directories. For a foreground installation, run
+`weave-agent serve`. Set the same absolute `WEAVE_AGENT_HOME` for foreground
+server and clients to use a separate state directory. Never share it across
+owners. Wait for `status` after startup. The native directory holds creation
+keys, project bindings and activity summaries. Each Thread has one locked
+SQLite Pi store. It owns the loop, journal, inbox, decisions, cancellation
+and receipts. The sandbox provider keeps operation claims in that store.
+Startup reopens the Threads, including pending approvals. A started effect
+without a completion receipt stays unknown. Prefer restarting at a decision
+or when idle. The separate [Worker placement](../cloud/README.md) remains
+available through its own deployment.
+
+### Roll back
+
+To revert the service, stop it and repoint the release link to a compatible
+installed version. Preserve the private state and account. For a first
+installation without a previous version, disable the unit and skip the
+link change. Only restore the saved CLI if this installation replaced it
+and no later update has superseded it.
+
+```sh
+base="$HOME/.local/opt/weave-agent"
+systemctl --user disable --now weave-agent.service
+# If returning to an earlier compatible release
+ln -s "$base/releases/$PREVIOUS_SHA" "$base/current.rollback"
+mv -Tf "$base/current.rollback" "$base/current"
+install -m 600 "$base/current/weave-agent.service" "$HOME/.config/systemd/user/weave-agent.service"
+cp "$HOME/.config/systemd/user/weave-agent.service" "$base/unit.previous"
+systemctl --user daemon-reload
+systemctl --user enable --now weave-agent.service
+# If restoring the original CLI, set BACKUP to the path printed by install
+install -m 700 "$BACKUP" "$HOME/.local/bin/weave.rollback"
+mv -Tf "$HOME/.local/bin/weave.rollback" "$HOME/.local/bin/weave"
+```
+
+The [Agent Zero comparison](../../prototypes/agent-zero/README.md) documents
+the isolated exercise, including differences from ordinary interactive operation.
