@@ -8,7 +8,7 @@ const unavailable = () => new Error("Weave subscription unavailable. Sign in on 
 // One dedicated OAuth credential, never the user's CLI profile. Pi owns
 // refresh and token rotation. SQLite serializes it with a separate login
 // process. Only this private database can be locked across provider I/O.
-export function privateLogin(path: string) {
+export function privateDatabase(path: string, name: string) {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   const check = (file: string, directory: boolean) => {
     const meta = lstatSync(file);
@@ -20,7 +20,7 @@ export function privateLogin(path: string) {
       throw Error("Expected private sign-in storage");
   };
   check(path, true);
-  const file = join(path, "subscription.sqlite");
+  const file = join(path, name);
   try {
     check(file, false);
   } catch (err) {
@@ -28,8 +28,13 @@ export function privateLogin(path: string) {
   }
   const db = new DatabaseSync(file);
   chmodSync(file, 0o600);
-  db.exec(`PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; PRAGMA busy_timeout=5000;
-    CREATE TABLE IF NOT EXISTS login(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)`);
+  db.exec("PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; PRAGMA busy_timeout=5000");
+  return db;
+}
+
+export function privateLogin(path: string) {
+  const db = privateDatabase(path, "subscription.sqlite");
+  db.exec("CREATE TABLE IF NOT EXISTS login(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)");
   let pending = Promise.resolve();
   function stored(): Credential | undefined {
     const row = db.prepare("SELECT value FROM login WHERE id=1").get();

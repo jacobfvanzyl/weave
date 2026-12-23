@@ -1,6 +1,6 @@
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { configure } from "../native/model.ts";
-import type { Grant } from "../native/types.ts";
+import type { Grant, Placement } from "../native/types.ts";
 import { GrantFailure, planModel } from "./chatgpt.ts";
 
 export type Access = { access: string; expires: number };
@@ -11,10 +11,14 @@ const deny = (): never => {
 // Pi's Sign in with ChatGPT transport uses the public Responses endpoint.
 // Strip API key discovery and all sign-in/renewal capability from the
 // Thread. Its store can only resolve a current access token from ModelGrant.
-export function plan(resolve: () => Promise<Access | null>, blocked: () => Promise<boolean>): Grant {
+export function plan(
+  resolve: () => Promise<Access | null>,
+  blocked: () => Promise<boolean>,
+  placement: Placement = "worker",
+): Grant {
   const provider = openaiProvider();
   return {
-    brokered: true,
+    brokered: placement,
     blocked,
     provider: {
       ...provider,
@@ -66,9 +70,9 @@ export function plan(resolve: () => Promise<Access | null>, blocked: () => Promi
 
 // A single owner-authorized request, no prompt or tool from a client. Exercise
 // the same Pi adapter and grant checks as a real turn. No reply is journalled.
-export async function checkPlan(resolve: () => Promise<Access | null>) {
-  const grant = plan(resolve, async () => false);
-  const models = configure(grant, "worker").install(async () => ({}));
+export async function checkPlan(resolve: () => Promise<Access | null>, placement: Placement = "worker") {
+  const grant = plan(resolve, async () => false, placement);
+  const models = configure(grant, placement).install(async () => ({}));
   const model = models.getModel("openai", planModel);
   if (!model) throw new GrantFailure("model");
   let status = 0;
@@ -79,6 +83,7 @@ export async function checkPlan(resolve: () => Promise<Access | null>) {
     },
     {
       signal: AbortSignal.timeout(45_000),
+      reasoning: "medium",
       onResponse: (r) => {
         status = r.status;
       },

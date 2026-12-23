@@ -45,8 +45,8 @@ export type Grant = {
   settings: Settings;
   apiKey?: string;
   subscription?: import("@earendil-works/pi-ai").CredentialStore;
-  // Only the Worker can obtain an access-only credential from its private binding.
-  brokered?: true;
+  // A broker supplies access-only ChatGPT plan credentials in its own placement.
+  brokered?: Placement;
   /** Installation policy, independent of a Thread’s immutable model binding. */
   blocked?: boolean | (() => Promise<boolean>);
   provider: Parameters<ReturnType<typeof createModels>["setProvider"]>[0];
@@ -175,6 +175,8 @@ export type PolicyState = {
   threadId: string;
   generation: string;
   settings: Settings & { placement: Placement };
+  /** Includes summary requests and attempts whose transport outcome was lost. */
+  reserved?: number;
   home: string | null;
   tree: string | null;
   selected?: ResourceOption;

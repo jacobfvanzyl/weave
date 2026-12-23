@@ -1,0 +1,134 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { account, limits } from "../agent/account.ts";
+import { configure } from "../native/model.ts";
+import { grant, fixtures } from "../native/fixture.ts";
+import { open } from "./native-client.ts";
+import { simulatedAccount } from "../cloud/test/subscription.ts";
+
+function setup(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "agent-plan-"));
+  const a = account(dir);
+  const { configure: install, usage, capture } = simulatedAccount();
+  // Drive the same synthetic endpoints as workerd through Node fetch.
+  const outbound = {} as Parameters<typeof install>[1];
+  install({ env: {}, exports: {} } as Parameters<typeof install>[0], outbound);
+  const mock = outbound.outboundService as unknown as { handler(r: Request): Promise<Response> };
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    assert.ok(["https://auth.openai.com", "https://api.openai.com"].includes(new URL(request.url).origin));
+    const r = await mock.handler(request);
+    return new Response(r.body, { status: r.status, headers: r.headers });
+  });
+  t.after(async () => {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const login = () =>
+    a.login(async (local) => {
+      const response = await real(local, { redirect: "manual" });
+      const url = response.headers.get("location")!;
+      const { state, code, clientId } = capture(url);
+      const cb = new URL(new URL(url).searchParams.get("redirect_uri")!);
+      cb.search = new URLSearchParams({ state, code, client_id: clientId }).toString();
+      await real(cb);
+    });
+  return { a, dir, usage, login };
+}
+
+test("a local installation verifies its own plan once and offers only supported efforts", async (t) => {
+  const { a, dir, usage, login } = setup(t);
+  const config = limits.parse({ effort: "high", requests: 7, output: 8192 });
+  const model = a.grant(config);
+  assert.throws(() => limits.parse({ effort: "persistent" }));
+  assert.throws(() => limits.parse({ requests: 0 }));
+  assert.throws(() => limits.parse({ output: 1e6 }));
+  assert.throws(() => configure(model, "worker"));
+  assert.throws(() => configure({ ...model, apiKey: "sk-test" }, "local"));
+  assert.equal(statSync(join(dir, "plan.sqlite")).mode & 0o077, 0);
+  assert.equal(a.status().configured, false);
+  const client = await open(t, fixtures, model);
+  assert.equal((await client.submit("unauthorized", "test")).reason, "inferenceBlocked");
+  assert.equal(await login(), true);
+  assert.equal(a.status().ready, false);
+  const results = await Promise.all([a.check(), a.check()]);
+  assert.ok(results.some((r) => r.ready));
+  assert.equal((await a.check()).ready, true);
+  assert.equal(usage.refresh, 1);
+  assert.equal(usage.checks, 1);
+  await client.submit("authorized", "test");
+  assert.equal((await client.wait("turnEnded")).outcome.kind, "completed");
+  assert.equal(usage.requests.length, 1);
+  assert.equal(usage.requests[0].model, "gpt-6.3-astra");
+  assert.equal((usage.requests[0] as { reasoning?: { effort: string } }).reasoning?.effort, "high");
+  const totals = await client.thread.usage();
+  assert.equal(totals.reserved, 1);
+  assert.equal(totals.models["openai/gpt-6.3-astra"].output, 8);
+  assert.doesNotMatch(JSON.stringify([a.status(), client.frames, totals]), /synthetic[.-]|test-auth-code/);
+  const again = account(dir);
+  assert.equal(again.status().ready, true);
+  assert.deepEqual(await again.logout(), { revoked: true });
+  assert.equal((await client.submit("after", "test")).reason, "inferenceBlocked");
+  assert.equal(usage.revoked, 1);
+  await again.close();
+});
+
+test("a failed or over-budget check cannot authorize a turn or retry after restart", async (t) => {
+  const { a, dir, usage, login } = setup(t);
+  usage.fault = "too-many";
+  assert.equal(await login(), true);
+  assert.equal((await a.check()).check.state, "failed");
+  usage.fault = "";
+  const again = account(dir);
+  assert.equal((await again.check()).ready, false);
+  assert.equal(usage.checks, 1);
+  await again.close();
+});
+
+test("Pi's result-only compaction request reserves once and shares the turn limit", async () => {
+  const model = grant();
+  let reserved = 0;
+  const models = configure(model, "local").install(async () => (++reserved === 1 ? {} : false));
+  const ref = models.getModel("faux", "faux-1")!;
+  const context = { messages: [{ role: "user" as const, content: "summary", timestamp: Date.now() }] };
+  const first = models.streamSimple(ref, context);
+  const answers = await Promise.all([first.result(), first.result()]);
+  assert.equal(answers[0].stopReason, "stop");
+  assert.deepEqual(answers[0], answers[1]);
+  assert.equal(reserved, 1);
+  await assert.rejects(models.completeSimple(ref, context), /Request limit/);
+});
+
+test("blocking Pi compaction keeps the journal and charges the same turn", async (t) => {
+  const { fauxProvider, fauxAssistantMessage } = await import("@earendil-works/pi-ai/providers/faux");
+  const fake = fauxProvider({ models: [{ id: "faux-1", contextWindow: 36000 }] });
+  const model = grant();
+  model.provider = fake.provider;
+  let summary = false,
+    used = false;
+  fake.setResponses([
+    fauxAssistantMessage("short answer"),
+    (ctx) => {
+      summary = JSON.stringify(ctx.messages).includes("structured summary");
+      return fauxAssistantMessage("checkpoint marker");
+    },
+    (ctx) => {
+      used = JSON.stringify(ctx.messages).includes("checkpoint marker");
+      return fauxAssistantMessage("after compaction");
+    },
+  ]);
+  const c = await open(t, fixtures, model);
+  await c.submit("first", "original user request");
+  await c.wait("turnEnded");
+  await c.submit("second", "next ".repeat(19000));
+  assert.equal((await c.wait("turnEnded", 2)).outcome.kind, "completed");
+  assert.ok(summary && used);
+  assert.equal((await c.thread.usage()).reserved, 3);
+  await c.restart();
+  assert.ok(c.events().some((e) => e.kind === "input" && e.text === "original user request"));
+  assert.equal((await c.thread.usage()).reserved, 3);
+});

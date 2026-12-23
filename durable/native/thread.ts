@@ -149,6 +149,7 @@ export class Thread {
                 }
               }
               s.turn.spent++;
+              s.reserved = (s.reserved ?? 0) + 1;
               return {
                 template: s.template ? copy(s.template.definition) : undefined,
                 turnId: s.turn.id,
@@ -181,6 +182,9 @@ export class Thread {
           steeringMode: "all",
           afterFailedRun: "continue",
           retry: { enabled: false },
+          // Summaries use the active turn's budget. Never let a background
+          // summary charge a later turn or outlive its permission to send.
+          compaction: { backgroundTokens: 0 },
         },
         onWake: advance,
       },
@@ -248,6 +252,13 @@ export class Thread {
   // and recover its receipt without replaying unrelated earlier history.
   position() {
     return this.#serial(async () => (await this.#publish()).head);
+  }
+
+  usage() {
+    return this.#serial(async () => ({
+      reserved: await this.#edit((s) => s.reserved ?? 0),
+      models: (await this.pi.usage(context)).models,
+    }));
   }
 
   fileTarget() {

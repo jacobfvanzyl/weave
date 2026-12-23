@@ -1,7 +1,7 @@
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { TemplateDefinition } from "../../protocol/thread/v2.ts";
 import type { Grant, Placement, AgentScope } from "./types.ts";
-import { createModels } from "@earendil-works/pi-ai/models";
+import { createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 
 // Install one pre-authorized provider. No ambient key lookup or fallback.
 // Only the non-secret configuration is bound to the private checkpoint.
@@ -27,7 +27,7 @@ export function configure(
     typeof apiKey === "string" &&
     apiKey.trim();
   const subscribed =
-    (brokered ? placement === "worker" : placement === "local") &&
+    placement === (brokered ?? "local") &&
     (brokered
       ? model.provider === "openai" && provider.baseUrl === "https://api.openai.com/v1"
       : model.provider === "openai-codex") &&
@@ -45,7 +45,10 @@ export function configure(
     authContext: { env: async () => undefined, fileExists: async () => false },
   });
   models.setProvider(provider);
-  if (!models.getModel(model.provider, model.modelId)) throw Error("Unknown model");
+  const selected = models.getModel(model.provider, model.modelId);
+  if (!selected) throw Error("Unknown model");
+  if (brokered && !getSupportedThinkingLevels(selected).includes(thinkingLevel))
+    throw Error("Unsupported reasoning effort");
   const stream = models.streamSimple.bind(models);
   return {
     binding: { model, thinkingLevel, requests, tokens, billing, data, placement },
@@ -56,16 +59,20 @@ export function configure(
       scope?: AgentScope,
     ) {
       models.streamSimple = (m, context, options) => {
-        // Pi consumes the iterator before calling result(). Reserve durably
-        // before opening the provider stream, including on a recovered run.
-        let events: ReturnType<typeof stream>;
+        // Generation iterates the stream. Pi compaction calls result() directly.
+        // Both paths share a single reservation and transport, even after a crash.
+        let pending: Promise<ReturnType<typeof stream>> | undefined;
         const deferred = createAssistantMessageEventStream();
-        deferred[Symbol.asyncIterator] = async function* () {
+        const start = async () => {
           const reservation = await reserve();
           if (!reservation) throw Error("Request limit reached");
           const policy = reservation.template;
           const instructions = [reservation.standing, policy?.instructions].filter(Boolean).join("\n\n");
-          const maxTokens = Math.floor((policy?.tokens ?? tokens) / (policy?.requests ?? requests));
+          const maxTokens = Math.min(
+            Math.floor((policy?.tokens ?? tokens) / (policy?.requests ?? requests)),
+            Math.floor(tokens / requests),
+            options?.maxTokens ?? Infinity,
+          );
           if (options?.signal?.aborted) throw Error("Request aborted");
           if (scope && !scope.active()) throw Error("Application access revoked");
           // Keep parked tools in Pi's registry for recovery, but remove a
@@ -91,13 +98,11 @@ export function configure(
                 : m,
             ),
           };
-          const limit = brokered
-            ? subscriptionLimits(Math.min(maxTokens, Math.floor(tokens / requests)))
-            : undefined;
+          const limit = brokered ? subscriptionLimits(maxTokens) : undefined;
           const signals = [options?.signal, scope?.signal, limit?.signal].filter(
             (s): s is AbortSignal => !!s,
           );
-          events = stream(m, visible, {
+          return stream(m, visible, {
             ...options,
             apiKey,
             ...(limit
@@ -118,12 +123,19 @@ export function configure(
               return paid ? { ...(payload as object), max_output_tokens: maxTokens } : payload;
             },
           });
-          for await (const event of events) {
+        };
+        const events = () => (pending ??= start());
+        deferred[Symbol.asyncIterator] = async function* () {
+          for await (const event of await events()) {
             if (scope && !scope.active()) throw Error("Application access revoked");
             yield event;
           }
         };
-        deferred.result = () => events.result();
+        deferred.result = async () => {
+          const answer = await (await events()).result();
+          if (scope && !scope.active()) throw Error("Application access revoked");
+          return answer;
+        };
         return deferred;
       };
       return models;
