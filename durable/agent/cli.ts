@@ -82,11 +82,12 @@ async function owner(action: string) {
 function render(client: Client, transcript: Transcript) {
   let partial = "",
     decision: string | undefined;
+  let review: Promise<void> | undefined;
   const more = (text: string) => {
     process.stdout.write(safe(text.startsWith(partial) ? text.slice(partial.length) : "\n" + text));
     partial = text;
   };
-  return ({ changes, state }: Batch) => {
+  function update({ changes, state }: Batch) {
     for (const { item } of changes) {
       switch (item.kind) {
         case "input":
@@ -143,7 +144,7 @@ function render(client: Client, transcript: Transcript) {
     decision = id;
     if (interrupt.reason === "input_required") log("/answer " + id + " TEXT");
     else
-      void client
+      review = client
         .review(id)
         .then((detail) => {
           if (detail && transcript.pending?.requestId === id) {
@@ -152,7 +153,8 @@ function render(client: Client, transcript: Transcript) {
           }
         })
         .catch(() => warn("Review unavailable. Reattach to check this decision."));
-  };
+  }
+  return { update, initialReview: () => review };
 }
 
 async function interactive(client: Client, view: Transcript) {
@@ -321,7 +323,11 @@ async function main() {
       );
       log(controls);
     }
-    await client.attach(view, v.detach ? undefined : render(client, view));
+    const display = v.detach ? undefined : render(client, view);
+    await client.attach(view, display?.update);
+    // A piped viewer can see EOF immediately. Finish the private review
+    // requested by the initial state before interpreting any owner input.
+    await display?.initialReview();
     if (v.prompt !== undefined) {
       const receipt = await client.submit(v.prompt);
       if (receipt.kind === "rejected") throw Error("Rejected — " + receipt.reason);

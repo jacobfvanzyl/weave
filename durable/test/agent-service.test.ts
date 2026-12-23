@@ -9,6 +9,7 @@ import { Transcript } from "../ag-ui/transcript.ts";
 import { connect, type Client } from "../agent/client.ts";
 import { serve } from "../agent/service.ts";
 import { grant } from "../native/fixture.ts";
+import { Thread } from "../native/thread.ts";
 import type { Action, Item } from "../../protocol/thread/v2.ts";
 
 const linux = { skip: process.platform !== "linux" };
@@ -199,6 +200,13 @@ test(
     await client.attach(view);
     await until(() => view.pending);
     assert.equal((await c.list()).length, 2);
+    // Even an immediate EOF must print the pending owner review. Force the
+    // reply to arrive after the initial transcript and attach receipt.
+    const review = Thread.prototype.reviewOperation;
+    t.mock.method(Thread.prototype, "reviewOperation", async function (this: Thread, id: string) {
+      await delay(150);
+      return review.call(this, id);
+    });
     const consoleView = await run("attach", result.out);
     assert.equal(consoleView.code, 0, consoleView.err);
     assert.ok(!consoleView.out.includes(String.fromCharCode(27)));
