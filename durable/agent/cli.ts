@@ -15,6 +15,7 @@ Ctrl-D detaches. Ctrl-C stops the current turn or detaches when idle.`;
 const help = `Usage  weave agent [new [PATH] | attach ID | list | status | login | check | logout | serve]
 
 Start a private, durable Pi Thread in a standalone Git checkout.
+New writable Threads use YOLO. Edits and shell run without confirmation.
 Only use a trusted checkout free of secrets. Commands can access its entire
 contents, including .git and ignored files. The model receives project context
 and tool results via Weave's dedicated ChatGPT sign-in.
@@ -23,6 +24,7 @@ and tool results via Weave's dedicated ChatGPT sign-in.
   --effort LEVEL   low, medium (default), high, xhigh or max on gpt-6.3-astra
   --requests N     Per-turn request limit, 1–128 (default 24)
   --output N       Per-response output limit, 256–32768 tokens (default 4096)
+  --review         Require approval for each edit, patch and shell command
   --read-only      Omit edits and shell for the lifetime of the Thread
   --prompt TEXT    Submit initial text on creation or attach
   --detach         Print the Thread ID and leave the service running
@@ -230,6 +232,7 @@ async function main() {
       requests: { type: "string" },
       output: { type: "string" },
       "read-only": { type: "boolean" },
+      review: { type: "boolean" },
       prompt: { type: "string" },
       detach: { type: "boolean" },
       json: { type: "boolean" },
@@ -245,7 +248,8 @@ async function main() {
     (attach && !arg) ||
     (!create && !attach && arg) ||
     (create && arg && v.repo) ||
-    (!create && [v.repo, v.effort, v.requests, v.output, v["read-only"]].some((x) => x !== undefined)) ||
+    (v.review && v["read-only"]) ||
+    (!create && [v.repo, v.effort, v.requests, v.output, v["read-only"], v.review].some((x) => x !== undefined)) ||
     (!create && !attach && (v.prompt !== undefined || v.detach)) ||
     (v.json && !["status", "list"].includes(action)) ||
     (!ownerCommand && !create && !attach && action !== "list" && action !== "status")
@@ -272,7 +276,7 @@ async function main() {
             r.id,
             r.activity,
             r.effort,
-            r.readOnly ? "read-only" : "review",
+            r.readOnly ? "read-only" : r.yolo ? "YOLO" : "review",
             JSON.stringify(r.path),
             r.title ?? "",
           ].join("\t"),
@@ -300,7 +304,7 @@ async function main() {
     }
     if (create && !status.ready) throw Error("Sign in and verify the grant with weave agent login.");
     const id = create
-      ? await client.create(resolve(arg ?? v.repo ?? "."), parsed.data, !!v["read-only"])
+      ? await client.create(resolve(arg ?? v.repo ?? "."), { ...parsed.data, review: v.review }, !!v["read-only"])
       : arg!;
     const view = new Transcript(id);
     if (!v.detach) {
@@ -319,7 +323,11 @@ async function main() {
           " requests × " +
           info.output +
           " output tokens · " +
-          (info.readOnly ? "read-only" : "review writes and shell"),
+          (info.readOnly
+            ? "read-only"
+            : info.yolo
+              ? "YOLO · edits and shell run automatically"
+              : "review writes and shell"),
       );
       log(controls);
     }

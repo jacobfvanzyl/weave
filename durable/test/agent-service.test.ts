@@ -25,7 +25,7 @@ async function until(f: () => unknown) {
   }
   assert.fail("Timed out waiting for a Thread state transition");
 }
-async function setup(t: TestContext) {
+async function setup(t: TestContext, review = true) {
   const dir = mkdtempSync(join(tmpdir(), "weave-service-"));
   const path = join(dir, "state"),
     repo = join(dir, "repo");
@@ -44,7 +44,7 @@ async function setup(t: TestContext) {
     return c;
   }
   const c = await client();
-  const id = await c.create(repo, { effort: "high" }, false, "new");
+  const id = await c.create(repo, { effort: "high", review }, false, "new");
   const view = new Transcript(id);
   const seen: Item[] = [];
   await c.attach(view, (b) => seen.push(...b.changes.map((e) => e.item)));
@@ -69,6 +69,34 @@ async function setup(t: TestContext) {
   };
 }
 
+test("writable Threads default to automatic edits, patches and shell but still ask questions", linux, async (t) => {
+  const { client, c, id, view, seen, repo, restart } = await setup(t, false);
+  assert.equal((await c.list())[0].yolo, true);
+  assert.equal(await c.create(repo, { effort: "high" }, false, "new"), id);
+  await assert.rejects(c.create(repo, { effort: "high", review: true }, false, "new"));
+  await c.submit("edit original", "edit");
+  await until(() => view.outcome("edit"));
+  await c.submit("patch original updated", "patch");
+  await until(() => view.outcome("patch"));
+  assert.equal(readFileSync(join(repo, "notes"), "utf8"), "updated");
+  const proposals = seen.filter((i) => i.kind === "toolProposed");
+  assert.equal(proposals.length, 2);
+  assert.ok(proposals.every((i) => !i.approvalId));
+  c.close();
+  await c.done;
+  await restart();
+  const resumed = await client();
+  await resumed.attach(view);
+  const text = "run echo once >> notes";
+  const receipt = await resumed.submit(text, "shell");
+  await until(() => view.outcome("shell"));
+  assert.deepEqual(await resumed.submit(text, "shell"), receipt);
+  assert.equal(readFileSync(join(repo, "notes"), "utf8"), "updatedonce\n");
+  await resumed.submit("ask Which project?", "question");
+  await until(() => view.pending);
+  assert.equal(view.pending!.interrupt.reason, "input_required");
+});
+
 test(
   "the private service resumes an approval without any viewer and arbitrates two answers",
   linux,
@@ -77,8 +105,9 @@ test(
     assert.equal(statSync(join(path, "agent.sock")).mode & 0o777, 0o600);
     await assert.rejects(serve(path, access), /locked/);
     assert.equal((await c.status()).threads, 1);
-    assert.equal(await c.create(repo, { effort: "high" }, false, "new"), id);
-    await assert.rejects(c.create(repo, { effort: "low" }, false, "new"));
+    assert.equal(await c.create(repo, { effort: "high", review: true }, false, "new"), id);
+    await assert.rejects(c.create(repo, { effort: "low", review: true }, false, "new"));
+    await assert.rejects(c.create(repo, { effort: "high" }, false, "new"));
     const command = "echo effect >> notes";
     await c.submit("run " + command, "first");
     await until(() => view.pending);
@@ -94,6 +123,7 @@ test(
     const a = await client(),
       b = await client(),
       other = new Transcript(id);
+    assert.equal((await a.list())[0].yolo, false);
     const resumed: Item[] = [];
     await a.attach(view, (b) => resumed.push(...b.changes.map((e) => e.item)));
     await b.attach(other);
@@ -192,7 +222,9 @@ test(
     const invalid = await run("new", "--effort", "persistent");
     assert.equal(invalid.code, 2);
     assert.match(invalid.err, /Unsupported reasoning effort/);
-    const result = await run("new", "--prompt", "edit " + String.fromCharCode(27) + "[2Jtext", "--detach");
+    assert.equal((await run("new", "--review", "--read-only")).code, 2);
+    const prompt = "edit " + String.fromCharCode(27) + "[2Jtext";
+    const result = await run("new", "--review", "--prompt", prompt, "--detach");
     assert.equal(result.code, 0, result.err);
     assert.match(result.out, /^wt-d_[a-zA-Z0-9_-]{20}$/);
     const client = await connect(path);
@@ -214,6 +246,14 @@ test(
     assert.ok(consoleView.out.includes("/approve " + view.pending!.requestId));
     assert.ok(!existsSync(join(repo, "notes")));
     client.close();
+    assert.equal((await run("attach", result.out, "--review")).code, 2);
+    const ro = await run("new", "--read-only", "--detach");
+    const auto = await run("new", "--detach");
+    const rows = await c.list();
+    assert.equal(rows.find((r) => r.id === ro.out)?.readOnly, true);
+    assert.equal(rows.find((r) => r.id === ro.out)?.yolo, false);
+    assert.equal(rows.find((r) => r.id === auto.out)?.yolo, true);
+    assert.match((await run("attach", auto.out)).out, /YOLO/);
   },
 );
 
@@ -265,10 +305,8 @@ test("a crash after the effect but before its receipt never repeats the command"
   const id = await client.create(repo);
   const view = new Transcript(id);
   await client.attach(view);
-  await client.submit("run echo effect >> marker && sleep 1", "once");
-  await until(() => view.pending);
-  const approval = answer(view.pending!.requestId);
-  await client.command("once", approval, "review");
+  const text = "run echo effect >> marker && sleep 1";
+  const receipt = await client.submit(text, "once");
   await until(() => existsSync(join(repo, "marker")));
   child.kill("SIGKILL");
   await exit;
@@ -284,7 +322,7 @@ test("a crash after the effect but before its receipt never repeats the command"
   await until(() => replay.outcome("once"));
   assert.equal(replay.outcome("once")?.kind, "failed");
   assert.ok(replay.uncertain("once"));
-  assert.equal((await other.command("once", approval, "review")).kind, "accepted");
+  assert.deepEqual(await other.submit(text, "once"), receipt);
   assert.equal(items.filter((i) => i.kind === "toolStarted").length, 1);
   assert.equal(readFileSync(join(repo, "marker"), "utf8"), "effect\n");
   other.close();

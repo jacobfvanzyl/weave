@@ -21,6 +21,7 @@ const creation = z.strictObject({
   path: z.string(),
   config: limits,
   readOnly: z.boolean(),
+  review: z.boolean().optional(),
 });
 const threadId = z.string().regex(/^wt-d_[A-Za-z0-9_-]{20}$/);
 type Instance = { viewers: Set<View>; active: ReturnType<typeof local> };
@@ -87,6 +88,7 @@ function supervisor(path: string, access: Access) {
   async function create(value: unknown) {
     const request = creation.parse(value);
     const p = select(request.path, path, request.readOnly);
+    if (!p.readOnly && !request.review) p.yolo = true;
     const settings = { project: p, limits: request.config };
     const key = await fingerprint(settings);
     const prompt = await instructions(p, request.config);
@@ -110,6 +112,7 @@ function supervisor(path: string, access: Access) {
           id,
           path: join(project.root, project.focus),
           readOnly: project.readOnly,
+          yolo: !project.readOnly && project.yolo === true,
           ...limits,
           updated: Number(row?.updated),
           title: summary?.title ?? null,

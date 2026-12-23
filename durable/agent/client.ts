@@ -18,6 +18,7 @@ type Listing = Limits & {
   updated: number;
   title: string | null;
   readOnly: boolean;
+  yolo: boolean;
 };
 
 // The user service may still be reopening journals immediately after start.
@@ -96,8 +97,12 @@ export async function connect(path: string) {
     status: () => call<Status>({ kind: "status" }),
     list: () => call<Listing[]>({ kind: "list" }),
     usage: () => call<Awaited<ReturnType<Thread["usage"]>>>({ kind: "usage" }),
-    create: (path: string, config: Partial<Limits> = {}, readOnly = false, key: string = randomUUID()) =>
-      call<string>({ kind: "create", path, config, readOnly, key }),
+    create: (
+      path: string,
+      { review, ...config }: Partial<Limits> & { review?: boolean } = {},
+      readOnly = false,
+      key: string = randomUUID(),
+    ) => call<string>({ kind: "create", path, config, readOnly, review, key }),
     async attach(view: Transcript, onBatch?: (batch: Batch) => void) {
       if (current && current !== view) throw Error("One Thread per connection");
       current = view;

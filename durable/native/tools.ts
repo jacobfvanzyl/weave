@@ -368,17 +368,19 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
     c.pinning = true;
     return;
   }
-  present(c as Operation, service, append);
+  present(c as Operation, service, append, services.preapproved);
 }
 
-export function present(c: Operation, service: Service, append: Append) {
+export function present(c: Operation, service: Service, append: Append, preapproved?: Services["preapproved"]) {
   const { name, callId } = c;
+  const covered =
+    (c.service === "files" || c.service === "compute") && preapproved?.(c) === true;
   if (
     c.service === "client"
       ? c.target.approval
       : c.service === "processes"
         ? c.target.process?.confirm
-        : c.service !== "displays" && (c.service !== "files" || !fileRead(name))
+        : c.service !== "displays" && (c.service !== "files" || !fileRead(name)) && !covered
   )
     c.requestId = callId;
   append({

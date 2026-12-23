@@ -7,7 +7,7 @@ import type { Limits } from "./account.ts";
 
 export type Request =
   | { kind: "status" | "list" }
-  | { kind: "create"; path: string; config: Partial<Limits>; readOnly: boolean; key: string }
+  | { kind: "create"; path: string; config: Partial<Limits>; readOnly: boolean; review?: boolean; key: string }
   | { kind: "frame"; frame: Frame }
   | { kind: "review"; requestId: string }
   | { kind: "usage" };

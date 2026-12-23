@@ -93,6 +93,24 @@ test("local project instructions and skill metadata follow the selected director
   assert.throws(() => select(dir, root));
 });
 
+test("only the bound writable checkout can preapprove local work", linux, async (t) => {
+  const { p, s, db, propose } = await setup(t);
+  const { op } = await propose("weave_shell", { command: "true" });
+  const sql = (q: string) => db.prepare(q).all();
+  const auto = await workspace({ ...p, yolo: true }, sql);
+  const ro = await workspace({ ...p, readOnly: true }, sql);
+  assert.equal(s.preapproved!(op), false);
+  assert.equal(auto.preapproved!(op), false);
+  const target = auto.compute!.resolve({ ...auto.defaults, home: null, name: op.name, args: op.args })!;
+  const local = { ...op, target };
+  assert.equal(auto.preapproved!(local), true);
+  assert.equal(auto.preapproved!({ ...local, target: { ...target, compute: "other" } }), false);
+  assert.equal(auto.preapproved!({ ...local, name: "weave_unknown" }), false);
+  assert.equal(ro.preapproved!(local), false);
+  assert.equal(ro.compute, undefined);
+  assert.equal(ro.files.resolve({ ...ro.defaults, home: null, name: "weave_edit", args: {} }), null);
+});
+
 test("private paths, traversal, hard links and symlinks are never file tools", linux, async (t) => {
   const { dir, repo, run } = await setup(t);
   writeFileSync(join(dir, "hidden"), "sensitive");

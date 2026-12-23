@@ -91,6 +91,9 @@ type MaybeAsync<T> = T | Promise<T>;
 export type Service = ComputeService<Operation, Receipt>;
 type Pin = (target: Target) => Promise<{ revision: number; revisionId: string }>;
 export type Services = {
+  // A trusted workspace can cover a file or compute operation under its saved
+  // grant. This skips the owner prompt only. Dispatch still checks authorization.
+  preapproved?(op: Operation): boolean;
   // Only explicit offers from the trusted service may be selected by the person.
   /** Refresh an optional remote inventory before a person reads or changes it. */
   refreshResources?(): Promise<void>;

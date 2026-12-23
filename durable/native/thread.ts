@@ -578,7 +578,12 @@ export class Thread {
             return;
           }
           saved.target = { ...saved.target, revision: binding.revision, revisionId: binding.revisionId };
-          present(saved as Operation, c.service === "displays" ? this.services.displays! : service!, append);
+          present(
+            saved as Operation,
+            c.service === "displays" ? this.services.displays! : service!,
+            append,
+            this.services.preapproved,
+          );
         });
         await this.#advance();
       });

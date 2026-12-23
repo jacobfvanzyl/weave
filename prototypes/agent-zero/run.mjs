@@ -79,7 +79,8 @@ async function pi() {
   try {
     const status = await client.status();
     assert(status.ready && status.model === model && !status.unhealthy.length);
-    const id = await client.create(repo, config);
+    // Keep measuring decisions even when the service defaults to YOLO.
+    const id = await client.create(repo, { ...config, review: true });
     const info = (await client.list()).find((t) => t.id === id);
     assert.equal(info.path, repo);
     for (const k in config) assert.equal(info[k], config[k]);

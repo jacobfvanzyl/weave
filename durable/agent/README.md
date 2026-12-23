@@ -4,7 +4,14 @@ Open a terminal on the service computer as the owner. Start in a **trusted,
 standalone Git checkout without secrets**. A project grants access to that
 checkout's root, even if you start in a subdirectory. Project instructions,
 prompts, file contents and command results can go to the model provider.
-Every edit and every shell command needs its own decision.
+New writable Threads default to **YOLO**. Edits, patches and shell commands
+run without confirmation, even while detached. Shell commands can change
+everything in the checkout, including `.git` and ignored files.
+
+Choose `--review` to approve each change and shell command or `--read-only`
+to omit them. The service saves this choice at creation. Existing Threads keep
+their permissions across reattachment and restart. Check the mode with
+`weave agent list`. Questions still wait for your answer in every mode.
 
 ```sh
 weave agent status
@@ -23,6 +30,7 @@ leaves the service running.
 ```sh
 weave agent list
 weave agent attach THREAD_ID
+weave agent new /path/to/checkout --review
 weave agent new /path/to/checkout --read-only --prompt 'Explain the test layout' --detach
 weave agent new /path/to/checkout --effort high --requests 60 --output 16384
 ```

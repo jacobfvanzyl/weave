@@ -3,7 +3,9 @@
 Can the existing native Pi Durable Thread do one real piece of Weave
 development? This is an initial comparison on a single historical bug. The
 [service and CLI](../../durable/agent/README.md) are independently usable.
-All Codex-specific code and automatic approvals here are evaluation-only.
+The Codex-specific code and benchmark supervisor are evaluation-only. The
+runner explicitly creates a review Thread so it can count each decision
+even though interactive writable Threads now default to YOLO.
 See the [run report](results.md) for the decision, measured usage and gaps.
 
 ## Protocol

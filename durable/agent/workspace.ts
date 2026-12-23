@@ -16,6 +16,8 @@ export const project = z.strictObject({
   identity: z.string().regex(/^\d+:\d+$/),
   focus: z.string(),
   readOnly: z.boolean(),
+  // Older grants omit this field and retain their original fingerprint and review policy.
+  yolo: z.literal(true).optional(),
 });
 export type Project = z.infer<typeof project>;
 const inside = (base: string, path: string) => path === base || path.startsWith(base + "/");
@@ -158,7 +160,11 @@ export async function instructions(p: Project, limits: Limits) {
     "Use weave_list, weave_glob, weave_search (literal) and weave_read. Reads accept byte offsets and are bounded. Narrow large results. Generated and private paths are omitted from these tools.",
     p.readOnly
       ? "Read-only access. No shell or edits."
-      : "Use weave_patch for one unique exact replacement. Use weave_edit for a complete file. Inspect a file before replacing it. Edits and each weave_shell call require a decision. Use the shell for Git, tests and builds. It starts fresh at the root, with no network or owner credentials. Commands have 180 seconds. Check exit status. Never work around a denial.",
+      : "Use weave_patch for one unique exact replacement. Use weave_edit for a complete file. Inspect a file before replacing it. " +
+        (p.yolo
+          ? "Edits and weave_shell run without confirmation. Ask about ambiguous intent before destructive changes. "
+          : "Edits and each weave_shell call require a decision. ") +
+        "Use the shell for Git, tests and builds. It starts fresh at the root, with no network or owner credentials. Commands have 180 seconds. Check exit status. Never work around a denial.",
     "Use at most " +
       limits.requests +
       " provider requests per turn, including summaries, with " +
@@ -279,5 +285,15 @@ export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): P
     },
     reconcile,
   };
-  return { defaults, session: () => null, files: service, ...(p.readOnly ? {} : { compute: service }) };
+  return {
+    defaults,
+    session: () => null,
+    files: service,
+    ...(p.readOnly ? {} : { compute: service }),
+    preapproved: (op) =>
+      p.yolo === true &&
+      !p.readOnly &&
+      ["weave_edit", "weave_patch", "weave_shell"].includes(op.name) &&
+      authorized(op),
+  };
 }

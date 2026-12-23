@@ -43,6 +43,8 @@ export function grant(
       if (verb === "background") return call("shell", { command: text, background: true });
       if (verb === "terminal") return call("terminal", text ? { shell: text } : {});
       if (verb === "edit") return call("edit", { path: "notes", text });
+      if (verb === "patch")
+        return call("patch", { path: "notes", oldText: words[0], text: words.slice(1).join(" ") });
       if (verb === "search") return call("search", { query: text });
       if (verb === "mcp") return message(fauxToolCall("mcp_sample", { text }), { stopReason: "toolUse" });
       if (["list", "read", "diff", "history"].includes(verb)) return call(verb, { path: text });
