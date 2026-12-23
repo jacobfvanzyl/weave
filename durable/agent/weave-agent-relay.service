@@ -1,0 +1,16 @@
+[Unit]
+Description=Private Weave Agent socket for the Rex account
+
+[Service]
+EnvironmentFile=%h/.config/weave-agent-relay
+RuntimeDirectory=weave-agent-relay
+RuntimeDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/
+ExecStart=/usr/bin/systemd-socket-activate --accept --inetd --listen=%t/weave-agent-relay/agent.sock /usr/bin/sudo -n -H -u ${AGENT_USER} -- /usr/bin/nc -N -U ${AGENT_SOCKET}
+Restart=on-failure
+RestartSec=5s
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

@@ -1,4 +1,4 @@
-# Weave Agent on Linux
+# Weave Agent
 
 Open a terminal on the service computer as the owner. Start in a **trusted,
 standalone Git checkout without secrets**. A project grants access to that
@@ -16,9 +16,56 @@ their permissions across reattachment and restart. Check the mode with
 ```sh
 weave agent status
 cd /path/to/checkout
-weave agent --effort high
+weave agent --tui --effort high
+weave agent attach THREAD_ID --tui
 ```
 
+## Focused Thread
+
+The full-screen view works in an ordinary terminal or a Rex terminal Block.
+It keeps your draft in place as the history scrolls. During work, only the
+latest update appears above the editor. Completed replies, questions and
+answers stay in the conversation. Open Activity for earlier updates, tools,
+decisions and saved results. Rex owns Project navigation, Sessions, tabs,
+splits and other views of the checkout.
+
+| Key | Action |
+| --- | --- |
+| Enter | Send when idle. Steer the current turn while it runs. |
+| Tab | Switch between steering and queuing, or accept an open completion. Confirm a changed destination before sending a stale draft. |
+| Shift+Enter or Ctrl+J | Insert a newline. |
+| Ctrl+O | Toggle Activity. Use ↑ and ↓ to select a row, Enter for details and Esc to go back. |
+| Ctrl+R | Open the current question or review. Enter sends an answer. Ctrl+Y allows the displayed operation and Ctrl+N denies it. |
+| Ctrl+T | View the queue. Ctrl+X withdraws a selected follow-up only while it is still queued. |
+| Ctrl+F | Search. Enter advances to the next match and Esc closes search. |
+| Page Up and Page Down | Scroll. Ctrl+End follows new messages again. |
+| Ctrl+C | Stop the active turn. A command that already started can leave partial effects. |
+| Ctrl+D | Detach. The Thread keeps running. |
+| / | Show commands, including /help and /usage. Use // to send a leading slash. |
+
+The editor saves drafts on **the computer running the viewer**. Ordinary
+`--tui` uses `$WEAVE_AGENT_HOME/viewer`. The [Mac viewer](rex.md) uses a
+private local directory beside the forward. Drafts are plain text in
+owner-only SQLite storage, scoped by installation and Thread. A second
+view cannot silently overwrite a newer draft. Answers belong to a specific
+request and are separate from the message being composed.
+
+Losing a connection reattaches after the last complete AG-UI batch. Losing
+an acknowledgement checks the original receipt by generation, key and
+command fingerprint. The viewer never automatically repeats a submission,
+approval, cancellation or tool. If the receipt is missing, check the Thread
+and actual effects first. Ctrl+G clears the warning without resending.
+
+Activity loads details only on request. An edit shows the saved before and
+after content when captured. Shell details use the original Pi call and
+bounded workspace receipt. Some operations have no saved details. No
+command is re-executed and no checkout file is read to reconstruct a diff.
+Treat commands and output as private. The ordinary transcript contains
+only public summaries of tool calls.
+
+## Line client and scripts
+
+Without `--tui`, the existing line client keeps its original controls.
 Enter a task. Text during a run queues a follow-up. `/steer TEXT` intervenes
 in the active turn. Review the full JSON arguments and use the exact ID
 printed by the terminal, e.g. `/approve 39`, `/deny 39` or
@@ -47,7 +94,7 @@ can leave a partial change.
 terminal Block. This example uses a local Rex server on the service computer.
 
 ```sh
-rex new coding --cwd "$PWD" --shell=none -- "$HOME/.local/bin/weave-agent" --effort high
+rex new coding --cwd "$PWD" --shell=none -- "$HOME/.local/bin/weave-agent" --tui --effort high
 ```
 
 ## Model and project permissions

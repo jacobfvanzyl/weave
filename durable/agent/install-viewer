@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Bundle just the viewer and supervise one private Rex forward on this Mac."""
+
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess as sp
+import sys
+from tempfile import TemporaryDirectory
+
+os.umask(0o077)
+if sys.platform != "darwin" or len(sys.argv) not in (2, 3):
+    sys.exit("Usage on macOS  durable/agent/install-viewer PRIVATE_ROUTE_DIRECTORY [LAUNCH_AGENT_LABEL]")
+root = Path(__file__).resolve().parents[1]
+dest = Path(sys.argv[1]).absolute()
+label = sys.argv[2] if len(sys.argv) == 3 else "local.weave.agent-forward"
+if not re.fullmatch(r"local\.weave\.agent-forward(?:\.[a-z0-9-]+)?", label):
+    sys.exit("Choose a label under local.weave.agent-forward.")
+for entry in (dest, dest / "route.json"):
+    info = entry.lstat()
+    if entry.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        sys.exit("Expected a private, owner-only directory and route.json.")
+node = shutil.which("node")
+if not node or int(sp.check_output([node, "-p", "process.versions.node.split('.')[0]"])) < 24:
+    sys.exit("Install Node 24 or later.")
+domain = "gui/" + str(os.getuid())
+plist = Path.home() / "Library" / "LaunchAgents" / (label + ".plist")
+viewer = dest / "viewer.mjs"
+job = {
+    "Label": label,
+    "ProgramArguments": [node, str(viewer), "forward", str(dest)],
+    "RunAtLoad": True,
+    "KeepAlive": True,
+    "ThrottleInterval": 8,
+    "Umask": 0o077,
+}
+if plist.is_symlink() or (plist.exists() and plistlib.loads(plist.read_bytes()) != job):
+    sys.exit("Preserving the existing LaunchAgent. Check its paths and label.")
+if viewer.is_symlink() or (viewer.exists() and not plist.exists()):
+    sys.exit("Preserving an existing viewer without a matching LaunchAgent.")
+with TemporaryDirectory(dir=dest) as temp:
+    bundle = Path(temp) / "viewer.mjs"
+    meta = Path(temp) / "meta.json"
+    sp.run([
+        str(root / "node_modules/.bin/esbuild"), "agent/viewer.ts", "--bundle",
+        "--platform=node", "--format=esm", "--target=node24", "--outfile=" + str(bundle),
+        "--metafile=" + str(meta),
+    ], cwd=root, check=True)
+    sources = json.loads(meta.read_text())["inputs"]
+    if any(k in sources for k in ["agent/account.ts", "agent/service.ts", "agent/workspace.ts"]):
+        sys.exit("Unexpected owner code in the viewer.")
+    sp.run([node, str(bundle), "check", str(dest)], check=True)
+    os.chmod(bundle, 0o700)
+    os.replace(bundle, viewer)
+plist.parent.mkdir(parents=True, exist_ok=True)
+if not plist.exists():
+    with plist.open("xb") as file:
+        plistlib.dump(job, file)
+if sp.run(["launchctl", "print", domain + "/" + label], capture_output=True).returncode:
+    sp.run(["launchctl", "bootstrap", domain, str(plist)], check=True)
+else:
+    print("Preserved the running forward. Restart it when ready to pick up forward changes.")
+print("Installed viewer at", viewer)
