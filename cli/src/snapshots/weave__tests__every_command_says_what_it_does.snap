@@ -9,6 +9,7 @@ Usage: weave [COMMAND]
 
 Commands:
   api          Discover and call Weave operations
+  agent        Start or reattach to a local Weave Agent Thread
   thread       Work with native Threads by ID, through the Dispatcher
   template     Publish and inspect immutable Thread configurations
   trees        List, group, fork and share Working Trees
@@ -100,6 +101,15 @@ Options:
 
   -h, --help
           Print help
+
+$ weave agent --help
+Start or reattach to a local Weave Agent Thread
+
+Usage: weave agent [ARGS]...
+
+Arguments:
+  [ARGS]...
+          Pass arguments to the local client. Use weave agent --help for commands
 
 $ weave thread --help
 Work with native Threads by ID, through the Dispatcher

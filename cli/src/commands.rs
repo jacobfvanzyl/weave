@@ -2,6 +2,7 @@
 //! `command` and `LOG`, the diagnostics it logs to stderr by default (`RUST_LOG` overrides it).
 //! What more than one of them uses lives beside this module, in the crate's root.
 
+pub mod agent;
 pub mod api;
 pub mod compute;
 pub mod credentials;

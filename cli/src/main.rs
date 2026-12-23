@@ -48,6 +48,8 @@ enum Command {
     /// Discover and call Weave operations.
     #[command(subcommand)]
     Api(commands::api::Api),
+    /// Start or reattach to a local Weave Agent Thread.
+    Agent(commands::agent::Args),
     /// Work with native Threads by ID, through the Dispatcher.
     #[command(subcommand)]
     Thread(commands::api::Thread),
@@ -163,6 +165,7 @@ async fn command(
             Ok(ExitCode::SUCCESS)
         }
         Command::Api(args) => logged("warn", commands::api::command(args)).await,
+        Command::Agent(args) => commands::agent::command(args),
         Command::Thread(args) => logged("warn", commands::api::thread(args)).await,
         Command::Template(args) => logged("warn", commands::api::templates::command(args)).await,
         Command::Trees(args) => logged("warn", commands::api::library::command(args)).await,
