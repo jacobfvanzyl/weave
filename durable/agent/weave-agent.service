@@ -1,0 +1,22 @@
+[Unit]
+Description=Weave Agent (private Pi Durable Threads)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/opt/weave-agent/current/bin/weave-agent serve
+WorkingDirectory=%h/.local/opt/weave-agent/current
+Environment=WEAVE_AGENT_HOME=%h/.local/state/weave-agent
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+KillMode=control-group
+TasksMax=160
+MemoryMax=2304M
+CPUQuota=175%
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=45
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Install the optional client and user unit. The owner controls service restarts.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+if [[ $(uname -s) != Linux || ! -x /usr/bin/python3 || ! -x /usr/bin/node ]]; then
+  echo 'Expected Linux, /usr/bin/python3 and /usr/bin/node.' >&2
+  exit 1
+fi
+if [[ $# -gt 1 || ($# -eq 1 && ! -x $1) ]]; then
+  echo 'Usage  durable/agent/install [PATH_TO_BUILT_WEAVE]' >&2
+  exit 2
+fi
+base=$HOME/.local/opt/weave-agent
+bin=$HOME/.local/bin
+units=$HOME/.config/systemd/user
+unit=$units/weave-agent.service
+id=$(git rev-parse --verify HEAD)
+release=$base/releases/$id
+mkdir -p "$base/releases" "$bin" "$units"
+if [[ (-e $bin/weave-agent || -L $bin/weave-agent) && $(readlink "$bin/weave-agent") != "$base/current/bin/weave-agent" ]]; then
+  echo 'Existing weave-agent belongs to another installation.' >&2
+  exit 1
+fi
+if [[ -L $unit || -L $base/unit.previous ]] || { [[ -e $unit ]] && ! cmp -s "$unit" "$base/unit.previous"; }; then
+  echo 'Preserving existing weave-agent.service. Review its local changes first.' >&2
+  exit 1
+fi
+if [[ ! -d $release ]]; then
+  work=$(mktemp -d "$base/releases/build.XXXXXXXX")
+  trap 'rm -rf -- "$work"' EXIT
+  mkdir "$work/bin" "$work/src"
+  git archive "$id" durable compute protocol pandofs/paths.json | tar x -C "$work/src"
+  cp "$work/src/durable/"package{,-lock}.json "$work/"
+  cp "$work/src/durable/agent/"{project.py,sandbox.py,weave-agent.service} "$work/"
+  durable/node_modules/.bin/esbuild "$work/src/durable/agent/cli.ts" --bundle --platform=node \
+    --format=esm --packages=external --target=node24 --outfile="$work/cli.mjs"
+  rm -rf -- "$work/src"
+  npm ci --prefix "$work" --omit=dev --ignore-scripts --no-fund --no-audit
+  cat > "$work/bin/weave-agent" <<'SCRIPT'
+#!/bin/sh
+set -eu
+dir=$(/usr/bin/dirname "$(/usr/bin/readlink -f "$0")")
+# No inherited API key, Node preload or vendor CLI environment.
+exec /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+    WEAVE_AGENT_HOME="${WEAVE_AGENT_HOME:-$HOME/.local/state/weave-agent}" \
+    /usr/bin/node "$dir/../cli.mjs" "$@"
+SCRIPT
+  chmod 700 "$work/bin/weave-agent"
+  "$work/bin/weave-agent" --help >/dev/null
+  mv -T "$work" "$release"
+  trap - EXIT
+fi
+if [[ $# -eq 1 ]]; then
+  if [[ -L $bin/weave || (-e $bin/weave && ! -f $bin/weave) ]]; then
+    echo 'Preserving non-regular weave. Install beside it manually.' >&2
+    exit 1
+  fi
+  if [[ -f $bin/weave ]]; then
+    old=$(sha256sum "$bin/weave" | cut -d' ' -f1)
+    cp -p --no-clobber "$bin/weave" "$base/weave.$old"
+    cmp "$bin/weave" "$base/weave.$old"
+    echo "Previous CLI saved in $base/weave.$old"
+  fi
+  install -m 700 "$1" "$release/bin/weave"
+  "$release/bin/weave" agent --help >/dev/null
+fi
+ln -s "$release" "$base/current.$$"
+mv -Tf "$base/current.$$" "$base/current"
+if [[ ! -L $bin/weave-agent ]]; then ln -s "$base/current/bin/weave-agent" "$bin/weave-agent"; fi
+if [[ $# -eq 1 ]]; then
+  install -m 700 "$release/bin/weave" "$bin/weave.$$"
+  mv -Tf "$bin/weave.$$" "$bin/weave"
+fi
+install -m 600 "$release/weave-agent.service" "$unit"
+cp "$unit" "$base/unit.previous"
+echo "Installed $release. Reload the user service manager and start or restart weave-agent.service."
