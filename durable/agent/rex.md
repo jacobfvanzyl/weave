@@ -80,7 +80,10 @@ Generate `session` once with `uuidgen` for this private forward.
 
 From this repository with Node 24 or newer and the locked dependencies in
 `durable`, build and check the viewer. The bundle excludes the model,
-sign-in, workspace and service implementations.
+sign-in, workspace and service implementations. The installer waits up to
+30 seconds for the forward and checks the pinned installation with a
+read-only status request. If verification fails, the supervisor stays
+installed. Check the endpoint, IDs and services before opening a Thread.
 
 ```sh
 route="$HOME/.local/state/weave-rex/route"
@@ -92,7 +95,11 @@ node "$route/viewer.mjs" attach "$route" THREAD_ID "Project name"
 
 For a launcher, run the attach command in a **local** Rex terminal Block
 with separate arguments. Only register a resume command for an existing
-Thread ID. Keep shell, files and repository views on the checkout computer.
+Thread ID. If a wrapper reports its own command with OSC 7577, keep that
+wrapper running while it waits for the viewer. Replacing it with Node
+causes Rex to distrust the record because the executable changed. Check
+the selected record on a disposable server with session restoration on.
+Keep shell, files and repository views on the checkout computer.
 For creation the viewer accepts `new ROUTE REMOTE_CHECKOUT EFFORT MODE`
 and prints the Thread ID. Modes are `yolo`, `review` and `read-only`.
 If the creation reply is lost, refresh the catalogue before deciding

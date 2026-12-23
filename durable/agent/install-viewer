@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess as sp
 import sys
+import time
 from tempfile import TemporaryDirectory
 
 os.umask(0o077)
@@ -63,4 +64,23 @@ if sp.run(["launchctl", "print", domain + "/" + label], capture_output=True).ret
     sp.run(["launchctl", "bootstrap", domain, str(plist)], check=True)
 else:
     print("Preserved the running forward. Restart it when ready to pick up forward changes.")
-print("Installed viewer at", viewer)
+
+# launchctl returns before Rex has checked the server or opened the socket.
+# Verify the installation on a fresh connection, without listing any Threads.
+deadline = time.monotonic() + 30
+while time.monotonic() < deadline:
+    if (dest / "agent.sock").is_socket():
+        try:
+            status = sp.run(
+                [node, str(viewer), "status", str(dest)], capture_output=True,
+                timeout=max(0.1, deadline - time.monotonic()),
+            )
+        except sp.TimeoutExpired:
+            break
+        if status.returncode == 0:
+            print("Verified the Agent connection. Installed viewer at", viewer)
+            sys.exit(0)
+        if b"Unexpected Weave Agent installation" in status.stderr:
+            sys.exit("Unexpected Weave Agent installation. Verify the route and owner ID.")
+    time.sleep(0.5)
+sys.exit("Viewer installed but connection unverified. Check the Rex route and Agent service.")
