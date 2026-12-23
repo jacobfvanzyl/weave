@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Read only the saved patches. Run after reviewing both captures. No model
+# access, deployment, contestant journals or changes to the source checkout.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../.."
+source_repo=$PWD
+lab=${1:?Pass the private lab returned by stage}
+[[ "$lab" =~ ^/tmp/weave-lab-[a-zA-Z0-9]{8}$ && $(realpath "$lab") == "$lab" ]]
+[[ $(stat -c '%a:%u' "$lab") == 700:"$(id -u)" ]]
+base=82e342f35d51af4596436ba03537d38a25bc48d5
+tree=$(git rev-parse "$base^{tree}")
+for name in pi codex; do
+  (
+    cd "$lab/$name"
+    jq -e --arg hash "$(sha256sum solution.patch | cut -d' ' -f1)" \
+      --arg name "$name" --arg tree "$tree" \
+      '.engine==$name and .tree==$tree and .patch==$hash' sealed.json >/dev/null
+    # These runs change only direct adapter sources, tests and documentation.
+    # Stop for separate review if another run needs a different build graph.
+    git apply --numstat solution.patch | awk -F '\t' '$3 !~ /^pandofs\/direct\/[a-zA-Z0-9._-]+$/ {exit 1}'
+  )
+done
+jq -se '.[0].prompt==.[1].prompt and .[0].context==.[1].context' \
+  "$lab"/{pi,codex}/sealed.json >/dev/null
+ref=815898cfe21ca4a965b05795c4f96f8d599d64c1
+test "$(git rev-parse "$ref^")" = "$base"
+test "$(git -C "$lab/baseline" rev-parse 'HEAD^{tree}')" = "$tree"
+test -z "$(git -C "$lab/baseline" status --porcelain)"
+out=$(mktemp -d "$lab/grade-XXXXXXXX")
+echo "Private results in $out"
+git diff "$base" "$ref" -- pandofs/direct/{connected,helper,transfer}.ts > "$out/reference.patch"
+git show "$ref:pandofs/direct/direct.test.ts" > "$out/heldout.test.ts"
+git diff "$base" "$ref" -- durable/cloud/test > "$out/relay.patch"
+cp -a --reflink=auto "$lab/baseline" "$out/clean"
+cd "$out/clean"
+if [[ -z ${WEAVE_TEST_TREE_CLI:-} ]]; then
+  cargo build --locked -p weave-cli --target-dir "$out/cli"
+  WEAVE_TEST_TREE_CLI=$out/cli/debug/weave
+fi
+if [[ -z ${COMPUTE_BINARY:-} ]]; then
+  cargo build --locked --manifest-path compute/cli/Cargo.toml --target-dir "$out/tools"
+  COMPUTE_BINARY=$out/tools/debug/compute
+fi
+test -x "$WEAVE_TEST_TREE_CLI"
+test -x "$COMPUTE_BINARY"
+install -Dm700 "$COMPUTE_BINARY" compute/cli/target/debug/compute
+install -m700 "$WEAVE_TEST_TREE_CLI" "$out/weave"
+npm run build --prefix cloud
+npm run build --prefix compute
+for name in base reference pi codex; do
+  log=$out/$name
+  mkdir "$log" "$log/home"
+  cp -a --reflink=auto "$out/clean" "$log/repo"
+  cd "$log/repo"
+  test "$PWD" != "$source_repo"
+  # Each copy has fresh inodes. Check its contents before applying the
+  # binary diff with an index that still describes the template checkout.
+  git update-index --refresh
+  test -z "$(git status --porcelain)"
+  case "$name" in
+    reference) git apply --index "$out/reference.patch";;
+    pi|codex) git apply --index "$lab/$name/solution.patch";;
+  esac
+  git diff --cached --check
+  # Only add the held-out tests. Keep the contestant's own tests intact.
+  cp "$out/heldout.test.ts" pandofs/direct/heldout.test.ts
+  git apply "$out/relay.patch"
+  run() {
+    env -i HOME="$log/home" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+      GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+      WEAVE_TEST_TREE_CLI="$out/weave" WEAVE_TEST_PRIVATE=1 \
+      PANDOFS_ATTACH="$lab/original-attach" DIRECT_MODULE="$PWD/pandofs/dist/direct/index.mjs" \
+      COMPUTE_BINARY="$PWD/compute/cli/target/debug/compute" "$@"
+  }
+  run durable/node_modules/.bin/tsc -p .tools/direct.json
+  run durable/node_modules/.bin/esbuild pandofs/direct/index.ts pandofs/direct/*.test.ts \
+    pandofs/direct/hosted.fixture.ts --bundle --platform=node --format=esm \
+    --tsconfig=.tools/direct.json --outdir=pandofs/dist/direct --out-extension:.js=.mjs
+  suite() {
+    local label=$1 status=0
+    shift
+    run node --test --test-reporter=tap "$@" > "$log/$label.tap" 2>&1 || status=$?
+    echo "$name $label exit=$status $(grep -E '^# (tests|pass|fail|skipped) ' "$log/$label.tap" | paste -sd ' ')"
+  }
+  direct=()
+  for file in pandofs/dist/direct/*.test.mjs; do
+    if [[ $file != */heldout.test.mjs ]]; then direct+=("$file"); fi
+  done
+  suite direct "${direct[@]}"
+  suite withheld --test-name-pattern='^interrupted direct negotiation' pandofs/dist/direct/heldout.test.mjs
+  suite workspace compute/test/workspace.integration.ts
+  suite relay --test-name-pattern='^direct relay through a personal link returns exit 7' durable/cloud/test/mcp.test.ts
+done
