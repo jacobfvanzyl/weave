@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, amended by ADR 0053 on the preferred surface for new work
 date: 2026-12-07
 ---
 
