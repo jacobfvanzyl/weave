@@ -208,3 +208,76 @@ test(
     client.close();
   },
 );
+
+// Exercise actual process loss, including a stale Unix socket. No signal or
+// finally block can write the missing receipt on behalf of the killed owner.
+test("a crash after the effect but before its receipt never repeats the command", linux, async (t) => {
+  const { spawn } = await import("node:child_process");
+  const { once } = await import("node:events");
+  const dir = mkdtempSync(join(tmpdir(), "weave-crash-"));
+  const path = join(dir, "state"),
+    repo = join(dir, "repo");
+  execFileSync("git", ["init", "-q", "-b", "main", repo], {
+    env: { PATH: "/usr/bin:/bin", HOME: dir, GIT_CONFIG_NOSYSTEM: "1" },
+  });
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import {serve} from "./agent/service.ts";
+    import {grant} from "./native/fixture.ts";
+    await serve(process.argv[1], {grant:()=>grant(),status:()=>({ready:true})});
+    console.log("ready");
+  `,
+      path,
+    ],
+    {
+      cwd: join(import.meta.dirname, ".."),
+      env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir },
+      stdio: "pipe",
+    },
+  );
+  const exit = once(child, "close");
+  let stop: (() => Promise<void>) | undefined;
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exit;
+    await stop?.();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await Promise.race([
+    once(child.stdout, "data"),
+    exit.then(() => {
+      throw Error("Could not start fixture");
+    }),
+  ]);
+  const client = await connect(path);
+  const id = await client.create(repo);
+  const view = new Transcript(id);
+  await client.attach(view);
+  await client.submit("run echo effect >> marker && sleep 1", "once");
+  await until(() => view.pending);
+  const approval = answer(view.pending!.requestId);
+  await client.command("once", approval, "review");
+  await until(() => existsSync(join(repo, "marker")));
+  child.kill("SIGKILL");
+  await exit;
+  await client.done;
+  stop = await serve(path, {
+    grant: () => grant(),
+    status: () => ({ model: "faux-1", ready: true, configured: true, check: null }),
+  });
+  const other = await connect(path);
+  const items: Item[] = [];
+  const replay = new Transcript(id);
+  await other.attach(replay, (b) => items.push(...b.changes.map((e) => e.item)));
+  await until(() => replay.outcome("once"));
+  assert.equal(replay.outcome("once")?.kind, "failed");
+  assert.ok(replay.uncertain("once"));
+  assert.equal((await other.command("once", approval, "review")).kind, "accepted");
+  assert.equal(items.filter((i) => i.kind === "toolStarted").length, 1);
+  assert.equal(readFileSync(join(repo, "marker"), "utf8"), "effect\n");
+  other.close();
+});

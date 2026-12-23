@@ -43,6 +43,7 @@ set -eu
 dir=$(/usr/bin/dirname "$(/usr/bin/readlink -f "$0")")
 # No inherited API key, Node preload or vendor CLI environment.
 exec /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+    TMPDIR="${RUNTIME_DIRECTORY:-/tmp}" \
     WEAVE_AGENT_HOME="${WEAVE_AGENT_HOME:-$HOME/.local/state/weave-agent}" \
     /usr/bin/node "$dir/../cli.mjs" "$@"
 SCRIPT

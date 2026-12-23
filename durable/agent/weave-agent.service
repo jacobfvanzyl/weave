@@ -8,6 +8,8 @@ ExecStart=%h/.local/opt/weave-agent/current/bin/weave-agent serve
 WorkingDirectory=%h/.local/opt/weave-agent/current
 Environment=WEAVE_AGENT_HOME=%h/.local/state/weave-agent
 UMask=0077
+RuntimeDirectory=weave-agent-scratch
+RuntimeDirectoryMode=0700
 NoNewPrivileges=yes
 LimitCORE=0
 KillMode=control-group
