@@ -10,7 +10,7 @@ import { local } from "../native/local.ts";
 import { platformStore } from "../platform/store.ts";
 import { privateDatabase } from "../platform/subscription.ts";
 import { limits, type account } from "./account.ts";
-import { instructions, project, select, tools, workspace } from "./workspace.ts";
+import { capturedOutput, instructions, project, select, tools, workspace } from "./workspace.ts";
 import { endpoint, read, write, type Request } from "./wire.ts";
 
 type Access = Pick<ReturnType<typeof account>, "grant" | "status">;
@@ -24,7 +24,11 @@ const creation = z.strictObject({
   review: z.boolean().optional(),
 });
 const threadId = z.string().regex(/^wt-d_[A-Za-z0-9_-]{20}$/);
-type Instance = { viewers: Set<View>; active: ReturnType<typeof local> };
+type Instance = {
+  viewers: Set<View>;
+  active: ReturnType<typeof local>;
+  output(key: string): string | undefined;
+};
 
 // The existing native directory owns creation keys, immutable project links
 // and the disposable activity index. Only Pi owns conversations and work.
@@ -34,6 +38,13 @@ function supervisor(path: string, access: Access) {
   const shutdown = new AbortController();
   const instances = new Map<string, Instance>();
   const unhealthy = new Set<string>();
+  // A stable installation identity for pinned routes and computer-local drafts.
+  // Neither changing transports nor signing in again changes this directory.
+  sql(
+    "CREATE TABLE IF NOT EXISTS agent_installation(id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT NOT NULL)",
+  );
+  sql("INSERT OR IGNORE INTO agent_installation VALUES(1,?)", crypto.randomUUID());
+  const owner = String(sql("SELECT owner FROM agent_installation")[0].owner);
   sql(`CREATE TABLE IF NOT EXISTS agent_bindings(
     id TEXT PRIMARY KEY REFERENCES threads(id), config TEXT NOT NULL)`);
   function binding(id: string) {
@@ -48,6 +59,7 @@ function supervisor(path: string, access: Access) {
     const grant = access.grant(l);
     const { model, requests, tokens } = grant.settings;
     const viewers = new Set<View>();
+    let output: Instance["output"] = () => undefined;
     const active = local(join(path, "threads", id), {
       threadId: id,
       grant,
@@ -64,7 +76,10 @@ function supervisor(path: string, access: Access) {
         },
       },
       standing: () => initial ?? instructions(p, l),
-      services: (sql) => workspace(p, sql, shutdown.signal),
+      services: (sql) => {
+        output = (key) => capturedOutput(sql, key);
+        return workspace(p, sql, shutdown.signal);
+      },
       report: (head, value) => directory.report(id, head, value),
       broadcast: (frame: Frame) => {
         for (const view of viewers) if (view.attached) view.send(frame);
@@ -78,12 +93,13 @@ function supervisor(path: string, access: Access) {
         });
       },
     });
-    instances.set(id, { active, viewers });
+    const instance: Instance = { active, viewers, output: (key) => output(key) };
+    instances.set(id, instance);
     void active.catch(() => {
       unhealthy.add(id);
       instances.delete(id);
     });
-    return { active, viewers };
+    return instance;
   }
   async function create(value: unknown) {
     const request = creation.parse(value);
@@ -138,7 +154,7 @@ function supervisor(path: string, access: Access) {
     async function handle(request: Request) {
       switch (request.kind) {
         case "status":
-          return { ...access.status(), threads: directory.list().length, unhealthy: [...unhealthy] };
+          return { ...access.status(), owner, threads: directory.list().length, unhealthy: [...unhealthy] };
         case "list":
           return list();
         case "create":
@@ -150,16 +166,33 @@ function supervisor(path: string, access: Access) {
           current ??= get(threadId.parse(frame.threadId));
           id = frame.threadId;
           const { thread } = await current.active;
-          if (!shutdown.signal.aborted) await thread.receive(frame, view);
+          if (!shutdown.signal.aborted) await thread.receive(frame, view, request.queuedOnly === true);
           return null;
         }
         case "review":
+        case "receipt":
+        case "inspect":
         case "usage": {
           if (!current || !view.attached) throw Error();
           const { thread } = await current.active;
-          return request.kind === "usage"
-            ? thread.usage()
-            : ((await thread.reviewOperation(request.requestId)) ?? null);
+          if (request.kind === "usage") return thread.usage();
+          if (request.kind === "review") return (await thread.reviewOperation(request.requestId)) ?? null;
+          if (request.kind === "receipt")
+            return thread.receipt(
+              z.uuid().parse(request.generation),
+              z.string().min(1).max(256).parse(request.key),
+              z
+                .string()
+                .regex(/^[a-f0-9]{64}$/)
+                .parse(request.hash),
+            );
+          const cursor = z
+            .strictObject({ generation: z.uuid(), entryId: z.int().positive() })
+            .parse(request.cursor);
+          const detail = await thread.inspectOperation(cursor);
+          if (detail?.kind !== "shell") return detail;
+          const { callId, ...shell } = detail;
+          return { ...shell, output: current.output(cursor.generation + "/" + callId) };
         }
         default:
           throw Error();

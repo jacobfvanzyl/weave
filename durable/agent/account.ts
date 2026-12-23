@@ -2,7 +2,7 @@
 // The Thread sees an access-only Pi AI provider, never the renewal record.
 // No lookup of API keys, vendor logins, Dispatcher or Worker credentials.
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
+import { limits, type Limits } from "./settings.ts";
 import { privateDatabase } from "../platform/subscription.ts";
 import { signIn } from "../scripts/chatgpt-login.ts";
 import {
@@ -21,13 +21,7 @@ import {
 } from "../cloud/chatgpt.ts";
 import { checkPlan, plan, type Access } from "../cloud/plan.ts";
 
-export const effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
-export const limits = z.strictObject({
-  effort: effort.default("medium"),
-  requests: z.int().min(1).max(128).default(24),
-  output: z.int().min(256).max(32768).default(4096),
-});
-export type Limits = z.infer<typeof limits>;
+export { effort, limits, type Limits } from "./settings.ts";
 type Record = {
   host: string;
   epoch: number;

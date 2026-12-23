@@ -2,16 +2,20 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Action, Body, Frame } from "../../protocol/thread/v2.ts";
+import type { Action, Body, Cursor, Frame } from "../../protocol/thread/v2.ts";
 import { Transcript, type Batch } from "../ag-ui/transcript.ts";
 import type { Thread } from "../native/thread.ts";
 import type { Limits, account } from "./account.ts";
-import { endpoint, read, write, type Request } from "./wire.ts";
+import { endpoint, read, write, type Detail, type Request } from "./wire.ts";
 
 type Reply = Extract<Body, { kind: "accepted" | "rejected" }>;
 type Review = NonNullable<Awaited<ReturnType<Thread["reviewOperation"]>>>;
-type Status = ReturnType<ReturnType<typeof account>["status"]> & { threads: number; unhealthy: string[] };
-type Listing = Limits & {
+type Status = ReturnType<ReturnType<typeof account>["status"]> & {
+  owner: string;
+  threads: number;
+  unhealthy: string[];
+};
+export type Listing = Limits & {
   id: string;
   path: string;
   activity: string;
@@ -23,24 +27,25 @@ type Listing = Limits & {
 
 // The user service may still be reopening journals immediately after start.
 // Retry only the initial connection, before any command has gone on the wire.
-async function dial(path: string) {
+async function dial(path: string, signal?: AbortSignal) {
   for (let attempt = 0; ; attempt++) {
     try {
-      const socket = createConnection(endpoint(path));
+      signal?.throwIfAborted();
+      const socket = createConnection({ path: endpoint(path), signal });
       await once(socket, "connect");
       return socket;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (attempt >= 6 || (code !== "ENOENT" && code !== "ECONNREFUSED")) throw error;
-      await delay(40 * 2 ** attempt);
+      await delay(40 * 2 ** attempt, undefined, { signal });
     }
   }
 }
 
 // The automated trial and interactive CLI both use this client. The same
 // in-memory Transcript can move to a new socket, preserving its batch cursor.
-export async function connect(path: string) {
-  const socket = await dial(path);
+export async function connect(path: string, expectedOwner?: string, signal?: AbortSignal) {
+  const socket = await dial(path, signal);
   const pending = new Map<number, PromiseWithResolvers<unknown>>();
   const replies = new Map<string, Reply>();
   let seq = 0,
@@ -80,21 +85,36 @@ export async function connect(path: string) {
     write(socket, { seq, request });
     return result.promise as Promise<T>;
   }
-  async function command(turnId: string, action: Action, key: string = randomUUID()) {
+  async function command(turnId: string, action: Action, key: string = randomUUID(), queuedOnly = false) {
     if (!current) throw Error("Attach first");
     const generation = current.state.head.generation;
     const body: Body = { kind: "command", generation, turnId, key, action };
     const frame: Frame = { protocol: "weave.thread.v2", threadId: current.threadId, body };
-    await call({ kind: "frame", frame });
+    await call({ kind: "frame", frame, queuedOnly });
     const receipt = replies.get(key);
     replies.delete(key);
     if (!receipt) throw Error("Missing command receipt");
     return receipt;
   }
+  const status = () => call<Status>({ kind: "status" });
+  if (expectedOwner !== undefined) {
+    const timeout = setTimeout(() => socket.destroy(), 8000);
+    try {
+      if (!expectedOwner || (await status()).owner !== expectedOwner)
+        throw Error("Unexpected Weave Agent installation");
+    } catch (e) {
+      socket.destroy();
+      throw e;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   return {
     done,
-    close: () => socket.destroy(),
-    status: () => call<Status>({ kind: "status" }),
+    close: () => {
+      socket.destroy();
+    },
+    status,
     list: () => call<Listing[]>({ kind: "list" }),
     usage: () => call<Awaited<ReturnType<Thread["usage"]>>>({ kind: "usage" }),
     create: (
@@ -111,6 +131,9 @@ export async function connect(path: string) {
       return current.state;
     },
     review: (requestId: string) => call<Review | null>({ kind: "review", requestId }),
+    inspect: (cursor: Cursor) => call<Detail | null>({ kind: "inspect", cursor }),
+    receipt: (generation: string, key: string, hash: string) =>
+      call<Awaited<ReturnType<Thread["receipt"]>>>({ kind: "receipt", generation, key, hash }),
     command,
     submit: (text: string, id: string = randomUUID()) =>
       command(id, { kind: "submit", prompt: [{ kind: "text", text }] }, id),

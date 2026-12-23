@@ -204,6 +204,12 @@ async function serial<T>(key: string, fn: () => Promise<T>) {
   }
 }
 
+// Called only with the key of a shell proposal verified by its owning Thread.
+export function capturedOutput(sql: Sql, key: string): string | undefined {
+  const [row] = sql("SELECT receipt FROM agent_receipts WHERE key=?", key);
+  if (row?.receipt) return (JSON.parse(String(row.receipt)) as Receipt).text;
+}
+
 export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): Promise<Services> {
   const grant = await fingerprint(p);
   const allowed = tools(p);

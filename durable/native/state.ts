@@ -36,6 +36,20 @@ const Receipt = defineDocFamily({
   initial: () => ({}) as { hash?: string },
 });
 
+// Reconnect can check a lost acknowledgement without resubmitting a command.
+// An absent receipt alone is never permission to repeat an operation.
+export async function checkReceipt(
+  tx: Tx,
+  root: Conversation,
+  generation: string,
+  key: string,
+  hash: string,
+) {
+  if ((await tx.doc(Policy, root.id)).generation !== generation) return "staleGeneration";
+  const prior = await tx.doc(Receipt, root.id, key, null);
+  return !prior.hash ? "missing" : prior.hash === hash ? "accepted" : "keyConflict";
+}
+
 export function bind(s: PolicyState, threadId: string, settings: PolicyState["settings"]) {
   if (!s.generation)
     Object.assign(s, {
@@ -128,6 +142,7 @@ export async function admit(
   template?: TemplateVersion,
   transfers?: import("./resources.ts").Transfers,
   blocked = false,
+  queuedOnly = false,
 ): Promise<Body> {
   const { tx, root, append, live, inbox } = pi;
   const { generation, key } = command;
@@ -184,6 +199,8 @@ export async function admit(
   const queued = inbox.items.findIndex(
     (i) => i.entry.data.kind === "input" && i.entry.data.turnId === turnId,
   );
+  // Removing a follow-up must never stop a turn that has already started.
+  if (queuedOnly && (action.kind !== "cancel" || queued < 0)) return reject("staleTurn");
   if (submit) {
     if (await tx.submissionByRequest(root.id, "turn/" + turnId)) return reject("staleTurn");
   } else if (action.kind === "cancel" && queued >= 0) {

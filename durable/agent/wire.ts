@@ -2,15 +2,27 @@
 import { lstatSync } from "node:fs";
 import type { Socket } from "node:net";
 import { join } from "node:path";
-import type { Frame } from "../../protocol/thread/v2.ts";
-import type { Limits } from "./account.ts";
+import type { Cursor, Frame, ResourceResult } from "../../protocol/thread/v2.ts";
+import type { Limits } from "./settings.ts";
 
 export type Request =
   | { kind: "status" | "list" }
-  | { kind: "create"; path: string; config: Partial<Limits>; readOnly: boolean; review?: boolean; key: string }
-  | { kind: "frame"; frame: Frame }
+  | {
+      kind: "create";
+      path: string;
+      config: Partial<Limits>;
+      readOnly: boolean;
+      review?: boolean;
+      key: string;
+    }
+  | { kind: "frame"; frame: Frame; queuedOnly?: boolean }
   | { kind: "review"; requestId: string }
+  | { kind: "inspect"; cursor: Cursor }
+  | { kind: "receipt"; generation: string; key: string; hash: string }
   | { kind: "usage" };
+
+export type Detail =
+  { kind: "shell"; command?: string; output?: string } | Extract<ResourceResult, { kind: "edit" }>;
 
 export function endpoint(path: string) {
   const info = lstatSync(path);

@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { fingerprint } from "../../compute/canonical.ts";
+import type { Change } from "../ag-ui/transcript.ts";
 import { Transcript } from "../ag-ui/transcript.ts";
 import { connect, type Client } from "../agent/client.ts";
 import { serve } from "../agent/service.ts";
@@ -97,6 +99,43 @@ test("writable Threads default to automatic edits, patches and shell but still a
   assert.equal(view.pending!.interrupt.reason, "input_required");
 });
 
+test("private details and command proofs survive losing the viewer and restarting Pi", linux, async (t) => {
+  const { c, id, view, repo, restart, path } = await setup(t, false);
+  const { owner } = await c.status();
+  await assert.rejects(connect(path, crypto.randomUUID()), /Unexpected Weave Agent/);
+  const { generation } = view.state.head;
+  const command = "printf 'private-output' && printf once >> effect";
+  const action: Action = { kind: "submit", prompt: [{ kind: "text", text: "run " + command }] };
+  const hash = await fingerprint({ turnId: "run", action });
+  assert.equal(await c.receipt(generation, "run", hash), "missing");
+  await c.submit("edit previous", "edit");
+  await until(() => view.outcome("edit"));
+  await c.command("run", action, "run");
+  await until(() => view.outcome("run"));
+  c.close();
+  await restart();
+  writeFileSync(join(repo, "notes"), "later changes");
+  const next = await connect(path, owner);
+  t.after(() => { next.close(); });
+  await assert.rejects(next.receipt(generation, "run", hash));
+  const changes: Change[] = [];
+  await next.attach(new Transcript(id), (b) => changes.push(...b.changes));
+  const shell = changes.find(({ item }) => item.kind === "toolProposed" && item.tool === "weave_shell")!;
+  const edit = changes.find(({ item }) => item.kind === "toolEnded" && item.edit)!;
+  assert.doesNotMatch(JSON.stringify(shell), /private-output/);
+  assert.deepEqual(await next.inspect(edit.cursor), { kind: "edit", path: "notes", before: "", after: "previous" });
+  const detail = await next.inspect(shell.cursor);
+  assert.ok(detail?.kind === "shell");
+  assert.equal(detail.command, command);
+  assert.match(detail.output!, /Exit 0\nprivate-output/);
+  assert.equal(await next.inspect({ ...shell.cursor, generation: crypto.randomUUID() }), null);
+  assert.equal(await next.inspect(changes.find((e) => e.item.kind === "input")!.cursor), null);
+  assert.equal(await next.receipt(generation, "run", hash), "accepted");
+  assert.equal(await next.receipt(generation, "run", "1".repeat(64)), "keyConflict");
+  assert.equal(await next.receipt(crypto.randomUUID(), "run", hash), "staleGeneration");
+  assert.equal(readFileSync(join(repo, "effect"), "utf8"), "once");
+});
+
 test(
   "the private service resumes an approval without any viewer and arbitrates two answers",
   linux,
@@ -160,6 +199,10 @@ test("denial, queued work, steering and cancellation use the original turn", lin
   await c.submit("edit forbidden", "first");
   await until(() => view.pending);
   const id = view.pending!.requestId;
+  assert.equal((await c.command("first", { kind: "cancel" }, "late", true)).kind, "rejected");
+  await c.submit("withdraw me", "early");
+  assert.equal((await c.command("early", { kind: "cancel" }, "withdraw", true)).kind, "accepted");
+  assert.equal(view.state.queued.length, 0);
   await c.submit("followup", "next");
   assert.equal(
     (await c.command("first", { kind: "steer", prompt: [{ kind: "text", text: "avoid writing" }] })).kind,
@@ -223,6 +266,9 @@ test(
     assert.equal(invalid.code, 2);
     assert.match(invalid.err, /Unsupported reasoning effort/);
     assert.equal((await run("new", "--review", "--read-only")).code, 2);
+    assert.equal((await run("new", "--tui")).code, 2);
+    assert.equal((await run("new", "--tui", "--detach")).code, 2);
+    assert.match((await run("--help")).out, /--tui/);
     const prompt = "edit " + String.fromCharCode(27) + "[2Jtext";
     const result = await run("new", "--review", "--prompt", prompt, "--detach");
     assert.equal(result.code, 0, result.err);

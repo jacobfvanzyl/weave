@@ -3,10 +3,10 @@ import type { Body, Frame, Cursor, ResourceResult } from "../../protocol/thread/
 import type { Change } from "./state.ts";
 import type { Call, Operation, Receipt, Runtime, Send, Services, Snapshot, View } from "./types.ts";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { Harness } from "@earendil-works/pi-durable";
+import { Harness, ToolTask, type TaskId, type ToolTaskInput } from "@earendil-works/pi-durable";
 import { ready, result, waitingTools } from "../waits.ts";
 import { digest, project, protocol, validate, validCommand } from "./protocol.ts";
-import { admit, bind, close, session, snapshot } from "./state.ts";
+import { admit, bind, checkReceipt, close, session, snapshot } from "./state.ts";
 import { configure } from "./model.ts";
 import { canonical } from "../../compute/canonical.ts";
 import { capabilities } from "./templates.ts";
@@ -256,9 +256,58 @@ export class Thread {
 
   usage() {
     return this.#serial(async () => ({
-      reserved: await this.#edit((s) => s.reserved ?? 0),
+      ...(await this.#edit((s) => ({
+        reserved: s.reserved ?? 0,
+        turn: s.turn
+          ? {
+              id: s.turn.id,
+              remaining: (s.template?.definition.requests ?? s.settings.requests) - s.turn.spent,
+            }
+          : null,
+      }))),
       models: (await this.pi.usage(context)).models,
     }));
+  }
+
+  receipt(generation: string, key: string, hash: string) {
+    return this.#serial(() =>
+      this.pi.commit((tx) => checkReceipt(tx, this.root, generation, key, hash), context),
+    );
+  }
+
+  // Resolve only a public proposal or a saved edit in this conversation.
+  // Private owner reads never expose the rest of the model message or task.
+  inspectOperation({ generation, entryId }: Cursor) {
+    return this.#serial(() =>
+      this.#edit(async (s, pi) => {
+        if (generation !== s.generation || s.closed) return null;
+        const entry = await pi.tx.entry(entryId as EntryId);
+        if (!entry || entry.conversationId !== pi.root.id) return null;
+        const item = project(entry);
+        if (item?.kind === "toolEnded" && item.edit) {
+          const result = await stored(pi, { kind: "edit", entryId });
+          return result.kind === "edit" ? result : null;
+        }
+        if (item?.kind !== "toolProposed" || item.tool !== "weave_shell") return null;
+        const shell = { kind: "shell" as const, callId: item.callId };
+        const task = await pi.tx.task(Number(item.callId) as TaskId);
+        if (task?.kind !== ToolTask.definition.name || task.conversationId !== pi.root.id) return shell;
+        const input = task.input as ToolTaskInput;
+        if (input.kind !== "model") return shell;
+        const source = await pi.tx.entry(input.assistant);
+        if (source?.conversationId !== pi.root.id) return shell;
+        const message = source.model?.[0];
+        if (message?.role !== "assistant") return shell;
+        const part = message.content.find((p) => p.type === "toolCall" && p.id === input.callId);
+        if (
+          part?.type !== "toolCall" ||
+          part.name !== item.tool ||
+          typeof part.arguments.command !== "string"
+        )
+          return shell;
+        return { ...shell, command: part.arguments.command };
+      }),
+    );
   }
 
   // For the private local owner only. Never add raw arguments to the
@@ -268,9 +317,13 @@ export class Thread {
       this.#edit((s) => {
         const c = s.turn?.call;
         if (
-          !requestId || c?.requestId !== requestId || c.answer || s.turn?.cancel ||
+          !requestId ||
+          c?.requestId !== requestId ||
+          c.answer ||
+          s.turn?.cancel ||
           (c.service !== "files" && c.service !== "compute")
-        ) return;
+        )
+          return;
         return copy({ tool: c.name, args: c.args, revision: c.target?.revision });
       }),
     );
@@ -337,7 +390,7 @@ export class Thread {
     return state;
   }
 
-  async receive(frame: unknown, view: View) {
+  async receive(frame: unknown, view: View, queuedOnly = false) {
     const read = await this.#serial(async () => {
       const b = validate(frame, this.threadId, view);
       if (b.kind === "attach") {
@@ -422,7 +475,17 @@ export class Thread {
         (typeof this.blocked === "function" ? await this.blocked().catch(() => true) : this.blocked);
       const receipt = await this.#edit((s, pi) => {
         if (this.scope && !this.scope.active()) close(s, pi);
-        return admit(s, pi, b, hash, view.owner ? this.services : undefined, version, transfers, blocked);
+        return admit(
+          s,
+          pi,
+          b,
+          hash,
+          view.owner ? this.services : undefined,
+          version,
+          transfers,
+          blocked,
+          queuedOnly,
+        );
       });
       if (
         receipt.kind === "accepted" &&
