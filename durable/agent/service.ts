@@ -1,0 +1,244 @@
+import { once } from "node:events";
+import { chmodSync, lstatSync, unlinkSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { join } from "node:path";
+import { z } from "zod";
+import { fingerprint } from "../../compute/canonical.ts";
+import type { Frame } from "../../protocol/thread/v2.ts";
+import type { View } from "../native/types.ts";
+import { local } from "../native/local.ts";
+import { platformStore } from "../platform/store.ts";
+import { privateDatabase } from "../platform/subscription.ts";
+import { limits, type account } from "./account.ts";
+import { instructions, project, select, tools, workspace } from "./workspace.ts";
+import { endpoint, read, write, type Request } from "./wire.ts";
+
+type Access = Pick<ReturnType<typeof account>, "grant" | "status">;
+const config = z.strictObject({ project, limits });
+const creation = z.strictObject({
+  kind: z.literal("create"),
+  key: z.string().min(1).max(256),
+  path: z.string(),
+  config: limits,
+  readOnly: z.boolean(),
+});
+const threadId = z.string().regex(/^wt-d_[A-Za-z0-9_-]{20}$/);
+type Instance = { viewers: Set<View>; active: ReturnType<typeof local> };
+
+// The existing native directory owns creation keys, immutable project links
+// and the disposable activity index. Only Pi owns conversations and work.
+function supervisor(path: string, access: Access) {
+  const store = platformStore(path, () => false);
+  const { directory, sql } = store;
+  const shutdown = new AbortController();
+  const instances = new Map<string, Instance>();
+  const unhealthy = new Set<string>();
+  sql(`CREATE TABLE IF NOT EXISTS agent_bindings(
+    id TEXT PRIMARY KEY REFERENCES threads(id), config TEXT NOT NULL)`);
+  function binding(id: string) {
+    const [row] = sql("SELECT config FROM agent_bindings WHERE id=?", threadId.parse(id));
+    if (!row) throw Error("Unknown Thread");
+    return config.parse(JSON.parse(String(row.config)));
+  }
+  function get(id: string, initial?: string) {
+    const found = instances.get(id);
+    if (found) return found;
+    const { project: p, limits: l } = binding(id);
+    const grant = access.grant(l);
+    const { model, requests, tokens } = grant.settings;
+    const viewers = new Set<View>();
+    const active = local(join(path, "threads", id), {
+      threadId: id,
+      grant,
+      initialTemplate: {
+        id: "coding@1",
+        definition: {
+          instructions: "",
+          ...model,
+          requests,
+          tokens,
+          tools: [...tools(p), "weave_ask"],
+          compute: null,
+          environment: null,
+        },
+      },
+      standing: () => initial ?? instructions(p, l),
+      services: (sql) => workspace(p, sql, shutdown.signal),
+      report: (head, value) => directory.report(id, head, value),
+      broadcast: (frame: Frame) => {
+        for (const view of viewers) if (view.attached) view.send(frame);
+      },
+      background: (work) => {
+        void work.catch(() => {
+          if (!shutdown.signal.aborted) {
+            unhealthy.add(id);
+            console.error("Background operation failed in Thread", id);
+          }
+        });
+      },
+    });
+    instances.set(id, { active, viewers });
+    void active.catch(() => {
+      unhealthy.add(id);
+      instances.delete(id);
+    });
+    return { active, viewers };
+  }
+  async function create(value: unknown) {
+    const request = creation.parse(value);
+    const p = select(request.path, path, request.readOnly);
+    const settings = { project: p, limits: request.config };
+    const key = await fingerprint(settings);
+    const prompt = await instructions(p, request.config);
+    const id = store.atomic(() => {
+      const id = directory.reserveTree(request.key, key);
+      sql("INSERT OR IGNORE INTO agent_bindings VALUES(?,?)", id, JSON.stringify(settings));
+      return id;
+    });
+    await get(id, prompt).active;
+    return id;
+  }
+  function list() {
+    return directory
+      .list()
+      .reverse()
+      .map((id) => {
+        const { project, limits } = binding(id);
+        const [row] = sql("SELECT updated,summary FROM thread_overview WHERE id=?", id);
+        const summary = row?.summary && JSON.parse(String(row.summary));
+        return {
+          id,
+          path: join(project.root, project.focus),
+          readOnly: project.readOnly,
+          ...limits,
+          updated: Number(row?.updated),
+          title: summary?.title ?? null,
+          activity: unhealthy.has(id) ? "unavailable" : (summary?.activity ?? "idle"),
+        };
+      });
+  }
+  async function connection(socket: Socket) {
+    let current: Instance | undefined;
+    let id: string | undefined;
+    const view: View = {
+      owner: true,
+      attach(value) {
+        this.attached = value && !socket.destroyed;
+        if (this.attached) current?.viewers.add(this);
+        else current?.viewers.delete(this);
+      },
+      send(frame) {
+        write(socket, { frame });
+      },
+    };
+    socket.once("close", () => view.attach(false));
+    async function handle(request: Request) {
+      switch (request.kind) {
+        case "status":
+          return { ...access.status(), threads: directory.list().length, unhealthy: [...unhealthy] };
+        case "list":
+          return list();
+        case "create":
+          return create(request);
+        case "frame": {
+          const { frame } = request;
+          if (frame.body.kind !== "attach" && frame.body.kind !== "command") throw Error();
+          if (id && frame.threadId !== id) throw Error();
+          current ??= get(threadId.parse(frame.threadId));
+          id = frame.threadId;
+          const { thread } = await current.active;
+          if (!shutdown.signal.aborted) await thread.receive(frame, view);
+          return null;
+        }
+        case "review":
+        case "usage": {
+          if (!current || !view.attached) throw Error();
+          const { thread } = await current.active;
+          return request.kind === "usage"
+            ? thread.usage()
+            : ((await thread.reviewOperation(request.requestId)) ?? null);
+        }
+        default:
+          throw Error();
+      }
+    }
+    for await (const { seq, request } of read(socket, 256 * 1024)) {
+      if (shutdown.signal.aborted || !Number.isSafeInteger(seq)) break;
+      try {
+        write(socket, { seq, value: await handle(request) });
+      } catch {
+        const error =
+          request?.kind === "create"
+            ? "Cannot open project. Check repository ownership, sandbox support, grant settings and creation key."
+            : "Invalid request or unavailable Thread";
+        write(socket, { seq, error });
+      }
+    }
+  }
+  return {
+    connection,
+    async recover() {
+      for (const id of directory.list()) {
+        try {
+          await get(id).active;
+        } catch {
+          unhealthy.add(id);
+        }
+      }
+    },
+    async close() {
+      shutdown.abort();
+      const results = await Promise.allSettled(
+        [...instances.values()].map(async ({ active }) => (await active).dispose()),
+      );
+      store.close();
+      if (results.some((r) => r.status === "rejected")) throw Error("Thread shutdown failed");
+    },
+  };
+}
+
+export async function serve(path: string, access: Access) {
+  const lock = privateDatabase(path, "supervisor.sqlite");
+  let service: ReturnType<typeof supervisor> | undefined;
+  const sockets = new Set<Socket>();
+  const inflight = new Set<Promise<void>>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => socket.destroy());
+    const work = service!.connection(socket).catch(() => {
+      socket.destroy();
+    });
+    inflight.add(work);
+    void work.finally(() => inflight.delete(work));
+  });
+  async function close() {
+    if (server.listening) server.close();
+    for (const s of sockets) s.destroy();
+    await Promise.all(inflight);
+    try {
+      await service?.close();
+    } finally {
+      lock.close();
+    }
+  }
+  try {
+    lock.exec("PRAGMA busy_timeout=0; BEGIN EXCLUSIVE");
+    const file = endpoint(path);
+    const existing = lstatSync(file, { throwIfNoEntry: false });
+    if (existing) {
+      if (!existing.isSocket() || existing.uid !== process.getuid?.()) throw Error("Unexpected service path");
+      unlinkSync(file);
+    }
+    service = supervisor(path, access);
+    await service.recover();
+    server.maxConnections = 64;
+    server.listen(file);
+    await once(server, "listening");
+    chmodSync(file, 0o600);
+    return close;
+  } catch (e) {
+    await close();
+    throw e;
+  }
+}

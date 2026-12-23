@@ -198,7 +198,7 @@ async function serial<T>(key: string, fn: () => Promise<T>) {
   }
 }
 
-export async function workspace(p: Project, sql: Sql): Promise<Services> {
+export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): Promise<Services> {
   const grant = await fingerprint(p);
   const allowed = tools(p);
   const defaults = { tree: grant, compute: p.readOnly ? null : "local" };
@@ -207,7 +207,7 @@ export async function workspace(p: Project, sql: Sql): Promise<Services> {
   const current = async () => {
     const { revisionId } = z
       .object({ revisionId: z.string().regex(/^[a-f0-9]{64}$/) })
-      .parse(await invoke(p, { tool: "pin" }));
+      .parse(await invoke(p, { tool: "pin" }, lifetime));
     const [r] = sql(
       `INSERT INTO agent_revision VALUES (1,1,?) ON CONFLICT(id) DO UPDATE SET
       version=version+(digest<>excluded.digest), digest=excluded.digest RETURNING version`,
@@ -261,7 +261,11 @@ export async function workspace(p: Project, sql: Sql): Promise<Services> {
         );
         if (!claim.length) return reconcile(op);
         const r: Receipt = result.parse(
-          await invoke(p, { tool: name, args, revisionId: t.revisionId }, signal),
+          await invoke(
+            p,
+            { tool: name, args, revisionId: t.revisionId },
+            lifetime && signal ? AbortSignal.any([lifetime, signal]) : (lifetime ?? signal),
+          ),
         );
         if (fileRead(name)) r.revision = t.revision;
         else {

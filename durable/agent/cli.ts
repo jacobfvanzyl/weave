@@ -1,0 +1,345 @@
+#!/usr/bin/env node
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { parseArgs } from "node:util";
+import { Transcript, type Batch } from "../ag-ui/transcript.ts";
+import { account, limits } from "./account.ts";
+import { connect, type Client } from "./client.ts";
+
+process.umask(0o077);
+const home = resolve(process.env.WEAVE_AGENT_HOME || join(homedir(), ".local/state/weave-agent"));
+const controls = `Enter text to submit or queue a follow-up. Use /steer TEXT during a turn.
+/approve ID   /deny ID   /answer ID TEXT   /stop [TURN]   /usage   /detach
+Ctrl-D detaches. Ctrl-C stops the current turn or detaches when idle.`;
+const help = `Usage  weave agent [new [PATH] | attach ID | list | status | login | check | logout | serve]
+
+Start a private, durable Pi Thread in a standalone Git checkout.
+Only use a trusted checkout free of secrets. Commands can access its entire
+contents, including .git and ignored files. The model receives project context
+and tool results via Weave's dedicated ChatGPT sign-in.
+
+  --repo PATH      Initial project folder (defaults to the current directory)
+  --effort LEVEL   low, medium (default), high, xhigh or max on gpt-6.3-astra
+  --requests N     Per-turn request limit, 1–128 (default 24)
+  --output N       Per-response output limit, 256–32768 tokens (default 4096)
+  --read-only      Omit edits and shell for the lifetime of the Thread
+  --prompt TEXT    Submit initial text on creation or attach
+  --detach         Print the Thread ID and leave the service running
+  --json           Print machine-readable status or list
+
+${controls}`;
+const safe = (text: string) =>
+  text.replace(
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+const log = (text: string) => console.log(safe(text));
+const warn = (text: string) => console.error(safe(text));
+function invalid(message: string): never {
+  process.exitCode = 2;
+  throw Error(message + " See weave agent --help.");
+}
+
+async function owner(action: string) {
+  const access = account(join(home, "account"));
+  try {
+    if (action === "serve") {
+      const { serve } = await import("./service.ts");
+      const stop = await serve(home, access);
+      const done = Promise.withResolvers<void>();
+      process.on("SIGTERM", done.resolve);
+      process.on("SIGINT", done.resolve);
+      await done.promise;
+      await stop();
+    } else if (action === "logout") {
+      const { revoked } = await access.logout();
+      log(revoked === false ? "Signed out locally. Remote revocation is unconfirmed." : "Signed out.");
+    } else {
+      if (action === "login" && !access.status().configured) {
+        const ok = await access.login((local) => {
+          const { host, port } = new URL(local);
+          warn("Open this private link on " + host + " to continue to auth.openai.com\n" + local);
+          warn(
+            "For a remote browser, first forward this port from your computer with\nssh -NT -L 127.0.0.1:" +
+              port +
+              ":127.0.0.1:" +
+              port +
+              " USER@SERVICE_HOST",
+          );
+        });
+        if (!ok) throw Error("Sign-in expired or was declined");
+      }
+      const status = await access.check();
+      log(JSON.stringify(status));
+      if (!status.ready) process.exitCode = 1;
+    }
+  } finally {
+    await access.close();
+  }
+}
+
+function render(client: Client, transcript: Transcript) {
+  let partial = "",
+    decision: string | undefined;
+  const more = (text: string) => {
+    process.stdout.write(safe(text.startsWith(partial) ? text.slice(partial.length) : "\n" + text));
+    partial = text;
+  };
+  return ({ changes, state }: Batch) => {
+    for (const { item } of changes) {
+      switch (item.kind) {
+        case "input":
+          log("\nYou [" + item.turnId + "] " + item.text);
+          break;
+        case "steer":
+          log("[steer] " + item.text);
+          break;
+        case "assistant":
+          more(item.text);
+          log("");
+          partial = "";
+          break;
+        case "question":
+          log("[question " + item.requestId + "] " + item.question);
+          break;
+        case "answer":
+          log(
+            "[decision " +
+              item.requestId +
+              "] " +
+              (item.answer.kind === "text" ? item.answer.text : item.answer.allow ? "approved" : "denied"),
+          );
+          break;
+        case "toolProposed":
+          log("[tool " + item.callId + "] " + item.summary);
+          break;
+        case "toolStarted":
+          log("[started " + item.callId + "]");
+          break;
+        case "toolEnded":
+          log("[" + item.outcome + " " + item.callId + "]" + (item.edit ? " " + item.edit : ""));
+          break;
+        case "turnEnded":
+          log(
+            (partial ? "\n" : "") +
+              "[" +
+              item.outcome.kind +
+              "]" +
+              (item.outcome.kind === "failed" ? " " + item.outcome.message : ""),
+          );
+          partial = "";
+          break;
+      }
+    }
+    if (state.partial) more(state.partial);
+    const request = transcript.pending;
+    if (!request) {
+      decision = undefined;
+      return;
+    }
+    const { requestId: id, interrupt } = request;
+    if (decision === id) return;
+    decision = id;
+    if (interrupt.reason === "input_required") log("/answer " + id + " TEXT");
+    else
+      void client
+        .review(id)
+        .then((detail) => {
+          if (detail && transcript.pending?.requestId === id) {
+            log("\nOwner review " + id + "\n" + JSON.stringify(detail, null, 2));
+            log("/approve " + id + "   /deny " + id);
+          }
+        })
+        .catch(() => warn("Review unavailable. Reattach to check this decision."));
+  };
+}
+
+async function interactive(client: Client, view: Transcript) {
+  const input = createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    terminal: !!process.stdin.isTTY,
+  });
+  const received = async (text: string) => {
+    const [cmd = "", id = "", ...rest] = text.split(/\s+/);
+    const active = view.state.active;
+    if (!text.startsWith("/")) return client.submit(text);
+    if (cmd === "/help") return log(controls);
+    if (cmd === "/detach") return input.close();
+    if (cmd === "/usage") return log(JSON.stringify(await client.usage()));
+    if (cmd === "/stop" && (id || active)) return client.command(id || active!, { kind: "cancel" });
+    if (cmd === "/steer" && id && active)
+      return client.command(active, {
+        kind: "steer",
+        prompt: [{ kind: "text", text: text.slice(7).trim() }],
+      });
+    const pending = view.pending;
+    if (id && pending?.requestId === id) {
+      if ((cmd === "/approve" || cmd === "/deny") && !rest.length && pending.interrupt.reason === "tool_call")
+        return client.command(pending.turnId, {
+          kind: "answer",
+          requestId: id,
+          answer: { kind: "decision", allow: cmd === "/approve" },
+        });
+      if (cmd === "/answer" && rest.length && pending.interrupt.reason === "input_required")
+        return client.command(pending.turnId, {
+          kind: "answer",
+          requestId: id,
+          answer: { kind: "text", text: rest.join(" ") },
+        });
+    }
+    warn("No matching action. Check the current turn and decision ID. Use /help for commands.");
+  };
+  input.on("SIGINT", () => {
+    const turn = view.state.active;
+    if (turn)
+      void client.command(turn, { kind: "cancel" }).catch(() => warn("Could not confirm cancellation."));
+    else input.close();
+  });
+  let lost = false;
+  void client.done.then(() => {
+    lost = true;
+    input.close();
+  });
+  try {
+    for await (const raw of input) {
+      const line = raw.trim();
+      if (!line) continue;
+      const receipt = await received(line);
+      if (receipt?.kind === "rejected") warn("Rejected — " + receipt.reason);
+      if (receipt?.kind === "accepted") log("[accepted " + receipt.key + "]");
+      if (line === "/detach") break;
+    }
+  } finally {
+    input.close();
+    if (lost) process.exitCode = 3;
+    warn((lost ? "Connection lost. " : "Detached. ") + "Resume with weave agent attach " + view.threadId);
+  }
+}
+
+async function main() {
+  const { values: v, positionals: args } = parseArgs({
+    allowPositionals: true,
+    options: {
+      help: { type: "boolean", short: "h" },
+      repo: { type: "string" },
+      effort: { type: "string" },
+      requests: { type: "string" },
+      output: { type: "string" },
+      "read-only": { type: "boolean" },
+      prompt: { type: "string" },
+      detach: { type: "boolean" },
+      json: { type: "boolean" },
+    },
+  });
+  if (v.help) return log(help);
+  const [action = "new", arg, ...extra] = args;
+  const create = action === "new",
+    attach = action === "attach";
+  const ownerCommand = ["serve", "login", "check", "logout"].includes(action);
+  if (
+    extra.length ||
+    (attach && !arg) ||
+    (!create && !attach && arg) ||
+    (create && arg && v.repo) ||
+    (!create && [v.repo, v.effort, v.requests, v.output, v["read-only"]].some((x) => x !== undefined)) ||
+    (!create && !attach && (v.prompt !== undefined || v.detach)) ||
+    (v.json && !["status", "list"].includes(action)) ||
+    (!ownerCommand && !create && !attach && action !== "list" && action !== "status")
+  )
+    invalid("Invalid command or options.");
+  if (ownerCommand) return owner(action);
+  const parsed = limits.safeParse({
+    effort: v.effort,
+    requests: v.requests === undefined ? undefined : Number(v.requests),
+    output: v.output === undefined ? undefined : Number(v.output),
+  });
+  if (!parsed.success) invalid("Unsupported reasoning effort or budget.");
+  const client = await connect(home).catch(() => {
+    process.exitCode = 3;
+    throw Error("Cannot reach the private service. Check systemctl --user status weave-agent.");
+  });
+  try {
+    if (action === "list") {
+      const rows = await client.list();
+      if (v.json) return console.log(JSON.stringify(rows));
+      for (const r of rows)
+        log(
+          [
+            r.id,
+            r.activity,
+            r.effort,
+            r.readOnly ? "read-only" : "review",
+            JSON.stringify(r.path),
+            r.title ?? "",
+          ].join("\t"),
+        );
+      if (!rows.length) log("No Threads yet. Run weave agent in a Git checkout.");
+      return;
+    }
+    const status = await client.status();
+    if (action === "status") {
+      if (v.json) return console.log(JSON.stringify(status));
+      log(
+        "Service running · " +
+          status.threads +
+          " Threads · " +
+          status.model +
+          " · " +
+          (status.ready
+            ? "ChatGPT ready"
+            : status.configured
+              ? "run weave agent check"
+              : "run weave agent login"),
+      );
+      if (status.unhealthy.length) warn("Check Thread health " + status.unhealthy.join(", "));
+      return;
+    }
+    if (create && !status.ready) throw Error("Sign in and verify the grant with weave agent login.");
+    const id = create
+      ? await client.create(resolve(arg ?? v.repo ?? "."), parsed.data, !!v["read-only"])
+      : arg!;
+    const view = new Transcript(id);
+    if (!v.detach) {
+      const info = (await client.list()).find((t) => t.id === id);
+      if (!info) throw Error("Unknown Thread");
+      log(
+        id +
+          " · " +
+          JSON.stringify(info.path) +
+          " · " +
+          status.model +
+          " " +
+          info.effort +
+          " · " +
+          info.requests +
+          " requests × " +
+          info.output +
+          " output tokens · " +
+          (info.readOnly ? "read-only" : "review writes and shell"),
+      );
+      log(controls);
+    }
+    await client.attach(view, v.detach ? undefined : render(client, view));
+    if (v.prompt !== undefined) {
+      const receipt = await client.submit(v.prompt);
+      if (receipt.kind === "rejected") throw Error("Rejected — " + receipt.reason);
+    }
+    if (v.detach) return log(id);
+    await interactive(client, view);
+  } finally {
+    client.close();
+  }
+}
+
+main().catch((e: unknown) => {
+  if (e instanceof TypeError && "code" in e && String(e.code).startsWith("ERR_PARSE_ARGS"))
+    process.exitCode = 2;
+  process.exitCode ||= 1;
+  warn(
+    e instanceof Error && e.name === "Error"
+      ? e.message
+      : "Weave Agent could not complete the request. See weave agent --help.",
+  );
+});

@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { Transcript } from "../ag-ui/transcript.ts";
+import { connect, type Client } from "../agent/client.ts";
+import { serve } from "../agent/service.ts";
+import { grant } from "../native/fixture.ts";
+import type { Action, Item } from "../../protocol/thread/v2.ts";
+
+const linux = { skip: process.platform !== "linux" };
+const answer = (requestId: string, allow = true): Action => ({
+  kind: "answer",
+  requestId,
+  answer: { kind: "decision", allow },
+});
+async function until(f: () => unknown) {
+  for (let i = 0; i < 600; i++) {
+    if (f()) return;
+    await delay(20);
+  }
+  assert.fail("Timed out waiting for a Thread state transition");
+}
+async function setup(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "weave-service-"));
+  const path = join(dir, "state"),
+    repo = join(dir, "repo");
+  execFileSync("git", ["init", "-q", "-b", "main", repo], {
+    env: { PATH: "/usr/bin:/bin", HOME: dir, GIT_CONFIG_NOSYSTEM: "1" },
+  });
+  const access = {
+    grant: () => grant(),
+    status: () => ({ model: "faux-1", configured: true, ready: true, check: null }),
+  };
+  let stop = await serve(path, access);
+  const clients: Client[] = [];
+  async function client() {
+    const c = await connect(path);
+    clients.push(c);
+    return c;
+  }
+  const c = await client();
+  const id = await c.create(repo, { effort: "high" }, false, "new");
+  const view = new Transcript(id);
+  const seen: Item[] = [];
+  await c.attach(view, (b) => seen.push(...b.changes.map((e) => e.item)));
+  t.after(async () => {
+    for (const c of clients) c.close();
+    await stop();
+    rmSync(dir, { force: true, recursive: true });
+  });
+  return {
+    client,
+    c,
+    id,
+    view,
+    seen,
+    repo,
+    path,
+    access,
+    async restart() {
+      await stop();
+      stop = await serve(path, access);
+    },
+  };
+}
+
+test(
+  "the private service resumes an approval without any viewer and arbitrates two answers",
+  linux,
+  async (t) => {
+    const { client, c, id, view, seen, repo, path, access, restart } = await setup(t);
+    assert.equal(statSync(join(path, "agent.sock")).mode & 0o777, 0o600);
+    await assert.rejects(serve(path, access), /locked/);
+    assert.equal((await c.status()).threads, 1);
+    assert.equal(await c.create(repo, { effort: "high" }, false, "new"), id);
+    await assert.rejects(c.create(repo, { effort: "low" }, false, "new"));
+    const command = "echo effect >> notes";
+    await c.submit("run " + command, "first");
+    await until(() => view.pending);
+    const req = view.pending!;
+    const head = view.state.head;
+    assert.equal((await c.review(req.requestId))?.args.command, command);
+    assert.equal((await c.list())[0].activity, "waiting");
+    assert.doesNotMatch(JSON.stringify(seen.filter((i) => i.kind === "toolProposed")), /echo effect/);
+    c.close();
+    await c.done;
+    await restart();
+    assert.ok(!existsSync(join(repo, "notes")));
+    const a = await client(),
+      b = await client(),
+      other = new Transcript(id);
+    const resumed: Item[] = [];
+    await a.attach(view, (b) => resumed.push(...b.changes.map((e) => e.item)));
+    await b.attach(other);
+    assert.deepEqual(view.state.head, head);
+    assert.equal(resumed.length, 0);
+    assert.deepEqual(other.pending, req);
+    assert.equal((await b.review(req.requestId))?.args.command, command);
+    const first = await b.command("first", answer(req.requestId), "yes");
+    assert.equal(first.kind, "accepted");
+    const loser = await a.command("first", answer(req.requestId, false), "no");
+    assert.equal(loser.kind, "rejected");
+    b.close();
+    a.close();
+    await until(() => existsSync(join(repo, "notes")));
+    const d = await client();
+    await d.attach(view, (b) => resumed.push(...b.changes.map((e) => e.item)));
+    await until(() => view.outcome("first"));
+    assert.equal(view.outcome("first")?.kind, "completed");
+    assert.equal(resumed.filter((i) => i.kind === "toolStarted").length, 1);
+    assert.equal(resumed.filter((i) => i.kind === "toolEnded").length, 1);
+    assert.equal((await d.usage()).reserved, 2);
+    await restart();
+    const e = await client();
+    await e.attach(view);
+    assert.deepEqual(await e.command("first", answer(req.requestId), "yes"), first);
+    assert.equal((await e.command("first", answer(req.requestId, false), "yes")).kind, "rejected");
+    assert.equal(readFileSync(join(repo, "notes"), "utf8"), "effect\n");
+    assert.equal((await e.usage()).reserved, 2);
+  },
+);
+
+test("denial, queued work, steering and cancellation use the original turn", linux, async (t) => {
+  const { c, view, seen, repo } = await setup(t);
+  await c.submit("edit forbidden", "first");
+  await until(() => view.pending);
+  const id = view.pending!.requestId;
+  await c.submit("followup", "next");
+  assert.equal(
+    (await c.command("first", { kind: "steer", prompt: [{ kind: "text", text: "avoid writing" }] })).kind,
+    "accepted",
+  );
+  assert.equal((await c.command("first", answer(id, false))).kind, "accepted");
+  await until(() => view.outcome("next"));
+  assert.ok(!existsSync(join(repo, "notes")));
+  assert.ok(seen.some((i) => i.kind === "steer"));
+  await c.submit("edit cancel", "third");
+  await until(() => view.pending);
+  assert.equal((await c.command("third", answer(id))).kind, "rejected");
+  assert.equal((await c.command("third", { kind: "cancel" })).kind, "accepted");
+  await until(() => view.outcome("third"));
+  assert.equal(view.outcome("third")?.kind, "cancelled");
+  assert.ok(!existsSync(join(repo, "notes")));
+});
+
+test("stale shell inputs cannot run, interrupted commands stay uncertain", linux, async (t) => {
+  const { c, view, seen, repo } = await setup(t);
+  await c.submit("run touch should-not-exist", "stale");
+  await until(() => view.pending);
+  writeFileSync(join(repo, "changed"), "external change");
+  await c.command("stale", answer(view.pending!.requestId));
+  await until(() => view.outcome("stale"));
+  assert.ok(!existsSync(join(repo, "should-not-exist")));
+  assert.ok(seen.some((i) => i.kind === "toolEnded" && i.outcome === "failed"));
+  await c.submit("run echo once >> started && sleep 20 && touch too-late", "active");
+  await until(() => view.pending);
+  await c.command("active", answer(view.pending!.requestId));
+  await until(() => existsSync(join(repo, "started")));
+  await c.command("active", { kind: "cancel" });
+  await until(() => view.outcome("active"));
+  assert.ok(view.uncertain("active"));
+  assert.equal(readFileSync(join(repo, "started"), "utf8"), "once\n");
+  assert.ok(!existsSync(join(repo, "too-late")));
+});
+
+test(
+  "the CLI can detach and review the same Thread without interpreting output as terminal control",
+  linux,
+  async (t) => {
+    const { spawn } = await import("node:child_process");
+    const { once } = await import("node:events");
+    const { path, repo, c } = await setup(t);
+    const run = async (...args: string[]) => {
+      const cli = spawn(process.execPath, [join(import.meta.dirname, "../agent/cli.ts"), ...args], {
+        env: { PATH: "/usr/bin:/bin", WEAVE_AGENT_HOME: path },
+        cwd: repo,
+        stdio: "pipe",
+      });
+      let out = "",
+        err = "";
+      cli.stdout.on("data", (chunk) => (out += chunk));
+      cli.stderr.on("data", (chunk) => (err += chunk));
+      cli.stdin.end();
+      const [code] = await once(cli, "close");
+      return { code, out: out.trim(), err };
+    };
+    const invalid = await run("new", "--effort", "persistent");
+    assert.equal(invalid.code, 2);
+    assert.match(invalid.err, /Unsupported reasoning effort/);
+    const result = await run("new", "--prompt", "edit " + String.fromCharCode(27) + "[2Jtext", "--detach");
+    assert.equal(result.code, 0, result.err);
+    assert.match(result.out, /^wt-d_[a-zA-Z0-9_-]{20}$/);
+    const client = await connect(path);
+    const view = new Transcript(result.out);
+    await client.attach(view);
+    await until(() => view.pending);
+    assert.equal((await c.list()).length, 2);
+    const consoleView = await run("attach", result.out);
+    assert.equal(consoleView.code, 0, consoleView.err);
+    assert.ok(!consoleView.out.includes(String.fromCharCode(27)));
+    assert.match(consoleView.out, /Owner review/);
+    assert.ok(consoleView.out.includes("/approve " + view.pending!.requestId));
+    assert.ok(!existsSync(join(repo, "notes")));
+    client.close();
+  },
+);
