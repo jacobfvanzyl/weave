@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createConnection } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Action, Body, Frame } from "../../protocol/thread/v2.ts";
 import { Transcript, type Batch } from "../ag-ui/transcript.ts";
 import type { Thread } from "../native/thread.ts";
@@ -19,11 +20,26 @@ type Listing = Limits & {
   readOnly: boolean;
 };
 
+// The user service may still be reopening journals immediately after start.
+// Retry only the initial connection, before any command has gone on the wire.
+async function dial(path: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const socket = createConnection(endpoint(path));
+      await once(socket, "connect");
+      return socket;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 6 || (code !== "ENOENT" && code !== "ECONNREFUSED")) throw error;
+      await delay(40 * 2 ** attempt);
+    }
+  }
+}
+
 // The automated trial and interactive CLI both use this client. The same
 // in-memory Transcript can move to a new socket, preserving its batch cursor.
 export async function connect(path: string) {
-  const socket = createConnection(endpoint(path));
-  await once(socket, "connect");
+  const socket = await dial(path);
   const pending = new Map<number, PromiseWithResolvers<unknown>>();
   const replies = new Map<string, Reply>();
   let seq = 0,

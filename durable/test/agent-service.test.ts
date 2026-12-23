@@ -281,3 +281,23 @@ test("a crash after the effect but before its receipt never repeats the command"
   assert.equal(readFileSync(join(repo, "marker"), "utf8"), "effect\n");
   other.close();
 });
+
+test("clients tolerate initial cold start but never resend work after disconnect", linux, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "weave-start-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "state");
+  const waiting = connect(path);
+  await delay(50);
+  const stop = await serve(path, {
+    grant: () => grant(),
+    status: () => ({ model: "faux-1", configured: true, ready: true, check: null }),
+  });
+  const c = await waiting;
+  try {
+    assert.equal((await c.list()).length, 0);
+  } finally {
+    await stop();
+  }
+  await c.done;
+  await assert.rejects(c.list(), /closed/);
+});
