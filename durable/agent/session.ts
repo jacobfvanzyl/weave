@@ -2,14 +2,27 @@ import { fingerprint } from "../../compute/canonical.ts";
 import type { Action } from "../../protocol/thread/v2.ts";
 import { Transcript, type Request, type State } from "../ag-ui/transcript.ts";
 import type { Client, Listing } from "./client.ts";
+import type { Inference, InferenceState } from "../native/types.ts";
 import { History, type Tool } from "./history.ts";
 
 // Both a terminal and a graphical Block can host this attachment. A route
 // supplies one authenticated connection at a time. Only reads are retried.
 export type Port = Pick<
   Client,
-  "done" | "close" | "attach" | "receipt" | "command" | "review" | "inspect" | "usage" | "status" | "list"
+  | "done"
+  | "close"
+  | "attach"
+  | "receipt"
+  | "command"
+  | "review"
+  | "inspect"
+  | "usage"
+  | "status"
+  | "list"
+  | "modelOptions"
+  | "chooseModel"
 >;
+export type ModelOptions = Awaited<ReturnType<Port["modelOptions"]>>;
 export type Route = { owner: string; open(signal?: AbortSignal): Promise<Port> };
 export type Mode = "send" | "steer" | "queue";
 type Target = { generation: string; turn: string | null; mode: Mode };
@@ -37,6 +50,8 @@ export class ThreadSession {
   state?: State;
   info?: Listing;
   model = "";
+  inference?: InferenceState;
+  savingChoice = false;
   usage?: Usage;
   draft: Draft;
   connected = false;
@@ -64,6 +79,57 @@ export class ThreadSession {
 
   get request() {
     return this.#request;
+  }
+
+  get current() {
+    return this.inference?.current ?? { model: this.model, effort: this.info?.effort };
+  }
+
+  #applyInference(value: InferenceState) {
+    if (this.inference && value.revision < this.inference.revision) return;
+    this.inference = { revision: value.revision, current: value.current, next: value.next };
+  }
+
+  async modelOptions() {
+    const port = this.#port;
+    if (!port || !this.connected) return;
+    try {
+      const options = await port.modelOptions();
+      if (this.#port !== port || options.generation !== this.state?.head.generation) return;
+      this.#applyInference(options);
+      this.changed();
+      return options;
+    } catch {
+      if (this.#port === port) this.#warn("Model choices unavailable. Check the account and connection.");
+    }
+  }
+
+  async chooseModel(options: ModelOptions, choice: Inference) {
+    const port = this.#port;
+    if (this.busy || this.draft.pending || this.detached) return;
+    if (!port || !this.connected || this.state?.head.generation !== options.generation)
+      return this.#warn("Reconnect and choose again.");
+    if (!options.models.some((m) => m.model === choice.model && m.efforts.includes(choice.effort)))
+      return this.#warn("That combination is unavailable.");
+    this.savingChoice = this.busy = true;
+    this.changed();
+    try {
+      const preference = await port.chooseModel(options.generation, options.revision, choice);
+      if (this.#port !== port || this.detached) return;
+      this.#applyInference(preference);
+      this.notice = "";
+      return true;
+    } catch {
+      // A lost acknowledgement is resolved by reading the owner's current
+      // selection. Never reapply a stale preference after reconnect.
+      if (this.#port === port && !this.detached) {
+        this.notice = "Change unconfirmed. Reopen the picker to check the current settings.";
+        void this.refreshUsage();
+      }
+    } finally {
+      this.savingChoice = this.busy = false;
+      if (!this.detached) this.changed();
+    }
   }
 
   get remaining() {
@@ -98,17 +164,19 @@ export class ThreadSession {
       timeout = setTimeout(() => port?.close(), 30_000);
       const status = await port.status();
       if (status.owner !== this.route.owner) throw Error("Unexpected Weave Agent installation");
-      this.model = status.model;
       this.info = (await port.list()).find((item) => item.id === this.thread.threadId);
       if (!this.info || this.info.activity === "unavailable") throw Error("Thread unavailable");
+      this.model = this.info.model ?? status.model;
       await port.attach(this.thread, (batch) => {
         if (this.detached || this.#port !== port) return;
         const previous = this.state;
+        if (previous?.head.generation !== batch.state.head.generation) this.inference = undefined;
         this.history.apply(batch);
         this.state = batch.state;
         this.#request = this.thread.pending;
         if (previous?.active !== this.state.active) this.#nextMode = undefined;
         if (
+          !this.connected ||
           previous?.head.entryId !== this.state.head.entryId ||
           previous?.active !== this.state.active ||
           (!previous?.partial && this.state.partial)
@@ -173,6 +241,7 @@ export class ThreadSession {
       const usage = await port.usage();
       if (this.#port === port && !this.detached) {
         this.usage = usage;
+        if (usage.inference) this.#applyInference(usage.inference);
         this.changed();
       }
     } catch {

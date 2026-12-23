@@ -37,6 +37,8 @@ splits and other views of the checkout.
 | Ctrl+O | Toggle Activity. Use ↑ and ↓ to select a row, Enter for details and Esc to go back. |
 | Ctrl+R | Open the current question or review. Enter sends an answer. Ctrl+Y allows the displayed operation and Ctrl+N denies it. |
 | Ctrl+T | View the queue. Ctrl+X withdraws a selected follow-up only while it is still queued. |
+| /model or Alt+M | Choose a model for this Thread. Alt+M preserves the draft. |
+| /effort or Alt+E | Choose reasoning effort. Alt+E preserves the draft. |
 | Ctrl+F | Search. Enter advances to the next match and Esc closes search. |
 | Page Up and Page Down | Scroll. Ctrl+End follows new messages again. |
 | Ctrl+C | Stop the active turn. A command that already started can leave partial effects. |
@@ -66,6 +68,8 @@ only public summaries of tool calls.
 ## Line client and scripts
 
 Without `--tui`, the existing line client keeps its original controls.
+Use `/model` or `/effort` to list choices, then supply a value on the same
+line as the command to change it.
 Enter a task. Text during a run queues a follow-up. `/steer TEXT` intervenes
 in the active turn. Review the full JSON arguments and use the exact ID
 printed by the terminal, e.g. `/approve 39`, `/deny 39` or
@@ -99,11 +103,26 @@ rex new coding --cwd "$PWD" --shell=none -- "$HOME/.local/bin/weave-agent" --tui
 
 ## Model and project permissions
 
-The subscription route uses Weave's own Sign in with ChatGPT grant and Pi AI.
-A one-request check confirms `gpt-6.3-astra` before use. Available reasoning
-levels are `low`, `medium` (default), `high`, `xhigh` and `max`. Pick settings
-when creating the Thread. Unsupported levels such as `persistent` fail. The local service never
-looks up a vendor CLI login, API key or alternate model.
+New Threads start with `gpt-6.3-astra` and medium effort unless you choose
+another effort at creation. In the full-screen view, type `/model` or
+`/effort` and press Enter. Use ↑ and ↓ to choose, Enter to apply and Esc
+to cancel. You can also type a value directly, such as `/effort high` or
+`/model gpt-6.3-astra`. If the new model cannot use your current effort,
+choose a compatible effort before the pair is saved.
+
+The header shows the current settings. During a turn, a separate **Next
+turn** line shows a pending change. A steer, tool approval or answer
+continues the active turn with its original settings. The next turn,
+including an already queued follow-up, uses the new pair. Settings survive
+reattachment and service restart. They leave the checkout, permissions,
+request budget and other Threads unchanged.
+
+Weave verifies the default model with one request using its own Sign in
+with ChatGPT grant. The picker intersects the account catalogue with Pi AI's
+Responses models and their supported efforts (`low`, `medium`, `high`,
+`xhigh` or `max`). Opening a picker makes no inference request. A listed
+model can still be refused by the provider. Weave never falls back to a
+different model, API key or vendor CLI login.
 
 The default turn has 24 requests and 4,096 output tokens per response.
 Use 1–128 requests and 256–32,768 output tokens. Pi's blocking context

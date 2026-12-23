@@ -8,6 +8,7 @@ import {
   matchesKey,
   ProcessTerminal,
   ScrollView,
+  SelectList,
   setCapabilityOverrides,
   setKeybindings,
   Text,
@@ -21,7 +22,8 @@ import {
 import type { Request } from "../ag-ui/transcript.ts";
 import type { Tool } from "./history.ts";
 import { localDrafts } from "./drafts.ts";
-import { ThreadSession, type Review, type Route } from "./session.ts";
+import { ThreadSession, type ModelOptions, type Review, type Route } from "./session.ts";
+import type { ModelOption } from "../native/types.ts";
 import {
   Composer,
   Conversation,
@@ -43,7 +45,8 @@ import {
 } from "./presentation.ts";
 
 type Context = { location?: string; project?: string };
-type Page = "Thread" | "Activity" | "Details" | "Queue" | "Review" | "Answer" | "Help" | "Usage";
+type Picker = "Model" | "Effort";
+type Page = "Thread" | "Activity" | "Details" | "Queue" | "Review" | "Answer" | "Help" | "Usage" | Picker;
 const component = (render: Component["render"]): Component => ({ render, invalidate() {} });
 const viewport = (content: Component, follow = false) =>
   new ScrollView(content, { follow: follow ? "end" : "none", primary: true, scrollbar: "auto" });
@@ -57,13 +60,14 @@ function header(s: ThreadSession, context: Context, page: Page, width: number) {
   const where = width < 51 ? "" : faint("  ·  " + host);
   const left = bold(name) + where + tab;
   if (!s.info) return [line(width, left)];
-  const model = width < 65 ? "" : oneLine(s.model) + "  ·  ";
-  const limits = width < 35 ? "" : faint(model + s.info.effort + "   ");
+  const model = width < 65 ? "" : oneLine(s.current.model) + "  ·  ";
+  const limits = width < 35 ? "" : faint(model + s.current.effort + "   ");
   return [line(width, width < 51 && tab ? bold(page) : left, limits + mode(s))];
 }
 
 function attention(s: ThreadSession, page: Page) {
   if (s.storageError) return red(s.storageError);
+  if (s.savingChoice) return blue("Saving settings…");
   if (s.busy) return blue("Sending…");
   if (s.draft.pending && !s.busy && s.connected)
     return gold("Unconfirmed · check history, then Ctrl+G to clear");
@@ -99,6 +103,9 @@ function status(s: ThreadSession, page: Page, width: number) {
   const latest = !s.connected || s.request || page !== "Thread" ? "" : oneLine(s.history.progress);
   const alert = attention(s, page);
   const rows = [line(width, state + queue + (latest ? "   " + latest : ""), low)];
+  const next = s.inference?.next;
+  if (next && page === "Thread")
+    rows.push(line(width, blue("Next turn") + "   " + oneLine(next.model) + " · " + next.effort));
   if (alert) rows.push(line(width, alert));
   return rows;
 }
@@ -130,6 +137,9 @@ function hint(page: Page, s: ThreadSession, width: number) {
     }
     case "Activity":
       return "↑↓ select   Enter inspect   Ctrl+F search   " + back;
+    case "Model":
+    case "Effort":
+      return "↑↓ choose   Enter apply   Esc cancel";
     case "Queue":
       return s.state?.queued.length ? "↑↓ select   Ctrl+X withdraw follow-up   " + back : back;
     case "Review":
@@ -173,6 +183,8 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
   let synced = false;
   let lastReport = "";
   let stopped = false;
+  let picker: SelectList | undefined;
+  let navigation = 0;
 
   function composer(text: string, answerId?: string) {
     const input = new Composer(ui, editorTheme, { paddingX: 1, autocompleteMaxVisible: 5 });
@@ -221,6 +233,8 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
   }
 
   function show(next: Page, body?: Component) {
+    navigation++;
+    picker = undefined;
     if (next !== "Details") inspecting = undefined;
     if (next !== "Review" && next !== "Answer") request = undefined;
     const from = page;
@@ -264,6 +278,103 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
   }
 
   const back = () => show(page === "Details" ? "Activity" : "Thread");
+
+  function choices(kind: Picker, options: ModelOptions, model?: ModelOption, direct?: string) {
+    const chosen = options.next ?? options.current;
+    const level = model?.efforts.includes(chosen.effort)
+      ? chosen.effort
+      : model?.efforts.includes("medium")
+        ? "medium"
+        : model?.efforts[0];
+    const active = kind === "Model" ? chosen.model : chosen.effort;
+    const items =
+      kind === "Model"
+        ? options.models.map((m) => ({
+            value: m.model,
+            label: oneLine(m.model),
+            description:
+              m.model === active
+                ? "Selected · " + chosen.effort
+                : m.efforts.includes(chosen.effort)
+                  ? ""
+                  : "Choose effort…",
+          }))
+        : (model?.efforts ?? []).map((value) => ({
+            value,
+            label: value,
+            description: value === active && model?.model === chosen.model ? "Selected" : "",
+          }));
+    if (!items.length) {
+      s.notice = "No choices available. Check /model.";
+      return show("Thread");
+    }
+    const label = kind === "Model" ? "Model" : "Effort for " + oneLine(model!.model);
+    const list = new SelectList(items, Math.max(2, Math.min(10, terminal.rows - 10)), editorTheme.selectList);
+    list.setSelectedIndex(
+      Math.max(
+        0,
+        items.findIndex((i) => i.value === (kind === "Model" ? active : level)),
+      ),
+    );
+    list.onSelect = ({ value }) => {
+      if (picker !== list || s.busy) return;
+      const target = model ?? options.models.find((m) => m.model === value)!;
+      if (kind === "Model" && !target.efforts.includes(chosen.effort))
+        return choices("Effort", options, target);
+      const effort = kind === "Model" ? chosen.effort : target.efforts.find((e) => e === value)!;
+      show("Thread");
+      void s.chooseModel(options, { model: target.model, effort });
+    };
+    list.onCancel = back;
+    const body = new VStack([
+      {
+        component: component((width) => [
+          "",
+          line(width, bold(label)),
+          line(
+            width,
+            faint(
+              s.state?.active
+                ? "Applies to the next turn. Active work keeps its settings."
+                : "Applies to this Thread until changed.",
+            ),
+          ),
+          "",
+        ]),
+        basis: 4,
+      },
+      { component: list, basis: "auto" },
+    ]);
+    show(kind, body);
+    picker = list;
+    if (direct) {
+      const item = items.find((i) => i.value === direct);
+      if (item) list.onSelect(item);
+      else {
+        s.notice = "Unavailable " + kind.toLowerCase() + ". Choose from the list.";
+        refresh();
+      }
+    }
+  }
+
+  async function pick(kind: Picker, direct?: string) {
+    if (!s.connected) {
+      s.notice = "Reconnect to change settings.";
+      return refresh();
+    }
+    s.notice = "";
+    show(kind, new Text("Loading available models…", 1, 0));
+    const opened = navigation;
+    const options = await s.modelOptions();
+    if (s.detached || opened !== navigation) return;
+    if (!options) return show("Thread");
+    const model = options.models.find((m) => m.model === (options.next ?? options.current).model);
+    if (kind === "Effort" && !model) {
+      s.notice = "The selected model is unavailable. Choose another model.";
+      return choices("Model", options);
+    }
+    choices(kind, options, kind === "Effort" ? model : undefined, direct);
+  }
   async function loadDetail(tool: Tool) {
     const state = (inspectedState = tool.status);
     const summary = timeline(tool) + "\n" + faint(safe(tool.summary));
@@ -364,7 +475,10 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
       blue("Thread"),
       s.thread.threadId,
       safe(info?.path ?? ""),
-      safe(s.model) + " · " + info?.effort + " · " + mode(s),
+      safe(s.current.model) + " · " + s.current.effort + " · " + mode(s),
+      ...(s.inference?.next
+        ? ["Next turn · " + safe(s.inference.next.model) + " · " + s.inference.next.effort]
+        : []),
       "",
       blue("Budget"),
       (info?.requests ?? "–") + " requests per turn · " + (info?.output ?? "–") + " output tokens",
@@ -382,6 +496,11 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
     if (text.startsWith("//")) return void s.send((value) => value.slice(1));
     if (!text.startsWith("/")) return void s.send();
     const command = text.trim().slice(1);
+    const setting = /^(model|effort)(?:\s+(\S+))?$/.exec(command);
+    if (setting) {
+      message.setText("");
+      return void pick(setting[1] === "model" ? "Model" : "Effort", setting[2]);
+    }
     if (!commands.some(([key]) => command === key)) {
       s.notice = "Unknown command. See /help or type // to send a slash.";
       return refresh();
@@ -436,6 +555,11 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
       back();
       return true;
     }
+    if (page === "Model" || page === "Effort") {
+      picker?.handleInput(data);
+      ui.requestRender();
+      return true;
+    }
     const up = matchesKey(data, "up"),
       down = matchesKey(data, "down");
     const enter =
@@ -450,6 +574,10 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
       return true;
     }
     if (s.busy || s.draft.pending) return page !== "Thread" || enter || matchesKey(data, "tab");
+    if (page === "Thread" && (matchesKey(data, "alt+m") || matchesKey(data, "alt+e"))) {
+      void pick(matchesKey(data, "alt+m") ? "Model" : "Effort");
+      return true;
+    }
     if (matchesKey(data, "ctrl+r") && s.request) {
       void respond();
       return true;

@@ -8,6 +8,7 @@ import { stripTerminalSequences, type Terminal } from "@earendil-works/pi-tui";
 import { screen } from "../agent/tui.ts";
 import { describe, safe } from "../agent/presentation.ts";
 import type { Action, Body, Item } from "../../protocol/thread/v2.ts";
+import type { InferenceState } from "../native/types.ts";
 import type { Batch, State, Transcript } from "../ag-ui/transcript.ts";
 import { localDrafts } from "../agent/drafts.ts";
 import { ThreadSession, type Port, type Route } from "../agent/session.ts";
@@ -20,6 +21,7 @@ function fixture(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "weave-drafts-"));
   const store = () => localDrafts(directory, owner, id);
   const commands: { turnId: string; action: Action; key: string; queuedOnly: boolean }[] = [];
+  let preferences: InferenceState = { revision: 0, current: { model: "faux-1", effort: "high" } };
   let sent: (reply: Body) => void;
   let view: Transcript;
   let seq = 0;
@@ -55,6 +57,24 @@ function fixture(t: TestContext) {
       action.attempts++;
       const disconnected = Promise.withResolvers<void>();
       const port: Port = {
+        async modelOptions() {
+          return {
+            generation,
+            ...preferences,
+            models: [
+              { model: "faux-1", efforts: ["medium", "high", "max"] },
+              { model: "faux-2", efforts: ["low", "medium"] },
+            ],
+          };
+        },
+        async chooseModel(gen, revision, choice) {
+          assert.equal(gen, generation);
+          assert.equal(revision, preferences.revision);
+          preferences = head.active
+            ? { revision: revision + 1, current: preferences.current, next: choice }
+            : { revision: revision + 1, current: choice };
+          return preferences;
+        },
         status: async () => ({
           owner,
           ready: true,
@@ -79,6 +99,7 @@ function fixture(t: TestContext) {
           },
         ],
         usage: async () => ({
+          inference: preferences,
           models: {},
           reserved: 1,
           turn: head.active ? { id: head.active, remaining: 2 } : null,
@@ -409,6 +430,48 @@ test("Pi slash menu accepts Tab, Ctrl+J inserts a newline and Enter steers", asy
   await text();
   assert.equal(commands[1].action.kind, "submit");
   assert.equal(s.target.mode, "steer");
+});
+
+test("Pi chooses a compatible pair without sending input or losing a draft", async (t) => {
+  const { s, commands, send, type, text, batch } = await terminal(t);
+  type("/model");
+  send("\r");
+  assert.match(await text(), /faux-2/);
+  send("\x1b[B");
+  send("\r");
+  assert.match(await text(), /Effort for faux-2/);
+  assert.equal(s.current.model, "faux-1");
+  send("\r");
+  assert.match(await text(), /faux-2  ·  medium/);
+  assert.equal(s.draft.message?.text, undefined);
+  batch([input], { active: "one" });
+  type("/effort low");
+  send("\r");
+  assert.match(await text(), /Next turn +faux-2 · low/);
+  assert.equal(s.current.effort, "medium");
+  type("keep this draft");
+  send("\x1be");
+  assert.match(await text(), /Effort for faux-2/);
+  send("\x1b");
+  assert.match(await text(), /keep this draft/);
+  send("\x1bm");
+  assert.match(await text(), /faux-1/);
+  send("\x1b");
+  assert.equal(s.draft.message?.text, "keep this draft");
+  assert.equal(commands.length, 0);
+});
+
+test("a direct effort change is local to the Thread and invalid choices stay in the picker", async (t) => {
+  const { s, commands, send, type, text } = await terminal(t);
+  type("/effort max");
+  send("\r");
+  assert.match(await text(), /faux-1  ·  max/);
+  type("/model unknown");
+  send("\r");
+  assert.match(await text(), /Unavailable model/);
+  send("\x1b");
+  assert.equal(s.current.effort, "max");
+  assert.equal(commands.length, 0);
 });
 
 test("Pi routes reviews and answers explicitly without interpreting the draft as either", async (t) => {

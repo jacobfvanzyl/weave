@@ -57,6 +57,8 @@ export const editorTheme: EditorTheme = {
 
 export const commands = [
   ["help", "Keyboard shortcuts"],
+  ["model", "Choose a model for this Thread"],
+  ["effort", "Change reasoning effort"],
   ["activity", "Updates, commands and saved edits"],
   ["queue", "Inspect and withdraw follow-ups"],
   ["usage", "Request budget and token usage"],
@@ -208,6 +210,7 @@ export const helpText = [
   "",
   "Enter                 Send, or steer a running turn",
   "Tab                   Queue instead, or accept a completion",
+  "Alt+M / Alt+E         Choose model / effort without losing your draft",
   "Shift+Enter / Ctrl+J  Insert a line break",
   "Ctrl+R                Answer a question or review a request",
   "Ctrl+O                Toggle Activity",
@@ -224,4 +227,5 @@ export const helpText = [
   ...commands.map(([key, description]) => ("/" + key).padEnd(22) + description),
   "",
   "Use // to send a message starting with a slash.",
+  "Try /effort high or /model MODEL_ID. Changes apply from the next turn.",
 ].join("\n");

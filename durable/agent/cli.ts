@@ -11,6 +11,7 @@ process.umask(0o077);
 const home = resolve(process.env.WEAVE_AGENT_HOME || join(homedir(), ".local/state/weave-agent"));
 const controls = `Enter text to submit or queue a follow-up. Use /steer TEXT during a turn.
 /approve ID   /deny ID   /answer ID TEXT   /stop [TURN]   /usage   /detach
+/model [MODEL_ID]   /effort [LEVEL]   Changes apply from the next turn.
 Ctrl-D detaches. Ctrl-C stops the current turn or detaches when idle.`;
 const help = `Usage  weave agent [new [PATH] | attach ID | list | status | login | check | logout | serve]
 
@@ -34,7 +35,8 @@ and tool results via Weave's dedicated ChatGPT sign-in.
 ${controls}
 
 In --tui, Enter steers active work. Tab switches to queue. Ctrl+O opens
-Activity, Ctrl+R answers or reviews, Ctrl+C stops work and Ctrl+D detaches.`;
+Activity, Ctrl+R answers or reviews, Ctrl+C stops work and Ctrl+D detaches.
+Use Alt+M or Alt+E to pick a model or effort while composing.`;
 const safe = (text: string) =>
   text.replace(
     /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu,
@@ -176,6 +178,27 @@ async function interactive(client: Client, view: Transcript) {
     if (cmd === "/help") return log(controls);
     if (cmd === "/detach") return input.close();
     if (cmd === "/usage") return log(JSON.stringify(await client.usage()));
+    if ((cmd === "/model" || cmd === "/effort") && !rest.length) {
+      try {
+        const { current, next, models, generation, revision } = await client.modelOptions();
+        const selected = next ?? current;
+        if (!id) {
+          log("Current · " + current.model + " · " + current.effort);
+          if (next) log("Next turn · " + next.model + " · " + next.effort);
+          for (const m of models)
+            if (cmd === "/model" || m.model === selected.model) log(m.model + " · " + m.efforts.join(", "));
+          return;
+        }
+        const model = cmd === "/model" ? id : selected.model;
+        const level = cmd === "/effort" ? id : selected.effort;
+        const effort = models.find((m) => m.model === model)?.efforts.find((e) => e === level);
+        if (!effort) return warn("Unavailable combination. Use /model to see compatible efforts.");
+        const saved = await client.chooseModel(generation, revision, { model, effort });
+        return log((saved.next ? "Next turn" : "Current") + " · " + model + " · " + effort);
+      } catch {
+        return warn("Settings unconfirmed. Reconnect and use /model to check.");
+      }
+    }
     if (cmd === "/stop" && (id || active)) return client.command(id || active!, { kind: "cancel" });
     if (cmd === "/steer" && id && active)
       return client.command(active, {
@@ -284,6 +307,7 @@ async function main() {
           [
             r.id,
             r.activity,
+            ...(r.model ? [r.model] : []),
             r.effort,
             r.readOnly ? "read-only" : r.yolo ? "YOLO" : "review",
             JSON.stringify(r.path),
@@ -344,7 +368,7 @@ async function main() {
           " · " +
           JSON.stringify(info.path) +
           " · " +
-          status.model +
+          (info.model ?? status.model) +
           " " +
           info.effort +
           " · " +
