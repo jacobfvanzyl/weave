@@ -108,6 +108,7 @@ const names = {
   answer: "You · Answer",
   question: "Question",
   agent: "Weave",
+  incomplete: "Weave · Incomplete",
   notice: "Attention",
 };
 
@@ -145,7 +146,12 @@ export class Conversation implements Component {
     // replace only the live rows, including when the final message arrives.
     const lines = this.#lines.slice(0, this.#committedRows);
     const append = (role: Message["role"], body: Component) => {
-      const label = role === "notice" || role === "question" ? gold : role === "agent" ? heading : bold;
+      const label =
+        role === "notice" || role === "question" || role === "incomplete"
+          ? gold
+          : role === "agent"
+            ? heading
+            : bold;
       const mark = role === "you" || role === "steer" ? "\x1b]133;A\x07" : "";
       lines.push("", mark + line(width, label(names[role])));
       for (const row of body.render(Math.max(3, width))) lines.push(row);
@@ -155,7 +161,10 @@ export class Conversation implements Component {
       let body = this.#cache.get(message);
       if (!body) {
         const text = safe(message.text);
-        body = role === "agent" ? new Markdown(text, 1, 0, markdown) : new Text(text, 1, 0);
+        body =
+          role === "agent" || role === "incomplete"
+            ? new Markdown(text, 1, 0, markdown)
+            : new Text(text, 1, 0);
         this.#cache.set(message, body);
       }
       append(role, body);

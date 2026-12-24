@@ -134,6 +134,12 @@ usage before accepting a tool call and disables request retries. The provider
 can count tokens already generated before interruption. Any Pi catalog cost
 estimates are not a billing statement.
 
+The stream guard allows four UTF-8 bytes per configured output token
+(16,384 bytes by default). A response can hit this limit before the provider
+reports token usage. If a turn fails with saved assistant text, the viewer
+marks it **Incomplete**. Check Activity for work that already ran. To continue
+a long reply, ask for the next section in a shorter message.
+
 - Project guidance is pinned when it first enters the Thread. The initial
   folder selects the chain from the root, preferring `AGENTS.override.md`,
   `AGENTS.md`, then `CLAUDE.md` per directory. The prompt includes up to

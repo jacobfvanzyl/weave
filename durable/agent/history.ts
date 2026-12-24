@@ -3,7 +3,7 @@ import type { Batch, Change } from "../ag-ui/transcript.ts";
 
 type Entry = { cursor: Cursor; turnId: string };
 export type Message = Entry & {
-  role: "you" | "steer" | "question" | "answer" | "agent" | "notice";
+  role: "you" | "steer" | "question" | "answer" | "agent" | "incomplete" | "notice";
   text: string;
 };
 export type Tool = Entry & {
@@ -62,13 +62,14 @@ export class History {
         this.#latest.delete(turnId);
         this.messages.push({ role, text, turnId, cursor });
       };
-      // Assistant text has no final/progress tag. Only a completed boundary
-      // immediately following it makes it a reply, including during replay.
+      // Only the assistant entry directly before the boundary can be a
+      // reply. Never promote a transient snapshot or an earlier tool update.
       const previous = this.#candidate;
       if (previous?.item.kind === "assistant") {
         const entry = { cursor: previous.cursor, turnId: previous.turnId, text: previous.item.text };
-        if (turnId === previous.turnId && item.kind === "turnEnded" && item.outcome.kind === "completed")
-          this.messages.push({ role: "agent", ...entry });
+        const end = turnId === previous.turnId && item.kind === "turnEnded" ? item.outcome : undefined;
+        if (end?.kind === "completed") this.messages.push({ role: "agent", ...entry });
+        else if (end?.kind === "failed") this.messages.push({ role: "incomplete", ...entry });
         else this.activity.push({ kind: "progress", ...entry });
         this.#candidate = undefined;
       }

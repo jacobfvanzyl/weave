@@ -20,6 +20,7 @@ import type { Incoming } from "./protocol.ts";
 import { configure, defineDoc, defineDocFamily, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
 import { canonical } from "../../compute/canonical.ts";
 import { validCommand, visible } from "./protocol.ts";
+import { outputLimit } from "./model.ts";
 
 const latest = {
   version: 1,
@@ -69,8 +70,13 @@ function terminal(turn: Turn, sub: SubmissionRecord, settings: Settings, answer?
   if (turn.uncertain) return failed("Operation outcome unknown. Check the original receipt.");
   if (turn.cancel) return { kind: "cancelled" };
   if (turn.allowanceExhausted) return failed("Application allowance exhausted.");
-  if (answer?.model?.[0]?.role === "assistant" && answer.model[0].stopReason === "length")
-    return failed("Model output limit reached.");
+  // The subscription guard aborts the stream before Pi has an answer.
+  // Recognize only our fixed error, never publish an arbitrary provider detail.
+  if (
+    (sub.reason === "model_error" && sub.detail === outputLimit) ||
+    (answer?.model?.[0]?.role === "assistant" && answer.model[0].stopReason === "length")
+  )
+    return failed(outputLimit);
   if (sub.status === "done") return { kind: "completed" };
   return failed(turn.spent >= settings.requests ? "Request limit reached." : "Model turn failed.");
 }

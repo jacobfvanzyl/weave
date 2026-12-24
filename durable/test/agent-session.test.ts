@@ -386,6 +386,23 @@ test("live Markdown grows in the chat and becomes one identical reply at complet
   assert.deepEqual(s.history.activity, []);
 });
 
+test("a failed turn keeps only its saved partial reply, labeled incomplete even on replay", async (t) => {
+  const { batch, text, s, start, commands } = await terminal(t);
+  batch([input], { active: "one", partial: "**Saved** plus transient text" });
+  assert.match(await text(), /Saved plus transient text/);
+  batch([{ kind: "assistant", text: "**Saved**" }], { partial: "" });
+  batch([{ kind: "turnEnded", turnId: "one", outcome: { kind: "failed", message: "Model turn failed." } }], {
+    active: null,
+  });
+  const frame = await text();
+  assert.match(frame, /Weave · Incomplete\s+Saved\s+Attention\s+Model turn failed\./);
+  assert.doesNotMatch(frame, /transient|\*\*/);
+  assert.equal(frame.match(/Saved/g)?.length, 1);
+  s.detach();
+  assert.deepEqual((await start()).history, s.history);
+  assert.equal(commands.length, 0);
+});
+
 test("the live reply follows output until scrolled back and drops interrupted text", async (t) => {
   const { batch, text, send, app, size } = await terminal(t);
   const partial = Array.from({ length: 35 }, (_, i) => "Line " + i).join("\n\n");

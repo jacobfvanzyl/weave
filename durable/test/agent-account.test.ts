@@ -130,6 +130,24 @@ test("model and effort change together at the next turn, across a parked questio
   assert.equal((await c.thread.usage()).reserved, 4);
 });
 
+test("a streamed output cut-off reports the limit and never retries after restart", async (t) => {
+  const { a, login, usage } = setup(t);
+  await login();
+  await a.check();
+  const c = await open(t, fixtures, a.grant(limits.parse({ output: 256 })));
+  usage.reply = () => "▓".repeat(342); // 1,026 bytes, just over the 1,024 byte guard
+  await c.submit("long", "long response");
+  const failure = { kind: "failed", message: "Model output limit reached." };
+  assert.deepEqual((await c.wait("turnEnded")).outcome, failure);
+  await c.restart();
+  assert.deepEqual((await c.wait("turnEnded")).outcome, failure);
+  assert.equal(usage.requests.length, 1);
+  usage.reply = () => "Short response";
+  await c.submit("short", "short response");
+  assert.equal((await c.wait("turnEnded", 2)).outcome.kind, "completed");
+  assert.equal(usage.requests.length, 2);
+});
+
 test("a failed or over-budget check cannot authorize a turn or retry after restart", async (t) => {
   const { a, dir, usage, login } = setup(t);
   usage.fault = "too-many";

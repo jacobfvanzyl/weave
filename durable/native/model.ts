@@ -163,6 +163,8 @@ export function configure(
   };
 }
 
+export const outputLimit = "Model output limit reached.";
+
 // ChatGPT plan access rejects max_output_tokens. Limit the delivered stream
 // as well as checking reported token usage before Pi accepts any tool call.
 // The provider can count more tokens before cancellation reaches it.
@@ -170,7 +172,7 @@ function subscriptionLimits(max: number) {
   const abort = new AbortController();
   const stop = (): never => {
     abort.abort();
-    throw Error("Model output limit reached.");
+    throw Error(outputLimit);
   };
   let requested = false;
   let bytes = 0;
