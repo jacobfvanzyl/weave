@@ -73,6 +73,7 @@ export function simulatedAccount() {
     revoked: 0,
     lists: 0,
     catalog: [] as { slug: string; visibility: string; supported_reasoning_levels?: { effort: string }[] }[],
+    reportedOutput: 8,
     requests: [] as Payload[],
     rejected: [] as string[],
     reply: (_payload: Payload): Reply => "From the pilot",
@@ -189,7 +190,7 @@ export function simulatedAccount() {
               return events(usage.probed, broken("too-many") ? 4097 : 8);
             }
             usage.requests.push(input);
-            return events(usage.reply(input));
+            return events(usage.reply(input), usage.reportedOutput);
           }
         }
         usage.rejected.push(target.origin + target.pathname);

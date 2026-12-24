@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { TemplateDefinition, TemplateVersion } from "../../protocol/thread/v2.ts";
-import type { Settings, Sql, Selection } from "./types.ts";
+import type { BoundTemplate, Settings, Sql, Selection } from "./types.ts";
 import { canonical } from "../../compute/canonical.ts";
 
 export class DirectoryError extends Error {}
@@ -37,7 +37,7 @@ const publish = z.strictObject({
   definition: definitionSchema,
 });
 
-export type Allow = (definition: TemplateDefinition) => boolean;
+export type Allow = (definition: BoundTemplate["definition"]) => boolean;
 
 // Check the independent placement grant. The template can only narrow that
 // grant. Tool and resource access are checked again at the operation itself.
@@ -45,8 +45,13 @@ export function capabilities(settings: Settings, tools: string[], resources: Sel
   return (d) =>
     d.provider === settings.model.provider &&
     d.modelId === settings.model.modelId &&
-    d.requests <= settings.requests &&
-    d.tokens <= settings.tokens &&
+    (settings.requests === null
+      ? d.requests === null && d.tokens === null
+      : d.requests !== null &&
+        d.tokens !== null &&
+        settings.tokens !== null &&
+        d.requests <= settings.requests &&
+        d.tokens <= settings.tokens) &&
     d.tools.every((t) => tools.includes(t)) &&
     (!d.environment || d.environment === resources.environment) &&
     (!d.compute || d.compute === resources.compute);

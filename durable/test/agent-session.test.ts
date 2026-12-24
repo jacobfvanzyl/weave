@@ -57,12 +57,6 @@ function fixture(t: TestContext) {
       action.attempts++;
       const disconnected = Promise.withResolvers<void>();
       const port: Port = {
-        async chooseOutput(gen, revision, output) {
-          assert.equal(gen, generation);
-          assert.equal(revision, preferences.revision);
-          preferences = { ...preferences, revision: revision + 1, output };
-          return preferences;
-        },
         async modelOptions() {
           return {
             generation,
@@ -97,8 +91,6 @@ function fixture(t: TestContext) {
             activity: "idle",
             path: "/a/checkout",
             title: null,
-            requests: 10,
-            output: 512,
             effort: "high",
             readOnly: false,
             yolo: true,
@@ -108,7 +100,7 @@ function fixture(t: TestContext) {
           inference: preferences,
           models: {},
           reserved: 1,
-          turn: head.active ? { id: head.active, remaining: 2 } : null,
+          turn: head.active ? { id: head.active, spent: 27 } : null,
         }),
         done: disconnected.promise,
         close: () => disconnected.resolve(),
@@ -560,21 +552,19 @@ test("a direct effort change is local to the Thread and invalid choices stay in 
   assert.equal(commands.length, 0);
 });
 
-test("/output changes only an idle Thread and never submits a prompt", async (t) => {
-  const { s, commands, send, type, batch, text } = await terminal(t);
-  const run = async (cmd: string) => {
-    type(cmd);
-    send("\r");
-    return text();
-  };
-  assert.match(await run("/output 32769"), /256–32768/);
-  assert.match(await run("/output 32768"), /32768 tokens per response/);
-  assert.match(await run("/usage"), /32768 output tokens/);
-  send("\x1b");
+test("usage shows actual model calls without a countdown or output control", async (t) => {
+  const { batch, text, type, send } = await terminal(t);
   batch([input], { active: "one" });
-  assert.match(await run("/output 4096"), /Thread is idle/);
-  assert.equal(s.inference?.output, 32768);
-  assert.equal(commands.length, 0);
+  assert.doesNotMatch(await text(), /requests? left/);
+  type("/usage");
+  send("\r");
+  const usage = await text();
+  assert.match(usage, /27 this turn/);
+  assert.doesNotMatch(usage, /requests per turn|output tokens|Budget/);
+  send("\x1b");
+  type("/help");
+  send("\r");
+  assert.doesNotMatch(await text(), /\/output/);
 });
 
 test("Pi routes reviews and answers explicitly without interpreting the draft as either", async (t) => {

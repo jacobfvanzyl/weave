@@ -14,7 +14,7 @@ import type {
   TurnOutcome,
   TemplateVersion,
 } from "../../protocol/thread/v2.ts";
-import type { Append, Inference, PolicyState, Services, Settings, Snapshot, Turn } from "./types.ts";
+import type { Grant, Append, Inference, PolicyState, Services, Settings, Snapshot, Turn } from "./types.ts";
 import { threadChoices } from "./selection.ts";
 import type { Incoming } from "./protocol.ts";
 import { configure, defineDoc, defineDocFamily, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
@@ -51,7 +51,36 @@ export async function checkReceipt(
   return !prior.hash ? "missing" : prior.hash === hash ? "accepted" : "keyConflict";
 }
 
-export function bind(s: PolicyState, threadId: string, settings: PolicyState["settings"]) {
+export function bind(
+  s: PolicyState,
+  threadId: string,
+  settings: PolicyState["settings"],
+  legacy?: Grant["legacyBudget"],
+) {
+  // Upgrade only a matching local coding grant, in the same transaction
+  // as opening Pi. Never relax a separate Template or application budget.
+  if (legacy && settings.requests === null && s.generation && s.settings.requests !== null) {
+    const old = { ...settings, requests: legacy.requests, tokens: legacy.tokens };
+    const template = s.template;
+    if (
+      s.threadId !== threadId ||
+      settings.placement !== "local" ||
+      s.application ||
+      canonical(s.settings) !== canonical(old) ||
+      (template &&
+        (template.id !== "coding@1" ||
+          template.definition.requests !== old.requests ||
+          template.definition.tokens !== old.tokens))
+    )
+      throw Error("Cannot upgrade this Thread grant");
+    s.settings = settings;
+    if (template) {
+      template.definition.requests = null;
+      template.definition.tokens = null;
+    }
+    if (s.inference && "output" in s.inference) delete s.inference.output;
+    if (s.standing) s.standing = s.standing.replace("\n\n" + legacy.instruction, "");
+  }
   if (!s.generation)
     Object.assign(s, {
       threadId,
@@ -78,7 +107,11 @@ function terminal(turn: Turn, sub: SubmissionRecord, settings: Settings, answer?
   )
     return failed(outputLimit);
   if (sub.status === "done") return { kind: "completed" };
-  return failed(turn.spent >= settings.requests ? "Request limit reached." : "Model turn failed.");
+  return failed(
+    settings.requests !== null && turn.spent >= settings.requests
+      ? "Request limit reached."
+      : "Model turn failed.",
+  );
 }
 
 // Keep only policy for the current run. Pi may start the next follow-up in

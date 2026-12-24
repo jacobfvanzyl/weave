@@ -17,7 +17,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { instructions, select, tools, workspace } from "../agent/workspace.ts";
-import { limits } from "../agent/account.ts";
 import type { Operation } from "../native/types.ts";
 import { open } from "./native-client.ts";
 
@@ -83,7 +82,8 @@ test("local project instructions and skill metadata follow the selected director
     "---\nname: manual-only\ndisable-model-invocation: true\n---",
   );
   const p = select(lib, root, true);
-  const text = await instructions(p, limits.parse({}));
+  const text = await instructions(p);
+  assert.doesNotMatch(text, /provider requests per turn|output tokens per request/);
   assert.ok(text.indexOf("root text") >= 0 && text.indexOf("root text") < text.indexOf("lib text"));
   assert.match(text, /Follow syntax rules/);
   assert.doesNotMatch(text, /manual-only|body stays local|overridden|outside/);

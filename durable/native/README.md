@@ -77,11 +77,11 @@ to the running Thread.
   provider and account. Pi records the selected pair and any pending change
   in the private Thread policy. A change takes effect after the current
   turn settles, including when Pi starts a queued follow-up immediately.
-  An explicit local output policy also lets the owner adjust the per-response
-  limit while idle. Pi stores that choice with the model revision. The
-  original creation binding, project guides and per-turn request limit stay
-  pinned. This control is unavailable to applications and hosted grants.
-  Each model request reserves its share of output before transport.
+  Pi records each model request before transport. Personal Weave Agent
+  Threads use null request and output budgets. Older local coding grants
+  upgrade on open after checking the original grant and Template. Public
+  Templates, applications, hosted grants and explicit comparison runs
+  retain their separate numeric budgets.
   The fixtures only allow synthetic input. The local adapter also accepts
   an explicit OpenAI API grant with consent to send data. No hosted
   subscription is enabled. Credentials stay outside journal and settings.

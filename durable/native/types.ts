@@ -33,25 +33,27 @@ export type View = {
   send: Send;
 };
 export type Placement = "worker" | "local";
-export type Settings = {
+// Null is reserved for the private local Agent. Published Templates
+// and application grants always require concrete budgets.
+export type Budget = { requests: number | null; tokens: number | null };
+export type BoundTemplate = {
+  id: string;
+  definition: Omit<TemplateVersion["definition"], keyof Budget> & Budget;
+};
+export type Settings = Budget & {
   model: { provider: string; modelId: string };
   thinkingLevel: NonNullable<Agent["thinkingLevel"]>;
-  requests: number;
-  tokens: number;
   billing: string;
   data: string;
 };
 export type Inference = { model: string; effort: Exclude<Settings["thinkingLevel"], "off" | "minimal"> };
 export type ModelOption = { model: string; efforts: Inference["effort"][] };
-export type InferenceState = { revision: number; current: Inference; next?: Inference; output?: number };
+export type InferenceState = { revision: number; current: Inference; next?: Inference };
 export type Grant = {
   /** Optional choices within this provider and billing route, supplied by the local owner. */
   choices?: () => Promise<ModelOption[]>;
-  /** Optional owner control for a local coding Thread, separate from the creation fingerprint. */
-  outputPolicy?: {
-    allows(tokens: number): boolean;
-    instructions(standing: string, tokens: number): string;
-  };
+  /** Exact previous local binding, used only to upgrade older Agent Threads. */
+  legacyBudget?: { requests: number; tokens: number; instruction: string };
   settings: Settings;
   apiKey?: string;
   subscription?: import("@earendil-works/pi-ai").CredentialStore;
@@ -152,7 +154,7 @@ export type AgentScope = {
 export type Options = {
   report?: (head: Cursor, summary: OverviewUpdate, tree?: string | null) => MaybeAsync<void>;
   scope?: AgentScope;
-  initialTemplate?: TemplateVersion;
+  initialTemplate?: BoundTemplate;
   resources?: Selection;
   resolveTemplate?: (id: string) => MaybeAsync<TemplateVersion | undefined>;
   related?: (generation: string) => MaybeAsync<{ parent: string | null; children: string[] }>;
@@ -185,7 +187,7 @@ export type Turn = {
 export type PolicyState = {
   application?: ApplicationRef;
   standing?: string;
-  template?: TemplateVersion;
+  template?: BoundTemplate;
   threadId: string;
   generation: string;
   settings: Settings & { placement: Placement };

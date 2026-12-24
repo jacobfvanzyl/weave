@@ -9,25 +9,30 @@ import type { Inference, View } from "../native/types.ts";
 import { local } from "../native/local.ts";
 import { platformStore } from "../platform/store.ts";
 import { privateDatabase } from "../platform/subscription.ts";
-import { effort, limits, type account } from "./account.ts";
-import { outputTokens } from "./settings.ts";
+import type { account } from "./account.ts";
+import { effort, options, benchmark } from "./settings.ts";
 import { capturedOutput, instructions, project, select, tools, workspace } from "./workspace.ts";
 import { endpoint, read, write, type Request } from "./wire.ts";
 
 type Access = Pick<ReturnType<typeof account>, "grant" | "status">;
-const config = z.strictObject({ project, limits });
+// Old records store the original numeric grant. Read it only to verify
+// the Pi binding on upgrade. Personal creation no longer takes limits.
+const config = z.union([
+  z.strictObject({ project, options, benchmark: benchmark.optional() }),
+  z.strictObject({ project, limits: options.extend(benchmark.shape) }),
+]);
 const creation = z.strictObject({
   kind: z.literal("create"),
   key: z.string().min(1).max(256),
   path: z.string(),
-  config: limits,
+  config: options,
+  benchmark: benchmark.optional(),
   readOnly: z.boolean(),
   review: z.boolean().optional(),
 });
 const threadId = z.string().regex(/^wt-d_[A-Za-z0-9_-]{20}$/);
 type Instance = {
   selected?: Inference;
-  tokens?: number;
   viewers: Set<View>;
   active: ReturnType<typeof local>;
   output(key: string): string | undefined;
@@ -53,13 +58,21 @@ function supervisor(path: string, access: Access) {
   function binding(id: string) {
     const [row] = sql("SELECT config FROM agent_bindings WHERE id=?", threadId.parse(id));
     if (!row) throw Error("Unknown Thread");
-    return config.parse(JSON.parse(String(row.config)));
+    const saved = config.parse(JSON.parse(String(row.config)));
+    return "limits" in saved
+      ? {
+          project: saved.project,
+          options: { effort: saved.limits.effort },
+          legacy: saved.limits,
+          benchmark: undefined,
+        }
+      : { ...saved, legacy: undefined };
   }
   function get(id: string, initial?: string) {
     const found = instances.get(id);
     if (found) return found;
-    const { project: p, limits: l } = binding(id);
-    const grant = access.grant(l);
+    const { project: p, options, benchmark, legacy } = binding(id);
+    const grant = access.grant(options, benchmark, legacy);
     const { model, requests, tokens } = grant.settings;
     const viewers = new Set<View>();
     let output: Instance["output"] = () => undefined;
@@ -78,7 +91,7 @@ function supervisor(path: string, access: Access) {
           environment: null,
         },
       },
-      standing: () => initial ?? instructions(p, l),
+      standing: () => initial ?? instructions(p, benchmark),
       services: (sql) => {
         output = (key) => capturedOutput(sql, key);
         return workspace(p, sql, shutdown.signal);
@@ -100,7 +113,6 @@ function supervisor(path: string, access: Access) {
       try {
         const { inference } = await opened.thread.usage();
         instance.selected = inference?.next ?? inference?.current;
-        instance.tokens = inference?.output;
         return opened;
       } catch (error) {
         await opened.dispose();
@@ -119,9 +131,13 @@ function supervisor(path: string, access: Access) {
     const request = creation.parse(value);
     const p = select(request.path, path, request.readOnly);
     if (!p.readOnly && !request.review) p.yolo = true;
-    const settings = { project: p, limits: request.config };
+    const settings = {
+      project: p,
+      options: request.config,
+      ...(request.benchmark && { benchmark: request.benchmark }),
+    };
     const key = await fingerprint(settings);
-    const prompt = await instructions(p, request.config);
+    const prompt = await instructions(p, request.benchmark);
     const id = store.atomic(() => {
       const id = directory.reserveTree(request.key, key);
       sql("INSERT OR IGNORE INTO agent_bindings VALUES(?,?)", id, JSON.stringify(settings));
@@ -135,7 +151,7 @@ function supervisor(path: string, access: Access) {
       .list()
       .reverse()
       .map((id) => {
-        const { project, limits } = binding(id);
+        const { project, options, benchmark } = binding(id);
         const [row] = sql("SELECT updated,summary FROM thread_overview WHERE id=?", id);
         const summary = row?.summary && JSON.parse(String(row.summary));
         return {
@@ -143,8 +159,8 @@ function supervisor(path: string, access: Access) {
           path: join(project.root, project.focus),
           readOnly: project.readOnly,
           yolo: !project.readOnly && project.yolo === true,
-          ...limits,
-          output: instances.get(id)?.tokens ?? limits.output,
+          ...options,
+          ...benchmark,
           ...instances.get(id)?.selected,
           updated: Number(row?.updated),
           title: summary?.title ?? null,
@@ -188,22 +204,12 @@ function supervisor(path: string, access: Access) {
         case "review":
         case "modelOptions":
         case "chooseModel":
-        case "chooseOutput":
         case "receipt":
         case "inspect":
         case "usage": {
           if (!current || !view.attached) throw Error();
           const { thread } = await current.active;
           if (request.kind === "modelOptions") return thread.modelOptions();
-          if (request.kind === "chooseOutput") {
-            const prefs = await thread.chooseOutput(
-              z.uuid().parse(request.generation),
-              z.int().nonnegative().parse(request.revision),
-              outputTokens.parse(request.output),
-            );
-            current.tokens = prefs.output;
-            return prefs;
-          }
           if (request.kind === "chooseModel") {
             const prefs = await thread.chooseModel(
               z.uuid().parse(request.generation),

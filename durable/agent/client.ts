@@ -6,7 +6,8 @@ import type { Action, Body, Cursor, Frame } from "../../protocol/thread/v2.ts";
 import { Transcript, type Batch } from "../ag-ui/transcript.ts";
 import type { Thread } from "../native/thread.ts";
 import type { Inference } from "../native/types.ts";
-import type { Limits, account } from "./account.ts";
+import type { account } from "./account.ts";
+import type { Benchmark, Options } from "./settings.ts";
 import { endpoint, read, write, type Detail, type Request } from "./wire.ts";
 
 type Reply = Extract<Body, { kind: "accepted" | "rejected" }>;
@@ -16,16 +17,17 @@ type Status = ReturnType<ReturnType<typeof account>["status"]> & {
   threads: number;
   unhealthy: string[];
 };
-export type Listing = Limits & {
-  model?: string;
-  id: string;
-  path: string;
-  activity: string;
-  updated: number;
-  title: string | null;
-  readOnly: boolean;
-  yolo: boolean;
-};
+export type Listing = Options &
+  Partial<Benchmark> & {
+    model?: string;
+    id: string;
+    path: string;
+    activity: string;
+    updated: number;
+    title: string | null;
+    readOnly: boolean;
+    yolo: boolean;
+  };
 
 // The user service may still be reopening journals immediately after start.
 // Retry only the initial connection, before any command has gone on the wire.
@@ -122,19 +124,12 @@ export async function connect(path: string, expectedOwner?: string, signal?: Abo
     modelOptions: () => call<Awaited<ReturnType<Thread["modelOptions"]>>>({ kind: "modelOptions" }),
     chooseModel: (generation: string, revision: number, choice: Inference) =>
       call<Awaited<ReturnType<Thread["chooseModel"]>>>({ kind: "chooseModel", generation, revision, choice }),
-    chooseOutput: (generation: string, revision: number, output: number) =>
-      call<Awaited<ReturnType<Thread["chooseOutput"]>>>({
-        kind: "chooseOutput",
-        generation,
-        revision,
-        output,
-      }),
     create: (
       path: string,
-      { review, ...config }: Partial<Limits> & { review?: boolean } = {},
+      { review, benchmark, ...config }: Partial<Options> & { review?: boolean; benchmark?: Benchmark } = {},
       readOnly = false,
       key: string = randomUUID(),
-    ) => call<string>({ kind: "create", path, config, readOnly, review, key }),
+    ) => call<string>({ kind: "create", path, config, benchmark, readOnly, review, key }),
     async attach(view: Transcript, onBatch?: (batch: Batch) => void) {
       if (current && current !== view) throw Error("One Thread per connection");
       current = view;

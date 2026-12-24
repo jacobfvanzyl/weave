@@ -3,7 +3,7 @@ import { lstatSync } from "node:fs";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import type { Cursor, Frame, ResourceResult } from "../../protocol/thread/v2.ts";
-import type { Limits } from "./settings.ts";
+import type { Options, Benchmark } from "./settings.ts";
 import type { Inference } from "../native/types.ts";
 
 export type Request =
@@ -11,7 +11,8 @@ export type Request =
   | {
       kind: "create";
       path: string;
-      config: Partial<Limits>;
+      config: Partial<Options>;
+      benchmark?: Benchmark;
       readOnly: boolean;
       review?: boolean;
       key: string;
@@ -21,7 +22,6 @@ export type Request =
   | { kind: "inspect"; cursor: Cursor }
   | { kind: "modelOptions" }
   | { kind: "chooseModel"; generation: string; revision: number; choice: Inference }
-  | { kind: "chooseOutput"; generation: string; revision: number; output: number }
   | { kind: "receipt"; generation: string; key: string; hash: string }
   | { kind: "usage" };
 

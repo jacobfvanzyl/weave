@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
-import { account, limits } from "../agent/account.ts";
-import { budget } from "../agent/settings.ts";
+import { account } from "../agent/account.ts";
+import { options, budget } from "../agent/settings.ts";
 import { configure } from "../native/model.ts";
 import { grant, fixtures } from "../native/fixture.ts";
 import { open } from "./native-client.ts";
@@ -43,11 +43,11 @@ function setup(t: TestContext) {
 
 test("a local installation verifies its own plan once and offers only supported efforts", async (t) => {
   const { a, dir, usage, login } = setup(t);
-  const config = limits.parse({ effort: "high", requests: 7, output: 8192 });
+  const config = options.parse({ effort: "high" });
   const model = a.grant(config);
-  assert.throws(() => limits.parse({ effort: "persistent" }));
-  assert.throws(() => limits.parse({ requests: 0 }));
-  assert.throws(() => limits.parse({ output: 1e6 }));
+  assert.throws(() => options.parse({ effort: "persistent" }));
+  assert.throws(() => options.parse({ requests: 24 }));
+  assert.throws(() => options.parse({ output: 4096 }));
   assert.throws(() => configure(model, "worker"));
   assert.throws(() => configure({ ...model, apiKey: "sk-test" }, "local"));
   assert.equal(statSync(join(dir, "plan.sqlite")).mode & 0o077, 0);
@@ -87,7 +87,7 @@ test("model and effort change together at the next turn, across a parked questio
     { slug: "gpt-6.2-sol", visibility: "hidden" },
     { slug: "unknown", visibility: "list" },
   );
-  const c = await open(t, fixtures, a.grant(limits.parse({})));
+  const c = await open(t, fixtures, a.grant(options.parse({})));
   const { generation, models } = await c.thread.modelOptions();
   assert.deepEqual(
     models.map((m) => m.model),
@@ -104,7 +104,6 @@ test("model and effort change together at the next turn, across a parked questio
       : "done";
   await c.submit("a", "ask");
   const { requestId } = await c.wait("question");
-  await assert.rejects(c.thread.chooseOutput(generation, 0, 32768));
   await c.submit("b", "queued");
   const prefs = await c.thread.chooseModel(generation, 0, choice);
   assert.deepEqual(prefs.next, choice);
@@ -132,11 +131,85 @@ test("model and effort change together at the next turn, across a parked questio
   assert.equal((await c.thread.usage()).reserved, 4);
 });
 
-test("a streamed output cut-off reports the limit and never retries after restart", async (t) => {
+test("personal turns pass 24 requests and both old output guards, including across recovery", async (t) => {
   const { a, login, usage } = setup(t);
   await login();
   await a.check();
-  const c = await open(t, fixtures, a.grant(limits.parse({ output: 256 })));
+  const model = a.grant(options.parse({}));
+  const c = await open(t, fixtures, model);
+  const reply = "▓".repeat(44000);
+  usage.reply = () => {
+    const n = usage.requests.length;
+    if (n <= 25)
+      return {
+        name: "weave_ask",
+        call_id: "call_" + n,
+        arguments: JSON.stringify({ question: "Continue?" }),
+      };
+    usage.reportedOutput = 44000;
+    return reply;
+  };
+  await c.submit("long", "work");
+  for (let n = 1; n <= 25; n++) {
+    const { requestId } = await c.wait("question", n);
+    if (n === 24) await c.restart();
+    assert.deepEqual((await c.thread.usage()).turn, { id: "long", spent: n });
+    await c.command("yes-" + n, "long", { kind: "answer", requestId, answer: { kind: "text", text: "yes" } });
+  }
+  assert.equal((await c.wait("turnEnded")).outcome.kind, "completed");
+  assert.equal((await c.wait("assistant")).text.length, reply.length);
+  assert.equal((await c.thread.usage()).reserved, 26);
+  assert.equal(usage.requests.length, 26);
+  assert.ok(usage.requests.every((r) => r.max_output_tokens === undefined));
+});
+
+test("existing personal bindings drop only their own limits and keep pinned guidance", async (t) => {
+  const { a, login, usage } = setup(t);
+  await login();
+  await a.check();
+  const config = options.parse({ effort: "high" });
+  const previous = { requests: 1, output: 256 };
+  const model = a.grant(config, previous);
+  const c = await open(t, fixtures, model, undefined, {
+    standing: () => "Pinned before\n\n" + budget(previous) + "\n\nPinned after",
+    initialTemplate: {
+      id: "coding@1",
+      definition: {
+        ...model.settings.model,
+        requests: 1,
+        tokens: 256,
+        tools: ["weave_ask"],
+        instructions: "",
+        compute: null,
+        environment: null,
+      },
+    },
+  });
+  await c.submit("old", "start");
+  assert.equal((await c.wait("turnEnded")).outcome.kind, "completed");
+  assert.match(JSON.stringify(usage.requests[0]), /provider requests per turn/);
+  Object.assign(model, a.grant(config, undefined, previous));
+  await c.restart();
+  await c.restart();
+  usage.reply = () =>
+    usage.requests.length === 2
+      ? { name: "weave_ask", call_id: "call_1", arguments: JSON.stringify({ question: "Continue?" }) }
+      : "▓".repeat(6000);
+  await c.submit("new", "continue");
+  const { requestId } = await c.wait("question");
+  await c.command("yes", "new", { kind: "answer", requestId, answer: { kind: "text", text: "yes" } });
+  assert.equal((await c.wait("turnEnded", 2)).outcome.kind, "completed");
+  const prompt = JSON.stringify(usage.requests[1]);
+  assert.doesNotMatch(prompt, /provider requests per turn/);
+  assert.match(prompt, /Pinned before.*Pinned after/);
+  assert.equal(usage.requests.length, 3);
+});
+
+test("a benchmark streamed output cut-off reports the limit and never retries after restart", async (t) => {
+  const { a, login, usage } = setup(t);
+  await login();
+  await a.check();
+  const c = await open(t, fixtures, a.grant(options.parse({}), { requests: 60, output: 256 }));
   usage.reply = () => "▓".repeat(342); // 1,026 bytes, just over the 1,024 byte guard
   await c.submit("long", "long response");
   const failure = { kind: "failed", message: "Model output limit reached." };
@@ -146,29 +219,6 @@ test("a streamed output cut-off reports the limit and never retries after restar
   assert.equal(usage.requests.length, 1);
   usage.reply = () => "Short response";
   await c.submit("short", "short response");
-  assert.equal((await c.wait("turnEnded", 2)).outcome.kind, "completed");
-  assert.equal(usage.requests.length, 2);
-});
-
-test("an idle owner can raise an older Thread's output budget without replaying its work", async (t) => {
-  const { a, login, usage } = setup(t);
-  await login();
-  await a.check();
-  assert.equal(limits.parse({}).output, 32768);
-  const grant = a.grant(limits.parse({ output: 4096 }));
-  const c = await open(t, fixtures, grant);
-  const { generation } = await c.thread.modelOptions();
-  usage.reply = () => "▓".repeat(6000);
-  await c.submit("first", "large");
-  assert.equal((await c.wait("turnEnded")).outcome.kind, "failed");
-  await assert.rejects(c.thread.chooseOutput(generation, 0, 32769));
-  await assert.rejects(c.thread.chooseOutput("wrong", 0, 32768));
-  await c.thread.chooseOutput(generation, 0, 32768);
-  await assert.rejects(c.thread.chooseOutput(generation, 0, 4096));
-  await c.restart();
-  assert.equal((await c.thread.usage()).inference?.output, 32768);
-  assert.equal(grant.outputPolicy!.instructions(budget(24, 4096), 32768), budget(24, 32768));
-  await c.submit("second", "large again");
   assert.equal((await c.wait("turnEnded", 2)).outcome.kind, "completed");
   assert.equal(usage.requests.length, 2);
 });

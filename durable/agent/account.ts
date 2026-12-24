@@ -2,7 +2,7 @@
 // The Thread sees an access-only Pi AI provider, never the renewal record.
 // No lookup of API keys, vendor logins, Dispatcher or Worker credentials.
 import { randomUUID } from "node:crypto";
-import { budget, effort as levels, limits, outputTokens, type Limits } from "./settings.ts";
+import { budget, effort as levels, type Options, type Benchmark } from "./settings.ts";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import type { ModelOption } from "../native/types.ts";
 import { privateDatabase } from "../platform/subscription.ts";
@@ -24,7 +24,6 @@ import {
 } from "../cloud/chatgpt.ts";
 import { checkPlan, plan, type Access } from "../cloud/plan.ts";
 
-export { effort, limits, type Limits } from "./settings.ts";
 type Record = {
   host: string;
   epoch: number;
@@ -163,22 +162,23 @@ export function account(path: string) {
       db.exec("UPDATE installation SET login=NULL,probe=NULL,epoch=epoch+1; COMMIT");
       return { revoked: row.login ? await revoke(JSON.parse(row.login)).catch(() => false) : null };
     },
-    grant(config: Limits) {
-      const { effort, requests, output } = limits.parse(config);
+    grant(config: Options, experiment?: Benchmark, legacy?: Benchmark) {
+      const { effort } = config;
       const grant = plan(
         () => access(),
         async () => !status().ready,
         "local",
       );
-      Object.assign(grant.settings, { thinkingLevel: effort, requests, tokens: requests * output });
+      grant.settings.thinkingLevel = effort;
+      grant.settings.requests = experiment?.requests ?? null;
+      grant.settings.tokens = experiment ? experiment.requests * experiment.output : null;
+      if (legacy)
+        grant.legacyBudget = {
+          requests: legacy.requests,
+          tokens: legacy.requests * legacy.output,
+          instruction: budget(legacy),
+        };
       grant.choices = () => choices(grant.provider);
-      grant.outputPolicy = {
-        allows: (tokens) => outputTokens.safeParse(tokens).success,
-        // Keep the pinned project guides unchanged. Replace only Weave's
-        // own budget sentence in the request, including on older Threads.
-        instructions: (standing, tokens) =>
-          standing.replace(budget(requests, output), budget(requests, tokens)),
-      };
       return grant;
     },
     async close() {

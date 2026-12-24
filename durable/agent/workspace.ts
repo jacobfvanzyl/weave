@@ -9,8 +9,7 @@ import policy from "../../pandofs/paths.json" with { type: "json" };
 import { fingerprint } from "../../compute/canonical.ts";
 import type { Operation, Receipt, Service, Services, Sql } from "../native/types.ts";
 import { fileRead } from "../native/file-policy.ts";
-import type { Limits } from "./account.ts";
-import { budget } from "./settings.ts";
+import { budget, type Benchmark } from "./settings.ts";
 
 export const project = z.strictObject({
   root: z.string().refine(isAbsolute),
@@ -150,7 +149,7 @@ async function invoke(p: Project, request: Job, signal?: AbortSignal): Promise<u
   }
 }
 
-export async function instructions(p: Project, limits: Limits) {
+export async function instructions(p: Project, experiment?: Benchmark) {
   const context = inputs.parse(await invoke(p, { tool: "context" }));
   return [
     "You are Weave Agent, a coding assistant. Inspect the relevant code, make focused changes, and run appropriate tests. Preserve unrelated edits. Report what you changed, evidence, and limits.",
@@ -166,7 +165,7 @@ export async function instructions(p: Project, limits: Limits) {
           ? "Edits and weave_shell run without confirmation. Ask about ambiguous intent before destructive changes. "
           : "Edits and each weave_shell call require a decision. ") +
         "Use the shell for Git, tests and builds. It starts fresh at the root, with no network or owner credentials. Commands have 180 seconds. Check exit status. Never work around a denial.",
-    budget(limits.requests, limits.output),
+    ...(experiment ? [budget(experiment)] : []),
     ...context.guides.map(
       (g) =>
         "Project instructions from " +

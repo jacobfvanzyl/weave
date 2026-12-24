@@ -4,7 +4,6 @@ import { Transcript, type Request, type State } from "../ag-ui/transcript.ts";
 import type { Client, Listing } from "./client.ts";
 import type { Inference, InferenceState } from "../native/types.ts";
 import { History, type Tool } from "./history.ts";
-import { outputTokens } from "./settings.ts";
 
 // Both a terminal and a graphical Block can host this attachment. A route
 // supplies one authenticated connection at a time. Only reads are retried.
@@ -22,7 +21,6 @@ export type Port = Pick<
   | "list"
   | "modelOptions"
   | "chooseModel"
-  | "chooseOutput"
 >;
 export type ModelOptions = Awaited<ReturnType<Port["modelOptions"]>>;
 export type Route = { owner: string; open(signal?: AbortSignal): Promise<Port> };
@@ -89,12 +87,7 @@ export class ThreadSession {
 
   #applyInference(value: InferenceState) {
     if (this.inference && value.revision < this.inference.revision) return;
-    this.inference = {
-      revision: value.revision,
-      current: value.current,
-      next: value.next,
-      output: value.output,
-    };
+    this.inference = { revision: value.revision, current: value.current, next: value.next };
   }
 
   async modelOptions() {
@@ -118,51 +111,25 @@ export class ThreadSession {
       return this.#warn("Reconnect and choose again.");
     if (!options.models.some((m) => m.model === choice.model && m.efforts.includes(choice.effort)))
       return this.#warn("That combination is unavailable.");
-    return this.#saveChoice(port, () => port.chooseModel(options.generation, options.revision, choice));
-  }
-
-  async chooseOutput(output: number) {
-    const port = this.#port;
-    if (this.busy || this.draft.pending || this.detached) return;
-    if (!outputTokens.safeParse(output).success) return this.#warn("Use /output 256–32768.");
-    if (!port || !this.connected || !this.state || !this.inference)
-      return this.#warn("Reconnect and choose again.");
-    if (this.state.active || this.state.queued.length)
-      return this.#warn("Change the output limit when the Thread is idle.");
-    const { generation } = this.state.head;
-    const { revision } = this.inference;
-    return this.#saveChoice(
-      port,
-      () => port.chooseOutput(generation, revision, output),
-      "Output limit · " + output + " tokens per response",
-    );
-  }
-
-  async #saveChoice(port: Port, save: () => Promise<InferenceState>, notice = "") {
     this.savingChoice = this.busy = true;
     this.changed();
     try {
-      const preference = await save();
+      const preference = await port.chooseModel(options.generation, options.revision, choice);
       if (this.#port !== port || this.detached) return;
       this.#applyInference(preference);
-      this.notice = notice;
+      this.notice = "";
       return true;
     } catch {
       // A lost acknowledgement is resolved by reading the owner's current
       // selection. Never reapply a stale preference after reconnect.
       if (this.#port === port && !this.detached) {
-        this.notice = "Change unconfirmed. Check /usage for the current settings.";
+        this.notice = "Change unconfirmed. Reopen the picker to check the current settings.";
         void this.refreshUsage();
       }
     } finally {
       this.savingChoice = this.busy = false;
       if (!this.detached) this.changed();
     }
-  }
-
-  get remaining() {
-    const turn = this.usage?.turn;
-    if (turn && turn.id === this.state?.active) return turn.remaining;
   }
 
   get target(): Target {

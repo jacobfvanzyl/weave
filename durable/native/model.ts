@@ -1,21 +1,24 @@
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import type { TemplateDefinition } from "../../protocol/thread/v2.ts";
-import type { Grant, Inference, Placement, AgentScope } from "./types.ts";
+import type { BoundTemplate, Grant, Inference, Placement, AgentScope } from "./types.ts";
 import { createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 
 // Install one pre-authorized provider. No ambient key lookup or fallback.
 // Only the non-secret configuration is bound to the private checkpoint.
 export function configure(
-  { provider, apiKey, settings, subscription, brokered, choices, outputPolicy }: Grant,
+  { provider, apiKey, settings, subscription, brokered, choices }: Grant,
   placement: Placement,
 ) {
   const { thinkingLevel, requests, tokens, billing, data } = settings;
   const model = { provider: settings.model.provider, modelId: settings.model.modelId };
+  const personal = requests === null && tokens === null;
   if (
-    !Number.isSafeInteger(requests) ||
-    requests < 1 ||
-    !Number.isSafeInteger(tokens) ||
-    tokens / requests < 16
+    !personal &&
+    (requests === null ||
+      tokens === null ||
+      !Number.isSafeInteger(requests) ||
+      requests < 1 ||
+      !Number.isSafeInteger(tokens) ||
+      tokens / requests < 16)
   )
     throw Error("Explicit per-turn limits required");
   const fixture = model.provider === "faux" && billing === "none" && data === "synthetic" && !apiKey;
@@ -40,6 +43,8 @@ export function configure(
     !provider.auth.apiKey;
   if (subscription || brokered ? !subscribed : !fixture && !paid)
     throw Error("Unsupported placement or model grant");
+  if (personal && (!subscribed || brokered !== "local" || !choices))
+    throw Error("Only the local Agent can omit model budgets");
   const models = createModels({
     credentials: subscription,
     authContext: { env: async () => undefined, fileExists: async () => false },
@@ -55,11 +60,12 @@ export function configure(
     agent: { model, thinkingLevel, instructions: "Use Weave tools. Never repeat an uncertain operation." },
     install(
       reserve: () => Promise<
-        false | { template?: TemplateDefinition; standing?: string; inference?: Inference; output?: number }
+        false | { template?: BoundTemplate["definition"]; standing?: string; inference?: Inference }
       >,
       available: (name: string) => boolean = () => true,
       scope?: AgentScope,
     ) {
+      if (personal && scope) throw Error("Application budget required");
       models.streamSimple = (m, context, options) => {
         // Generation iterates the stream. Pi compaction calls result() directly.
         // Both paths share a single reservation and transport, even after a crash.
@@ -87,25 +93,17 @@ export function configure(
             m = resolved;
             options = { ...options, reasoning: pick.effort };
           }
-          let standing = reservation.standing;
-          let output = Math.min(
-            Math.floor((policy?.tokens ?? tokens) / (policy?.requests ?? requests)),
-            Math.floor(tokens / requests),
-          );
-          if (reservation.output !== undefined) {
-            if (
-              !pick ||
-              scope ||
-              placement !== "local" ||
-              !outputPolicy?.allows(reservation.output) ||
-              (policy && (policy.tokens !== tokens || policy.requests !== requests))
-            )
-              throw Error("Unavailable output grant");
-            output = reservation.output;
-            if (standing) standing = outputPolicy.instructions(standing, output);
-          }
-          const instructions = [standing, policy?.instructions].filter(Boolean).join("\n\n");
-          const maxTokens = Math.min(output, options?.maxTokens ?? Infinity);
+          const instructions = [reservation.standing, policy?.instructions].filter(Boolean).join("\n\n");
+          // Personal replies have no Weave ceiling. Preserve Pi's own options
+          // (for example its summary size) without setting a response limit.
+          const maxTokens =
+            requests === null || tokens === null
+              ? undefined
+              : Math.min(
+                  Math.floor((policy?.tokens ?? tokens) / (policy?.requests ?? requests)),
+                  Math.floor(tokens / requests),
+                  options?.maxTokens ?? Infinity,
+                );
           if (options?.signal?.aborted) throw Error("Request aborted");
           if (scope && !scope.active()) throw Error("Application access revoked");
           // Keep parked tools in Pi's registry for recovery, but remove a
@@ -149,7 +147,7 @@ export function configure(
                 }
               : {}),
             ...(signals.length ? { signal: AbortSignal.any(signals) } : {}),
-            maxTokens,
+            ...(maxTokens === undefined ? {} : { maxTokens }),
             maxRetries: 0,
             async onPayload(body, model) {
               const payload = (await options?.onPayload?.(body, model)) ?? body;
@@ -181,7 +179,7 @@ export const outputLimit = "Model output limit reached.";
 // ChatGPT plan access rejects max_output_tokens. Limit the delivered stream
 // as well as checking reported token usage before Pi accepts any tool call.
 // The provider can count more tokens before cancellation reaches it.
-function subscriptionLimits(max: number) {
+function subscriptionLimits(max?: number) {
   const abort = new AbortController();
   const stop = (): never => {
     abort.abort();
@@ -208,6 +206,7 @@ function subscriptionLimits(max: number) {
       return response;
     }) as typeof fetch,
     observe(value: unknown) {
+      if (max === undefined) return;
       const e = value as {
         type?: string;
         delta?: unknown;

@@ -96,12 +96,8 @@ function status(s: ThreadSession, page: Page, width: number) {
           ? blue("● Working")
           : green("● Ready");
   const queue = queued?.length ? blue("   " + queued.length + " queued · Ctrl+T") : "";
-  const low =
-    s.remaining !== undefined && s.remaining <= 3
-      ? gold(s.remaining + (s.remaining === 1 ? " request left" : " requests left"))
-      : "";
   const alert = attention(s, page);
-  const rows = [line(width, state + queue, low)];
+  const rows = [line(width, state + queue)];
   const next = s.inference?.next;
   if (next && page === "Thread")
     rows.push(line(width, blue("Next turn") + "   " + oneLine(next.model) + " · " + next.effort));
@@ -480,11 +476,8 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
         ? ["Next turn · " + safe(s.inference.next.model) + " · " + s.inference.next.effort]
         : []),
       "",
-      blue("Budget"),
-      (info?.requests ?? "–") +
-        " requests per turn · " +
-        (s.inference?.output ?? info?.output ?? "–") +
-        " output tokens per response",
+      blue("Model requests"),
+      ...(s.usage?.turn && "spent" in s.usage.turn ? [s.usage.turn.spent + " this turn"] : []),
       (s.usage?.reserved ?? 0) + " requests reserved across the Thread",
       "",
       blue("Model usage"),
@@ -499,10 +492,6 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
     if (text.startsWith("//")) return void s.send((value) => value.slice(1));
     if (!text.startsWith("/")) return void s.send();
     const command = text.trim().slice(1);
-    if (command.startsWith("output ")) {
-      message.setText("");
-      return void s.chooseOutput(/^output\s+\d+$/.test(command) ? Number(command.slice(6)) : NaN);
-    }
     const setting = /^(model|effort)(?:\s+(\S+))?$/.exec(command);
     if (setting) {
       message.setText("");
@@ -521,7 +510,6 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
       case "queue":
         return show("Queue");
       case "usage":
-      case "output":
         detail.setText(usage());
         void s.refreshUsage();
         return show("Usage");

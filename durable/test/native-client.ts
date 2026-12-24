@@ -16,7 +16,7 @@ export async function open(
   services: Options["services"] = connectedFixtures,
   model = grant(),
   instructions?: string,
-  config?: Partial<Pick<Options, "initialTemplate" | "resolveTemplate" | "resources" | "report">> & { owner?: boolean },
+  config?: Partial<Pick<Options, "standing" | "initialTemplate" | "resolveTemplate" | "resources" | "report">> & { owner?: boolean },
 ) {
   const threadId = "wt-" + randomBytes(16).toString("base64url");
   const frame = (body: unknown) => ({ protocol: "weave.thread.v2", threadId, body });

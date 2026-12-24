@@ -43,7 +43,6 @@ export class Thread {
   private scope?: Runtime["scope"];
   private blocked: Runtime["grant"]["blocked"];
   private choices?: Runtime["grant"]["choices"];
-  private outputPolicy?: Runtime["grant"]["outputPolicy"];
   #revoke = () => {
     if (!this.#stopping) this.background(this.closeThread());
   };
@@ -74,7 +73,6 @@ export class Thread {
       )
         throw Error("Model selection unavailable for this grant");
       thread.choices = grant.choices;
-      thread.outputPolicy = grant.outputPolicy;
     }
     if (options.instructions) model.agent.instructions += "\n\n" + options.instructions;
     const tools = { ...(await services(sql, options.atomic, threadId)) };
@@ -154,16 +152,18 @@ export class Thread {
         models: model.install(
           async () => {
             const reservation = await thread.#edit((s) => {
+              const limits = s.template?.definition ?? s.settings;
               if (
                 !s.turn ||
                 (scope && !scope.active()) ||
                 s.closed ||
                 s.turn.cancel ||
-                s.turn.spent >= (s.template?.definition.requests ?? s.settings.requests)
+                (limits.requests !== null && s.turn.spent >= limits.requests)
               )
                 return false as const;
               if (scope) {
-                const limits = s.template?.definition ?? s.settings;
+                if (limits.tokens === null || limits.requests === null)
+                  throw Error("Application budget required");
                 // Reserve before the request, even when a crash loses the
                 // provider response. Never refund an uncertain attempt.
                 if (!scope.reserve(Math.floor(limits.tokens / limits.requests))) {
@@ -178,7 +178,6 @@ export class Thread {
                 turnId: s.turn.id,
                 first: s.turn.spent === 1,
                 inference: s.inference ? copy(s.inference.current) : undefined,
-                output: s.inference?.output,
                 standing: s.standing,
               };
             });
@@ -220,10 +219,8 @@ export class Thread {
       thread.#report = reporter(thread.root, options.report, !!scope || options.instructions !== undefined);
     await thread.#edit(async (s, { tx, root }) => {
       const first = !s.generation;
-      bind(s, threadId, model.binding);
+      bind(s, threadId, model.binding, grant.legacyBudget);
       if (s.inference && !thread.choices) throw Error("Missing model selection grant");
-      if (s.inference?.output !== undefined && !thread.outputPolicy?.allows(s.inference.output))
-        throw Error("Missing output grant");
       if (thread.choices && !s.inference) {
         const level = model.binding.thinkingLevel;
         if (level === "off" || level === "minimal") throw Error("Invalid initial effort");
@@ -326,28 +323,6 @@ export class Thread {
     );
   }
 
-  chooseOutput(generation: string, revision: number, output: number) {
-    return this.#serial(() =>
-      this.#edit((s, { inbox }) => {
-        const prefs = s.inference;
-        if (
-          !prefs ||
-          !this.outputPolicy?.allows(output) ||
-          s.closed ||
-          this.#stopping ||
-          s.generation !== generation ||
-          prefs.revision !== revision ||
-          s.turn ||
-          inbox.items.length
-        )
-          throw Error("Unavailable output selection");
-        prefs.output = output;
-        prefs.revision++;
-        return copy(prefs);
-      }),
-    );
-  }
-
   usage() {
     return this.#serial(async () => ({
       ...(await this.#edit((s) => ({
@@ -356,7 +331,9 @@ export class Thread {
         turn: s.turn
           ? {
               id: s.turn.id,
-              remaining: (s.template?.definition.requests ?? s.settings.requests) - s.turn.spent,
+              ...(s.settings.requests === null
+                ? { spent: s.turn.spent }
+                : { remaining: (s.template?.definition.requests ?? s.settings.requests) - s.turn.spent }),
             }
           : null,
       }))),
