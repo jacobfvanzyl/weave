@@ -481,7 +481,10 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
         : []),
       "",
       blue("Budget"),
-      (info?.requests ?? "–") + " requests per turn · " + (info?.output ?? "–") + " output tokens",
+      (info?.requests ?? "–") +
+        " requests per turn · " +
+        (s.inference?.output ?? info?.output ?? "–") +
+        " output tokens per response",
       (s.usage?.reserved ?? 0) + " requests reserved across the Thread",
       "",
       blue("Model usage"),
@@ -496,6 +499,10 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
     if (text.startsWith("//")) return void s.send((value) => value.slice(1));
     if (!text.startsWith("/")) return void s.send();
     const command = text.trim().slice(1);
+    if (command.startsWith("output ")) {
+      message.setText("");
+      return void s.chooseOutput(/^output\s+\d+$/.test(command) ? Number(command.slice(6)) : NaN);
+    }
     const setting = /^(model|effort)(?:\s+(\S+))?$/.exec(command);
     if (setting) {
       message.setText("");
@@ -514,6 +521,7 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
       case "queue":
         return show("Queue");
       case "usage":
+      case "output":
         detail.setText(usage());
         void s.refreshUsage();
         return show("Usage");

@@ -6,7 +6,7 @@ import { createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai/
 // Install one pre-authorized provider. No ambient key lookup or fallback.
 // Only the non-secret configuration is bound to the private checkpoint.
 export function configure(
-  { provider, apiKey, settings, subscription, brokered, choices }: Grant,
+  { provider, apiKey, settings, subscription, brokered, choices, outputPolicy }: Grant,
   placement: Placement,
 ) {
   const { thinkingLevel, requests, tokens, billing, data } = settings;
@@ -55,7 +55,7 @@ export function configure(
     agent: { model, thinkingLevel, instructions: "Use Weave tools. Never repeat an uncertain operation." },
     install(
       reserve: () => Promise<
-        false | { template?: TemplateDefinition; standing?: string; inference?: Inference }
+        false | { template?: TemplateDefinition; standing?: string; inference?: Inference; output?: number }
       >,
       available: (name: string) => boolean = () => true,
       scope?: AgentScope,
@@ -87,12 +87,25 @@ export function configure(
             m = resolved;
             options = { ...options, reasoning: pick.effort };
           }
-          const instructions = [reservation.standing, policy?.instructions].filter(Boolean).join("\n\n");
-          const maxTokens = Math.min(
+          let standing = reservation.standing;
+          let output = Math.min(
             Math.floor((policy?.tokens ?? tokens) / (policy?.requests ?? requests)),
             Math.floor(tokens / requests),
-            options?.maxTokens ?? Infinity,
           );
+          if (reservation.output !== undefined) {
+            if (
+              !pick ||
+              scope ||
+              placement !== "local" ||
+              !outputPolicy?.allows(reservation.output) ||
+              (policy && (policy.tokens !== tokens || policy.requests !== requests))
+            )
+              throw Error("Unavailable output grant");
+            output = reservation.output;
+            if (standing) standing = outputPolicy.instructions(standing, output);
+          }
+          const instructions = [standing, policy?.instructions].filter(Boolean).join("\n\n");
+          const maxTokens = Math.min(output, options?.maxTokens ?? Infinity);
           if (options?.signal?.aborted) throw Error("Request aborted");
           if (scope && !scope.active()) throw Error("Application access revoked");
           // Keep parked tools in Pi's registry for recovery, but remove a

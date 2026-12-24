@@ -2,7 +2,7 @@
 // The Thread sees an access-only Pi AI provider, never the renewal record.
 // No lookup of API keys, vendor logins, Dispatcher or Worker credentials.
 import { randomUUID } from "node:crypto";
-import { effort as levels, limits, type Limits } from "./settings.ts";
+import { budget, effort as levels, limits, outputTokens, type Limits } from "./settings.ts";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import type { ModelOption } from "../native/types.ts";
 import { privateDatabase } from "../platform/subscription.ts";
@@ -172,6 +172,13 @@ export function account(path: string) {
       );
       Object.assign(grant.settings, { thinkingLevel: effort, requests, tokens: requests * output });
       grant.choices = () => choices(grant.provider);
+      grant.outputPolicy = {
+        allows: (tokens) => outputTokens.safeParse(tokens).success,
+        // Keep the pinned project guides unchanged. Replace only Weave's
+        // own budget sentence in the request, including on older Threads.
+        instructions: (standing, tokens) =>
+          standing.replace(budget(requests, output), budget(requests, tokens)),
+      };
       return grant;
     },
     async close() {

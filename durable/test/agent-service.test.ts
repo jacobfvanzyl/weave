@@ -83,6 +83,7 @@ test(
         ],
       });
       g.settings.thinkingLevel = "high";
+      g.outputPolicy = { allows: (n) => n <= 32768, instructions: (text) => text };
       g.choices = async () => [
         { model: "faux-1", efforts: ["high"] },
         { model: "faux-2", efforts: ["medium", "high"] },
@@ -99,6 +100,8 @@ test(
     );
     assert.deepEqual((await c.chooseModel(picker.generation, picker.revision, choice)).current, choice);
     await assert.rejects(other.chooseModel(picker.generation, picker.revision, picker.current));
+    await assert.rejects(other.chooseOutput(picker.generation, picker.revision, 16384));
+    await c.chooseOutput(picker.generation, picker.revision + 1, 16384);
     const second = await other.create(repo, { effort: "high", review: true });
     assert.equal((await c.list()).find((t) => t.id === second)?.model, "faux-1");
     c.close();
@@ -109,6 +112,7 @@ test(
     const listing = (await resumed.list()).find((t) => t.id === id)!;
     assert.equal(listing.model, "faux-2");
     assert.equal(listing.effort, "medium");
+    assert.equal(listing.output, 16384);
     assert.equal(listing.yolo, false);
     assert.deepEqual((await resumed.modelOptions()).current, choice);
     await resumed.submit("test", "first");
@@ -123,12 +127,15 @@ test(
     });
     let out = "";
     cli.stdout.on("data", (chunk) => (out += chunk));
-    cli.stdin.end("/model\n/effort high\n/model faux-1\n");
+    cli.stdin.end("/model\n/effort high\n/model faux-1\n/output\n/output 32768\n");
     const [code] = await once(cli, "close");
     assert.equal(code, 0);
     assert.match(out, /Current · faux-2 · medium/);
     assert.match(out, /Current · faux-2 · high/);
     assert.match(out, /Current · faux-1 · high/);
+    assert.match(out, /Output limit · 16384/);
+    assert.match(out, /Output limit · 32768/);
+    assert.equal((await resumed.usage()).inference?.output, 32768);
     assert.equal((await resumed.usage()).reserved, 1);
   },
 );

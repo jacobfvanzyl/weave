@@ -57,6 +57,12 @@ function fixture(t: TestContext) {
       action.attempts++;
       const disconnected = Promise.withResolvers<void>();
       const port: Port = {
+        async chooseOutput(gen, revision, output) {
+          assert.equal(gen, generation);
+          assert.equal(revision, preferences.revision);
+          preferences = { ...preferences, revision: revision + 1, output };
+          return preferences;
+        },
         async modelOptions() {
           return {
             generation,
@@ -551,6 +557,23 @@ test("a direct effort change is local to the Thread and invalid choices stay in 
   assert.match(await text(), /Unavailable model/);
   send("\x1b");
   assert.equal(s.current.effort, "max");
+  assert.equal(commands.length, 0);
+});
+
+test("/output changes only an idle Thread and never submits a prompt", async (t) => {
+  const { s, commands, send, type, batch, text } = await terminal(t);
+  const run = async (cmd: string) => {
+    type(cmd);
+    send("\r");
+    return text();
+  };
+  assert.match(await run("/output 32769"), /256–32768/);
+  assert.match(await run("/output 32768"), /32768 tokens per response/);
+  assert.match(await run("/usage"), /32768 output tokens/);
+  send("\x1b");
+  batch([input], { active: "one" });
+  assert.match(await run("/output 4096"), /Thread is idle/);
+  assert.equal(s.inference?.output, 32768);
   assert.equal(commands.length, 0);
 });
 

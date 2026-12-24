@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { account, limits } from "../agent/account.ts";
+import { budget } from "../agent/settings.ts";
 import { configure } from "../native/model.ts";
 import { grant, fixtures } from "../native/fixture.ts";
 import { open } from "./native-client.ts";
@@ -103,6 +104,7 @@ test("model and effort change together at the next turn, across a parked questio
       : "done";
   await c.submit("a", "ask");
   const { requestId } = await c.wait("question");
+  await assert.rejects(c.thread.chooseOutput(generation, 0, 32768));
   await c.submit("b", "queued");
   const prefs = await c.thread.chooseModel(generation, 0, choice);
   assert.deepEqual(prefs.next, choice);
@@ -144,6 +146,29 @@ test("a streamed output cut-off reports the limit and never retries after restar
   assert.equal(usage.requests.length, 1);
   usage.reply = () => "Short response";
   await c.submit("short", "short response");
+  assert.equal((await c.wait("turnEnded", 2)).outcome.kind, "completed");
+  assert.equal(usage.requests.length, 2);
+});
+
+test("an idle owner can raise an older Thread's output budget without replaying its work", async (t) => {
+  const { a, login, usage } = setup(t);
+  await login();
+  await a.check();
+  assert.equal(limits.parse({}).output, 32768);
+  const grant = a.grant(limits.parse({ output: 4096 }));
+  const c = await open(t, fixtures, grant);
+  const { generation } = await c.thread.modelOptions();
+  usage.reply = () => "▓".repeat(6000);
+  await c.submit("first", "large");
+  assert.equal((await c.wait("turnEnded")).outcome.kind, "failed");
+  await assert.rejects(c.thread.chooseOutput(generation, 0, 32769));
+  await assert.rejects(c.thread.chooseOutput("wrong", 0, 32768));
+  await c.thread.chooseOutput(generation, 0, 32768);
+  await assert.rejects(c.thread.chooseOutput(generation, 0, 4096));
+  await c.restart();
+  assert.equal((await c.thread.usage()).inference?.output, 32768);
+  assert.equal(grant.outputPolicy!.instructions(budget(24, 4096), 32768), budget(24, 32768));
+  await c.submit("second", "large again");
   assert.equal((await c.wait("turnEnded", 2)).outcome.kind, "completed");
   assert.equal(usage.requests.length, 2);
 });

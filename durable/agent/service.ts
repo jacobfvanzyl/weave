@@ -10,6 +10,7 @@ import { local } from "../native/local.ts";
 import { platformStore } from "../platform/store.ts";
 import { privateDatabase } from "../platform/subscription.ts";
 import { effort, limits, type account } from "./account.ts";
+import { outputTokens } from "./settings.ts";
 import { capturedOutput, instructions, project, select, tools, workspace } from "./workspace.ts";
 import { endpoint, read, write, type Request } from "./wire.ts";
 
@@ -26,6 +27,7 @@ const creation = z.strictObject({
 const threadId = z.string().regex(/^wt-d_[A-Za-z0-9_-]{20}$/);
 type Instance = {
   selected?: Inference;
+  tokens?: number;
   viewers: Set<View>;
   active: ReturnType<typeof local>;
   output(key: string): string | undefined;
@@ -98,6 +100,7 @@ function supervisor(path: string, access: Access) {
       try {
         const { inference } = await opened.thread.usage();
         instance.selected = inference?.next ?? inference?.current;
+        instance.tokens = inference?.output;
         return opened;
       } catch (error) {
         await opened.dispose();
@@ -141,6 +144,7 @@ function supervisor(path: string, access: Access) {
           readOnly: project.readOnly,
           yolo: !project.readOnly && project.yolo === true,
           ...limits,
+          output: instances.get(id)?.tokens ?? limits.output,
           ...instances.get(id)?.selected,
           updated: Number(row?.updated),
           title: summary?.title ?? null,
@@ -184,12 +188,22 @@ function supervisor(path: string, access: Access) {
         case "review":
         case "modelOptions":
         case "chooseModel":
+        case "chooseOutput":
         case "receipt":
         case "inspect":
         case "usage": {
           if (!current || !view.attached) throw Error();
           const { thread } = await current.active;
           if (request.kind === "modelOptions") return thread.modelOptions();
+          if (request.kind === "chooseOutput") {
+            const prefs = await thread.chooseOutput(
+              z.uuid().parse(request.generation),
+              z.int().nonnegative().parse(request.revision),
+              outputTokens.parse(request.output),
+            );
+            current.tokens = prefs.output;
+            return prefs;
+          }
           if (request.kind === "chooseModel") {
             const prefs = await thread.chooseModel(
               z.uuid().parse(request.generation),

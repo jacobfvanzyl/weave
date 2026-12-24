@@ -59,6 +59,7 @@ export const commands = [
   ["help", "Keyboard shortcuts"],
   ["model", "Choose a model for this Thread"],
   ["effort", "Change reasoning effort"],
+  ["output", "Show the output limit or set it with /output N while idle"],
   ["activity", "Updates, commands and saved edits"],
   ["queue", "Inspect and withdraw follow-ups"],
   ["usage", "Request budget and token usage"],

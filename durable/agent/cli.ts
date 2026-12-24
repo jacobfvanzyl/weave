@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { Transcript, type Batch } from "../ag-ui/transcript.ts";
 import { account, limits } from "./account.ts";
+import { outputTokens } from "./settings.ts";
 import { connect, type Client } from "./client.ts";
 
 process.umask(0o077);
@@ -12,6 +13,7 @@ const home = resolve(process.env.WEAVE_AGENT_HOME || join(homedir(), ".local/sta
 const controls = `Enter text to submit or queue a follow-up. Use /steer TEXT during a turn.
 /approve ID   /deny ID   /answer ID TEXT   /stop [TURN]   /usage   /detach
 /model [MODEL_ID]   /effort [LEVEL]   Changes apply from the next turn.
+/output [N]   Show the response limit or change it while idle.
 Ctrl-D detaches. Ctrl-C stops the current turn or detaches when idle.`;
 const help = `Usage  weave agent [new [PATH] | attach ID | list | status | login | check | logout | serve]
 
@@ -24,7 +26,7 @@ and tool results via Weave's dedicated ChatGPT sign-in.
   --repo PATH      Initial project folder (defaults to the current directory)
   --effort LEVEL   low, medium (default), high, xhigh or max on gpt-6.3-astra
   --requests N     Per-turn request limit, 1–128 (default 24)
-  --output N       Per-response output limit, 256–32768 tokens (default 4096)
+  --output N       Per-response output limit, 256–32768 tokens (default 32768)
   --review         Require approval for each edit, patch and shell command
   --read-only      Omit edits and shell for the lifetime of the Thread
   --prompt TEXT    Submit initial text on creation or attach
@@ -178,6 +180,24 @@ async function interactive(client: Client, view: Transcript) {
     if (cmd === "/help") return log(controls);
     if (cmd === "/detach") return input.close();
     if (cmd === "/usage") return log(JSON.stringify(await client.usage()));
+    if (cmd === "/output" && !rest.length) {
+      if (!id) {
+        const row = (await client.list()).find((item) => item.id === view.threadId);
+        if (row) return log("Output limit · " + row.output + " tokens per response");
+        return warn("Output limit unavailable.");
+      }
+      const tokens = Number(id);
+      if (!/^\d+$/.test(id) || !outputTokens.safeParse(tokens).success) return warn("Use /output 256–32768.");
+      if (active || view.state.queued.length) return warn("Change the output limit when the Thread is idle.");
+      try {
+        const { inference } = await client.usage();
+        if (!inference) return warn("Output setting unavailable.");
+        const saved = await client.chooseOutput(view.state.head.generation, inference.revision, tokens);
+        return log("Output limit · " + saved.output + " tokens per response");
+      } catch {
+        return warn("Change unconfirmed. Check /output before trying again.");
+      }
+    }
     if ((cmd === "/model" || cmd === "/effort") && !rest.length) {
       try {
         const { current, next, models, generation, revision } = await client.modelOptions();

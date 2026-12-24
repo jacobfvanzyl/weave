@@ -10,6 +10,7 @@ import { fingerprint } from "../../compute/canonical.ts";
 import type { Operation, Receipt, Service, Services, Sql } from "../native/types.ts";
 import { fileRead } from "../native/file-policy.ts";
 import type { Limits } from "./account.ts";
+import { budget } from "./settings.ts";
 
 export const project = z.strictObject({
   root: z.string().refine(isAbsolute),
@@ -165,11 +166,7 @@ export async function instructions(p: Project, limits: Limits) {
           ? "Edits and weave_shell run without confirmation. Ask about ambiguous intent before destructive changes. "
           : "Edits and each weave_shell call require a decision. ") +
         "Use the shell for Git, tests and builds. It starts fresh at the root, with no network or owner credentials. Commands have 180 seconds. Check exit status. Never work around a denial.",
-    "Use at most " +
-      limits.requests +
-      " provider requests per turn, including summaries, with " +
-      limits.output +
-      " output tokens per request. Reserve room to report results.",
+    budget(limits.requests, limits.output),
     ...context.guides.map(
       (g) =>
         "Project instructions from " +

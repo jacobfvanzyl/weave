@@ -41,6 +41,7 @@ splits and other views of the checkout.
 | Ctrl+T | View the queue. Ctrl+X withdraws a selected follow-up only while it is still queued. |
 | /model or Alt+M | Choose a model for this Thread. Alt+M preserves the draft. |
 | /effort or Alt+E | Choose reasoning effort. Alt+E preserves the draft. |
+| /output | Check the response limit. Use `/output 16384` to set it while idle. |
 | Ctrl+F | Search. Enter advances to the next match and Esc closes search. |
 | Page Up and Page Down | Scroll. Ctrl+End follows new messages again. |
 | Ctrl+C | Stop the active turn. A command that already started can leave partial effects. |
@@ -126,8 +127,11 @@ Responses models and their supported efforts (`low`, `medium`, `high`,
 model can still be refused by the provider. Weave never falls back to a
 different model, API key or vendor CLI login.
 
-The default turn has 24 requests and 4,096 output tokens per response.
-Use 1–128 requests and 256–32,768 output tokens. Pi's blocking context
+New Threads default to 24 requests per turn and 32,768 output tokens per
+response. Existing Threads retain their settings. Use 1–128 requests and
+256–32,768 output tokens. The owner can set `/output N` in either client
+when the Thread has no active or queued work. The setting survives a restart
+and leaves the request limit and permissions intact. Pi's blocking context
 compaction uses the same request budget. The plan endpoint does not accept
 a server-side output cap. Weave bounds streamed bytes, checks final reported
 usage before accepting a tool call and disables request retries. The provider
@@ -135,7 +139,7 @@ can count tokens already generated before interruption. Any Pi catalog cost
 estimates are not a billing statement.
 
 The stream guard allows four UTF-8 bytes per configured output token
-(16,384 bytes by default). A response can hit this limit before the provider
+(131,072 bytes by default). A response can hit this limit before the provider
 reports token usage. If a turn fails with saved assistant text, the viewer
 marks it **Incomplete**. Check Activity for work that already ran. To continue
 a long reply, ask for the next section in a shorter message.

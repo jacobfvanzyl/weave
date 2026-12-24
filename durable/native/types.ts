@@ -43,10 +43,15 @@ export type Settings = {
 };
 export type Inference = { model: string; effort: Exclude<Settings["thinkingLevel"], "off" | "minimal"> };
 export type ModelOption = { model: string; efforts: Inference["effort"][] };
-export type InferenceState = { revision: number; current: Inference; next?: Inference };
+export type InferenceState = { revision: number; current: Inference; next?: Inference; output?: number };
 export type Grant = {
   /** Optional choices within this provider and billing route, supplied by the local owner. */
   choices?: () => Promise<ModelOption[]>;
+  /** Optional owner control for a local coding Thread, separate from the creation fingerprint. */
+  outputPolicy?: {
+    allows(tokens: number): boolean;
+    instructions(standing: string, tokens: number): string;
+  };
   settings: Settings;
   apiKey?: string;
   subscription?: import("@earendil-works/pi-ai").CredentialStore;

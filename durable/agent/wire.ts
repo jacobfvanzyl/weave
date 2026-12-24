@@ -21,6 +21,7 @@ export type Request =
   | { kind: "inspect"; cursor: Cursor }
   | { kind: "modelOptions" }
   | { kind: "chooseModel"; generation: string; revision: number; choice: Inference }
+  | { kind: "chooseOutput"; generation: string; revision: number; output: number }
   | { kind: "receipt"; generation: string; key: string; hash: string }
   | { kind: "usage" };
 

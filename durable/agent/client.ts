@@ -122,6 +122,13 @@ export async function connect(path: string, expectedOwner?: string, signal?: Abo
     modelOptions: () => call<Awaited<ReturnType<Thread["modelOptions"]>>>({ kind: "modelOptions" }),
     chooseModel: (generation: string, revision: number, choice: Inference) =>
       call<Awaited<ReturnType<Thread["chooseModel"]>>>({ kind: "chooseModel", generation, revision, choice }),
+    chooseOutput: (generation: string, revision: number, output: number) =>
+      call<Awaited<ReturnType<Thread["chooseOutput"]>>>({
+        kind: "chooseOutput",
+        generation,
+        revision,
+        output,
+      }),
     create: (
       path: string,
       { review, ...config }: Partial<Limits> & { review?: boolean } = {},
