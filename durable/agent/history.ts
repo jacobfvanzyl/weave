@@ -57,8 +57,11 @@ export class History {
     this.#head = state.head;
     for (const change of changes) {
       const { item, turnId, cursor } = change;
-      const message = (role: Message["role"], text: string) =>
+      const message = (role: Message["role"], text: string) => {
+        // Never show an earlier update as a reply to a newer question or steer.
+        this.#latest.delete(turnId);
         this.messages.push({ role, text, turnId, cursor });
+      };
       // Assistant text has no final/progress tag. Only a completed boundary
       // immediately following it makes it a reply, including during replay.
       const previous = this.#candidate;

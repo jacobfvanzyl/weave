@@ -100,9 +100,8 @@ function status(s: ThreadSession, page: Page, width: number) {
     s.remaining !== undefined && s.remaining <= 3
       ? gold(s.remaining + (s.remaining === 1 ? " request left" : " requests left"))
       : "";
-  const latest = !s.connected || s.request || page !== "Thread" ? "" : oneLine(s.history.progress);
   const alert = attention(s, page);
-  const rows = [line(width, state + queue + (latest ? "   " + latest : ""), low)];
+  const rows = [line(width, state + queue, low)];
   const next = s.inference?.next;
   if (next && page === "Thread")
     rows.push(line(width, blue("Next turn") + "   " + oneLine(next.model) + " · " + next.effort));
@@ -433,6 +432,7 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
   function refresh() {
     if (s.detached) return;
     chat.messages = s.history.messages;
+    chat.progress = s.history.progress;
     chat.placeholder = s.connected ? "What would you like to work on?" : "Opening Thread…";
     message.label = s.stale
       ? "Turn changed"

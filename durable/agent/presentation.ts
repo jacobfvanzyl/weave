@@ -116,25 +116,40 @@ const names = {
 export class Conversation implements Component {
   #cache = new WeakMap<Message, Component>();
   #lines: string[] = [];
+  #committedRows = 0;
+  #live = new Markdown("", 1, 0, markdown);
+  #shown = "";
   #rendered?: Message[];
   #width = 0;
   #count = 0;
   messages: Message[] = [];
+  progress = "";
   placeholder = "";
   invalidate() {
     this.#cache = new WeakMap();
+    this.#live.invalidate();
     this.#rendered = undefined;
   }
   render(width: number) {
-    if (!this.messages.length) return paragraph(width, faint(this.placeholder));
+    if (!this.messages.length && !this.progress) return paragraph(width, faint(this.placeholder));
     if (this.#rendered !== this.messages || this.#width !== width) {
       this.#rendered = this.messages;
       this.#width = width;
       this.#count = 0;
+      this.#committedRows = 0;
       this.#lines = [];
+    } else if (this.#count === this.messages.length && this.#shown === this.progress) {
+      return this.#lines;
     }
-    if (this.#count === this.messages.length) return this.#lines;
-    const lines = this.#lines.slice();
+    // A partial is a replacement snapshot. Keep the committed prefix and
+    // replace only the live rows, including when the final message arrives.
+    const lines = this.#lines.slice(0, this.#committedRows);
+    const append = (role: Message["role"], body: Component) => {
+      const label = role === "notice" || role === "question" ? gold : role === "agent" ? heading : bold;
+      const mark = role === "you" || role === "steer" ? "\x1b]133;A\x07" : "";
+      lines.push("", mark + line(width, label(names[role])));
+      for (const row of body.render(Math.max(3, width))) lines.push(row);
+    };
     for (const message of this.messages.slice(this.#count)) {
       const { role } = message;
       let body = this.#cache.get(message);
@@ -143,12 +158,15 @@ export class Conversation implements Component {
         body = role === "agent" ? new Markdown(text, 1, 0, markdown) : new Text(text, 1, 0);
         this.#cache.set(message, body);
       }
-      const label = role === "notice" || role === "question" ? gold : role === "agent" ? heading : bold;
-      const mark = role === "you" || role === "steer" ? "\x1b]133;A\x07" : "";
-      lines.push("", mark + line(width, label(names[role])));
-      for (const row of body.render(Math.max(3, width))) lines.push(row);
+      append(role, body);
     }
     this.#count = this.messages.length;
+    this.#committedRows = lines.length;
+    if (this.#shown !== this.progress) {
+      this.#shown = this.progress;
+      this.#live.setText(safe(this.progress));
+    }
+    if (this.progress) append("agent", this.#live);
     return (this.#lines = lines);
   }
 }

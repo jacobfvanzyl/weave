@@ -358,6 +358,69 @@ async function terminal(t: TestContext) {
   return { ...f, s, send, type, text, writes, app, size };
 }
 
+test("live Markdown grows in the chat and becomes one identical reply at completion", async (t) => {
+  const { batch, text, type, s, size } = await terminal(t);
+  size(84, 24);
+  batch([input], { active: "one", partial: "# Rendering lab" });
+  const start = await text();
+  assert.match(start, /task\s+Weave\s+Rendering lab\s+● Working/);
+  type("keep typing");
+  const partial = "# Rendering lab\n\n**Online**\n\n```text\nCPU   ▓▓░";
+  batch([], { partial });
+  const growing = await text();
+  assert.match(growing, /Weave\s+Rendering lab\s+Online[\s\S]*CPU   ▓▓░/);
+  assert.doesNotMatch(growing, /\*\*|# Rendering|Working.*Rendering/);
+  assert.match(growing, /keep typing/);
+  const reply = partial + "\nRAM   ▓░░\n```\n\nDone";
+  batch([], { partial: reply });
+  const chat = (frame: string) => frame.split("●")[0];
+  const live = chat(await text());
+  assert.match(live, /RAM   ▓░░[\s\S]*Done/);
+  batch([{ kind: "assistant", text: reply }], { partial: "" });
+  assert.equal(chat(await text()), live);
+  batch([end], { active: null });
+  const complete = await text();
+  assert.equal(chat(complete), live);
+  assert.equal(complete.match(/Rendering lab/g)?.length, 1);
+  assert.equal(s.draft.message?.text, "keep typing");
+  assert.deepEqual(s.history.activity, []);
+});
+
+test("the live reply follows output until scrolled back and drops interrupted text", async (t) => {
+  const { batch, text, send, app, size } = await terminal(t);
+  const partial = Array.from({ length: 35 }, (_, i) => "Line " + i).join("\n\n");
+  batch([input], { active: "one", partial });
+  assert.match(await text(), /Line 34/);
+  send("\x1b[5~");
+  const paused = await text();
+  assert.equal(app.ui.isFollowingOutput, false);
+  batch([], { partial: partial + "\n\nNew tail" });
+  assert.equal(await text(), paused);
+  send("\x1b[1;5F");
+  assert.match(await text(), /New tail/);
+  size(40, 14);
+  assert.match(await text(), /New tail/);
+  batch([{ kind: "turnEnded", turnId: "one", outcome: { kind: "cancelled" } }], {
+    active: null,
+    partial: "",
+  });
+  const frame = await text();
+  assert.match(frame, /Stopped/);
+  assert.doesNotMatch(frame, /Line 34|New tail/);
+});
+
+test("an update moves to Activity without appearing under a new question", async (t) => {
+  const { batch, text, send } = await terminal(t);
+  batch([input, { kind: "assistant", text: "Checking **options**" }, proposal], { active: "one" });
+  assert.match(await text(), /Weave\s+Checking options\s+● Working/);
+  batch([{ kind: "question", requestId: "q", turnId: "one", question: "Which one?" }], { pending: "q" });
+  const question = await text();
+  assert.match(question, /Which one\?/);
+  assert.doesNotMatch(question, /Checking/);
+  send("\x0f");
+  assert.match(await text(), /Checking \*\*options\*\*/);
+});
+
 test("Pi viewport pins a multiline draft, switches between Activity and history and scrolls on resize", async (t) => {
   const { s, batch, send, type, text, size, app } = await terminal(t);
   batch([input, { kind: "assistant", text: "Checking the checkout" }, proposal], { active: "one" });
@@ -519,7 +582,10 @@ test("Activity shows the saved diff, escapes terminal controls and never replays
     describe({ kind: "edit", path: "src/file", before: "old\n", after: "new\n" }),
   );
   assert.match(diff, /-old\n\+new/);
-  batch([input, { kind: "assistant", text: payload + " [link](https://invalid.test)" }, end]);
+  const reply = payload + " [link](https://invalid.test)";
+  batch([input], { active: "one", partial: reply });
+  assert.match(await text(), /evil/);
+  batch([{ kind: "assistant", text: reply }, end], { active: null, partial: "" });
   assert.match(await text(), /evil/);
   // Pi resets any open hyperlink at the end of each line.
   assert.doesNotMatch(writes.join(""), /\x1b\]52;c;evil|\x1b\]8;;https/);

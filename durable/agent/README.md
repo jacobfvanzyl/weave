@@ -23,9 +23,11 @@ weave agent attach THREAD_ID --tui
 ## Focused Thread
 
 The full-screen view works in an ordinary terminal or a Rex terminal Block.
-It keeps your draft in place as the history scrolls. During work, only the
-latest update appears above the editor. Completed replies, questions and
-answers stay in the conversation. Open Activity for earlier updates, tools,
+Replies stream into the conversation with Markdown formatting while the
+editor stays pinned. Scroll up to pause following, then use Ctrl+End to
+catch up. During work, the latest update gives way to the next one or the
+final reply. Completed replies, questions and answers stay in the
+conversation. Open Activity for earlier updates, tools,
 decisions and saved results. Rex owns Project navigation, Sessions, tabs,
 splits and other views of the checkout.
 
