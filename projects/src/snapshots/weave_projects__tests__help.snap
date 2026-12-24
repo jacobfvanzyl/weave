@@ -1,0 +1,131 @@
+---
+source: src/main.rs
+expression: help
+---
+Manage local Weave Projects and PandoFS snapshots offline
+
+Usage: weave-projects [OPTIONS] <COMMAND>
+
+Commands:
+  init        Register an existing directory and snapshot its eligible files
+  list        List locally registered Projects
+  inspect     Show this Project, its local Placement and all Working Trees [alias: discover]
+  git-init    Initialize or adopt Git in a Standard Project without making a commit
+  select      Select a Working Tree by ID, saving both trees when changing selection
+  branch      Open and snapshot a local branch in its own Working Tree
+  checkpoint  Save changed files in the containing tree as a new local version
+  history     List saved versions of the containing tree, oldest first
+  read        Write a saved file to stdout. Versions start at one, paths at the tree root
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --home <HOME>            Dedicated private state directory (defaults to ~/.weave-projects) [env: WEAVE_PROJECTS_HOME]
+  -C, --directory <DIRECTORY>  Look up the Project from this directory [default: .]
+      --json                   Print local metadata as JSON (read always writes raw file bytes)
+  -h, --help                   Print help
+  -V, --version                Print version
+
+Register an existing directory and snapshot its eligible files
+
+Usage: weave-projects init [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  Defaults to the lookup directory
+
+Options:
+      --home <HOME>            Dedicated private state directory (defaults to ~/.weave-projects) [env: WEAVE_PROJECTS_HOME]
+      --name <NAME>            Defaults to the directory name
+  -C, --directory <DIRECTORY>  Look up the Project from this directory [default: .]
+      --json                   Print local metadata as JSON (read always writes raw file bytes)
+  -h, --help                   Print help
+
+List locally registered Projects
+
+Usage: weave-projects list [OPTIONS]
+
+Options:
+      --home <HOME>            Dedicated private state directory (defaults to ~/.weave-projects) [env: WEAVE_PROJECTS_HOME]
+  -C, --directory <DIRECTORY>  Look up the Project from this directory [default: .]
+      --json                   Print local metadata as JSON (read always writes raw file bytes)
+  -h, --help                   Print help
+
+Show this Project, its local Placement and all Working Trees
+
+Usage: weave-projects inspect [OPTIONS]
+
+Options:
+      --home <HOME>            Dedicated private state directory (defaults to ~/.weave-projects) [env: WEAVE_PROJECTS_HOME]
+  -C, --directory <DIRECTORY>  Look up the Project from this directory [default: .]
+      --json                   Print local metadata as JSON (read always writes raw file bytes)
+  -h, --help                   Print help
+
+Initialize or adopt Git in a Standard Project without making a commit
+
+Usage: weave-projects git-init [OPTIONS]
+
+Options:
+      --home <HOME>            Dedicated private state directory (defaults to ~/.weave-projects) [env: WEAVE_PROJECTS_HOME]
+  -C, --directory <DIRECTORY>  Look up the Project from this directory [default: .]
+      --json                   Print local metadata as JSON (read always writes raw file bytes)
+  -h, --help                   Print help
+
+Select a Working Tree by ID, saving both trees when changing selection
+
+Usage: weave-projects select [OPTIONS] <TREE>
+
+Arguments:
+  <TREE>  Working Tree ID from inspect or list
+
+Options:
+      --home <HOME>            Dedicated private state directory (defaults to ~/.weave-projects) [env: WEAVE_PROJECTS_HOME]
+  -C, --directory <DIRECTORY>  Look up the Project from this directory [default: .]
+      --json                   Print local metadata as JSON (read always writes raw file bytes)
+  -h, --help                   Print help
+
+Open and snapshot a local branch in its own Working Tree
+
+Usage: weave-projects branch [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Local Git branch name
+
+Options:
+      --create                 Start a missing branch from the selected tree's HEAD
+      --home <HOME>            Dedicated private state directory (defaults to ~/.weave-projects) [env: WEAVE_PROJECTS_HOME]
+  -C, --directory <DIRECTORY>  Look up the Project from this directory [default: .]
+      --json                   Print local metadata as JSON (read always writes raw file bytes)
+  -h, --help                   Print help
+
+Save changed files in the containing tree as a new local version
+
+Usage: weave-projects checkpoint [OPTIONS]
+
+Options:
+      --home <HOME>            Dedicated private state directory (defaults to ~/.weave-projects) [env: WEAVE_PROJECTS_HOME]
+  -C, --directory <DIRECTORY>  Look up the Project from this directory [default: .]
+      --json                   Print local metadata as JSON (read always writes raw file bytes)
+  -h, --help                   Print help
+
+List saved versions of the containing tree, oldest first
+
+Usage: weave-projects history [OPTIONS]
+
+Options:
+      --home <HOME>            Dedicated private state directory (defaults to ~/.weave-projects) [env: WEAVE_PROJECTS_HOME]
+  -C, --directory <DIRECTORY>  Look up the Project from this directory [default: .]
+      --json                   Print local metadata as JSON (read always writes raw file bytes)
+  -h, --help                   Print help
+
+Write a saved file to stdout. Versions start at one, paths at the tree root
+
+Usage: weave-projects read [OPTIONS] <VERSION> <FILE>
+
+Arguments:
+  <VERSION>  Version number from history
+  <FILE>     Relative path of a regular file
+
+Options:
+      --home <HOME>            Dedicated private state directory (defaults to ~/.weave-projects) [env: WEAVE_PROJECTS_HOME]
+  -C, --directory <DIRECTORY>  Look up the Project from this directory [default: .]
+      --json                   Print local metadata as JSON (read always writes raw file bytes)
+  -h, --help                   Print help

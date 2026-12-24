@@ -4,6 +4,7 @@ Paths are relative to the repository root.
 
 | Path | Ownership |
 | --- | --- |
+| `projects/` | [Local Weave Projects](../../projects/README.md), the standalone Rust library and CLI for Project identity, local Placement, Working Tree selection and offline PandoFS versions (ADR 0054). |
 | `rpc/` | The Rust JSON-RPC driver (`weave-rpc`) for machine connections over Unix sockets, WebSockets and in-process streams. No agent runtime. |
 | `protocol/` | The Host protocol (`weave-host-protocol`): wire types, roles, error codes and versions, with golden snapshots, the JSON Schema the app's TypeScript comes from (`tests/schema.rs`, feature `schema`), and the permission policy. No I/O. Specs in `docs/specs/`. |
 | `compute/` | Standalone TypeScript command service, contracts, grants, leases, machine adapters and storage. Pi and the Dispatcher are consumers. See [Compute](../../compute/README.md) and [the embedding](../../protocol/compute/README.md). |

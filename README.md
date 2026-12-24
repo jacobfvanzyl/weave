@@ -27,6 +27,12 @@ in `app/`, then open [Home](http://localhost:5174/?mock=home),
 [a split Session](http://localhost:5174/?mock=desk) or
 [the simulated desktop](http://localhost:5174/?mock=desktop).
 
+## Local Weave Projects
+
+Use [`weave-projects`](projects/README.md) to start a Project offline, save
+local PandoFS versions and open Git branches in separate Working Trees.
+The standalone library and CLI keep their own catalogue on this computer.
+
 ## Use the Rust CLI
 
 Run `cargo build -p weave-cli` and use `./target/debug/weave` from this checkout.

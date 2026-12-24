@@ -1,0 +1,39 @@
+[package]
+name = "weave-projects"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+# Keep the private PandoFS dependency out of the Host and Dispatcher build.
+[workspace]
+
+[features]
+default = ["cli"]
+cli = ["dep:clap"]
+
+[[bin]]
+name = "weave-projects"
+required-features = ["cli"]
+
+[dependencies]
+anyhow = "1"
+caseless = "0.2"
+clap = { version = "4", features = ["derive", "env"], optional = true }
+getrandom = "0.4"
+pandofs = { git = "ssh://git@github.com/jacobfvanzyl/pandofs.git", rev = "4803f8078c627e31f084166a0c05a96ed03095e6" }
+rustix = { version = "1", features = ["process", "fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+insta = { version = "1", default-features = false }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.dev]
+debug = false
