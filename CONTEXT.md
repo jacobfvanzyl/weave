@@ -48,7 +48,7 @@ _Avoid_: remote tool, plugin
 ### Threads
 
 **Thread**:
-A conversation with its own identity, history and work. It has one authority, wherever the person views it or its commands run.
+A conversation with its own identity, history and work. It has one authority, wherever the person views it or its commands run. Within a Project, a Thread belongs directly to the Project and can attach to zero or more Working Trees.
 _Avoid_: session, chat, conversation
 
 **Thread authority**:
@@ -95,7 +95,7 @@ A client's relationship with a Thread or process that lets it follow work. Detac
 ### Work while the person is away
 
 **Dispatcher**:
-The person's service that connects devices to Hosts and Thread authorities and keeps Projects and triggers.
+The person's service that connects devices to Hosts and Thread authorities and keeps triggers and the legacy Project catalogue.
 _Avoid_: scheduler, coordinator, orchestrator, automation engine
 
 **Trigger**:
@@ -137,8 +137,17 @@ _Avoid_: relay, gateway, proxy, cloud
 ### Projects, Sessions and Blocks
 
 **Project**:
-A named grouping of zero or more Working Trees. The Dispatcher keeps the grouping. A tree can be ungrouped. A Project gives no file or execution access. The separate Host catalog still maps a Project to at most one location on each Host.
+A named, portable collection of files and their history with a stable identity, a type and a default Working Tree. It starts locally and can have several Placements. Membership grants no file or execution access. [ADR 0054](docs/adr/0054-weave-projects.md) defines the model and distinguishes it from existing Dispatcher groups and Host locations.
 _Avoid_: workspace, space, repo
+
+**Standard Project**:
+A Project with exactly one Working Tree. Initializing Git preserves the Project, its tree and their history.
+
+**Git Project**:
+A Project backed by one Git repository with one or more Working Trees. Selecting a branch in Weave opens or creates a Working Tree for it.
+
+**Placement**:
+A Project's persistent presence at a location, with a copy of the shared catalogue and replicas of selected Working Trees. Remote viewing and temporary directory attachments create no Placement.
 
 **Session**:
 A place to arrange tabs of Blocks and select resources for work. A Session can be a Thread's home, show a view of it, or both.
@@ -216,24 +225,24 @@ The view of a note where the person can place cells freely. Moving a cell here l
 ### Repositories
 
 **Repository**:
-A git repository on the Host's computer that threads' directories can be in, known by its primary worktree. It can be a Project's location on its Host.
+A Git repository with its own history and refs. The Host identifies a local repository by its primary worktree.
 _Avoid_: workspace
 
 **Worktree**:
-One of a repository's working trees, which threads can run in. It belongs to the person rather than to any thread, and outlives the threads in it.
+A local Git checkout belonging to a repository. It can hold a replica of a Working Tree and outlives the Threads using it.
 _Avoid_: checkout, sandbox, workspace
 
 ### Working Trees and compute
 
 **Working Tree**:
-Files kept in Weave with an identity and revision history independent of their name, Project, Computer, Thread, Session or Git worktree. Multiple Threads can use the same tree. A fork starts an independent history from an exact revision.
+Files with a stable identity and PandoFS revision history independent of their name, Project, Computer, Thread, Session or Git worktree. A tree can stand alone. Multiple Threads and replicas can share a tree. A fork starts an independent history from an exact revision.
 _Avoid_: checkout, mount, worktree
 
 **Directory attachment**:
 An authorized association between a source folder and an isolated folder on a Computer. It can synchronize before and after a command or continuously during it. A direct attachment can exist without a hosted Working Tree.
 
 **Replica**:
-A Computer's local copy of a Working Tree, with its own synchronization progress and possible unpublished changes.
+A copy of one Working Tree at a location, with its own synchronization progress and possible unpublished changes. Writable replicas can be edited concurrently and reconcile when connected.
 
 **Computer**:
 A physical or virtual machine where work can run. Compatible Threads and Sessions can share one.
