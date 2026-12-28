@@ -113,14 +113,26 @@ export function configure(
           // revoked grant from discovery before the next model request.
           const include = (tool: { name: string }) =>
             available(tool.name) && (!policy || policy.tools.includes(tool.name));
+          // A model change applies to the entire replayed context. Keep the
+          // journal intact so returning to a vision model restores previews.
+          const omitImages = placement === "local" && !m.input.includes("image");
           const visible = {
             ...context,
             ...(instructions && context.messages[0]?.role !== "system"
               ? { systemPrompt: (context.systemPrompt ?? "") + "\n\n" + instructions }
               : {}),
             tools: context.tools?.filter(include),
-            messages: context.messages.map((m, i) =>
-              m.role === "system"
+            messages: context.messages.map((m, i) => {
+              if (omitImages && (m.role === "user" || m.role === "toolResult") && Array.isArray(m.content))
+                return {
+                  ...m,
+                  content: m.content.map((part) =>
+                    part.type === "image"
+                      ? { type: "text" as const, text: "[Image omitted for this text-only model]" }
+                      : part,
+                  ),
+                };
+              return m.role === "system"
                 ? {
                     ...m,
                     ...(i === 0 && instructions
@@ -129,8 +141,8 @@ export function configure(
                     toolsAdded: m.toolsAdded?.filter(include),
                     toolsRemoved: m.toolsRemoved?.filter(include),
                   }
-                : m,
-            ),
+                : m;
+            }),
           };
           const limit = brokered ? subscriptionLimits(maxTokens, retry) : undefined;
           const signals = [options?.signal, scope?.signal, limit?.signal].filter(

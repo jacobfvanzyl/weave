@@ -8,7 +8,7 @@ import { base64, digest, encode, pageId, savedBody } from "./publications.ts";
 import type { Session } from "./state.ts";
 import type { PolicyState, Target, Services } from "./types.ts";
 
-type Upload = Extract<ResourceAction, { kind: "upload" }>;
+export type Upload = Extract<ResourceAction, { kind: "upload" }>;
 type Part = { meta: Attachment; data: string; size: number };
 type Text = { type: "text"; text: string };
 type Image = { type: "image"; mimeType: string; data: string };
@@ -20,7 +20,28 @@ const maxText = 1024 * 1024;
 const maxPicks = 10;
 const accepted = /^(?:image\/jpeg|text\/[\w.+-]+|application\/(?:json|xml|javascript|yaml))$/;
 export const unavailable: ResourceResult = { kind: "unavailable" };
-export type Picks = { text: string; attachments: Attachment[]; content: (Text | Image)[] };
+export type ObjectRef = Attachment & { digest: string };
+export type Uploads = {
+  upload(action: Upload): Promise<ResourceResult>;
+  picks(prompt: Content[]): Picks | undefined;
+  clear(ids: { id: string }[]): void;
+};
+export type AttachmentStore = {
+  open(signal?: AbortSignal): Uploads;
+  original(ref: ObjectRef, offset: number, signal?: AbortSignal): Promise<ResourceResult>;
+  read(
+    ref: ObjectRef,
+    args: import("./types.ts").Call["args"],
+    signal?: AbortSignal,
+  ): Promise<import("./types.ts").Receipt>;
+};
+export type Picks = {
+  publish?(): void;
+  originals?: ObjectRef[];
+  text: string;
+  attachments: Attachment[];
+  content: (Text | Image)[];
+};
 type Ticket = {
   expires: number;
   offset: number;
@@ -34,10 +55,15 @@ type Ticket = {
 // connection. An eviction requires restaging, never automatic resubmission.
 // Pi persists the full model input exactly once on admission.
 export class Transfers {
+  private uploads?: Uploads;
+  constructor(uploads?: Uploads) {
+    this.uploads = uploads;
+  }
   #parts = new Map<string, Part>();
   #tickets = new Map<string, Ticket>();
 
-  upload(a: Upload): ResourceResult {
+  upload(a: Upload): ResourceResult | Promise<ResourceResult> {
+    if (this.uploads) return this.uploads.upload(a);
     const { name, id, mediaType, size, offset, data } = a;
     if (
       !/^[0-9a-f-]{36}$/.test(id) ||
@@ -81,6 +107,7 @@ export class Transfers {
     return { kind: "upload", next: offset + data.length };
   }
   picks(prompt: Content[]): Picks | undefined {
+    if (this.uploads) return this.uploads.picks(prompt);
     const text = prompt
       .filter((p) => p.kind === "text")
       .map((p) => p.text)
@@ -122,6 +149,7 @@ export class Transfers {
     return { text, content, attachments };
   }
   clear(ids: { id: string }[]) {
+    this.uploads?.clear(ids);
     for (const { id } of ids) this.#parts.delete(id);
   }
   async files(f: Services["files"], t: Target, a: FileAction): Promise<ResourceResult> {
@@ -199,8 +227,18 @@ export function selectFiles(s: PolicyState, services: Services) {
   });
 }
 
+export async function reference({ tx, root }: Session, id: string) {
+  if (!/^[0-9a-f-]{36}$/.test(id)) return;
+  const { body } = await tx.doc(savedBody, root.id, "pick/" + id, null);
+  return body ? (JSON.parse(body) as ObjectRef) : undefined;
+}
+
 type Stored = Extract<ResourceAction, { entryId: number }>;
-export async function stored({ tx, root }: Session, a: Stored): Promise<ResourceResult> {
+export async function stored(
+  pi: Session,
+  a: Stored,
+): Promise<ResourceResult | { kind: "original"; ref: ObjectRef; offset: number }> {
+  const { tx, root } = pi;
   const record = await tx.entry(a.entryId as EntryId);
   if (!record || record.conversationId !== root.id) return unavailable;
   const item = project(record);
@@ -229,6 +267,10 @@ export async function stored({ tx, root }: Session, a: Stored): Promise<Resource
     const index = item.attachments?.findIndex((f) => f.id === a.id) ?? -1;
     const message = record.model?.[0];
     if (index < 0 || message?.role !== "user" || typeof message.content === "string") return unavailable;
+    if ((record.data as { objects?: boolean }).objects) {
+      const ref = await reference(pi, a.id);
+      return ref ? { kind: "original", ref, offset: a.offset } : unavailable;
+    }
     const part = message.content[index + (item.text ? 1 : 0)];
     if (part?.type === "image") data = part.data;
     if (part?.type === "text") {

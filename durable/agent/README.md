@@ -43,16 +43,41 @@ splits and other views of the checkout.
 | /effort or Alt+E | Choose reasoning effort. Alt+E preserves the draft. |
 | Ctrl+F | Search. Enter advances to the next match and Esc closes search. |
 | Page Up and Page Down | Scroll. Ctrl+End follows new messages again. |
-| Ctrl+C | Stop the active turn. A command that already started can leave partial effects. |
+| Ctrl+C | Cancel staging or upload first. Otherwise stop the active turn. A command that already started can leave partial effects. |
 | Ctrl+D | Detach. The Thread keeps running. |
 | / | Show commands, including /help and /usage. Use // to send a leading slash. |
 
-Use `/attach PATH` to stage a local UTF-8 file (up to 256 KiB) or JPEG
-(up to 9 MiB) in the viewer. Check the name, then type a message to send
-both. `/remove` discards the file. Staging another file replaces it.
-The attachment snapshot stays with the draft until sent or removed. Avoid
-sensitive files. The private composer accepts up to 4 Mi UTF-16 code units
-including JSON framing and envelope headroom. Provider context limits apply.
+### Files in a message
+
+Use `/attach PATH` once per file. Spaces in the path are fine. The path
+belongs to the computer running the viewer. Use `/files` to review the
+numbered list, `/remove 2` to remove one or `/remove` to clear it. Each
+file is a private local snapshot. Changing or deleting the source leaves
+the draft intact. Type your message and press Enter to upload the files
+and send them together. Ctrl+C during a transfer cancels it and keeps the
+existing draft. A disconnected upload starts over on your next explicit send.
+
+The personal Agent streams originals into the Thread's private PandoFS
+blob store on the service computer. The Thread keeps references alongside
+the journal, independently of the checkout, Sandbox and viewer. Back up
+`threads/<id>/objects` together with `pi.sqlite`. The blobs use local disk
+space and have no automatic expiry or remote replication. File contents may
+go to the model provider. Avoid sensitive files.
+
+- Short UTF-8 files share a 32 KiB inline budget per message. The agent
+  can read other text in pages and search for a literal string.
+- PNG, JPEG, WebP, GIF, HEIC/HEIF, AVIF and TIFF images get PNG previews
+  up to 2,048 pixels on the long edge. The initial message can include
+  up to 8 MiB of encoded previews. Other frames and previews are available
+  on request. Text-only models receive a placeholder. Switching back to a\n  vision model restores previews. Conversion errors leave the original intact.
+- PDFs support text extraction and rendered images by page. Ask for a
+  rendered page if a scan has no embedded text.
+- The agent can read original bytes in pages, including archives. Attaching
+  an archive does not extract it or put anything in the checkout.
+
+The private composer accepts up to 4 Mi UTF-16 code units including JSON
+framing and file references. Original bytes travel separately in chunks.
+Available disk space, decoder resources and provider context limits apply.
 
 The editor saves drafts on **the computer running the viewer**. Ordinary
 `--tui` uses `$WEAVE_AGENT_HOME/viewer`. The [Mac viewer](rex.md) uses a

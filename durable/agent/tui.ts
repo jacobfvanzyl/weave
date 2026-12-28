@@ -1,4 +1,3 @@
-import { openSync, fstatSync, closeSync, readFileSync, constants } from "node:fs";
 import { basename, join } from "node:path";
 import { homedir, hostname } from "node:os";
 import {
@@ -102,8 +101,14 @@ function status(s: ThreadSession, page: Page, width: number) {
   const next = s.inference?.next;
   if (next && page === "Thread")
     rows.push(line(width, blue("Next turn") + "   " + oneLine(next.model) + " · " + next.effort));
-  if (page === "Thread" && s.draft.file)
-    rows.push(line(width, blue("Attached · ") + oneLine(s.draft.file.name)));
+  if (s.transfer) rows.push(line(width, blue(s.transfer)));
+  else if (page === "Thread" && s.files.length)
+    rows.push(
+      line(
+        width,
+        blue("Attached · " + s.files.length + "  ") + s.files.map((f) => oneLine(f.name)).join(" · "),
+      ),
+    );
   if (alert) rows.push(line(width, alert));
   return rows;
 }
@@ -123,6 +128,7 @@ function report(s: ThreadSession): ProgramStatus {
 
 function hint(page: Page, s: ThreadSession, width: number) {
   const back = "Esc back";
+  if (s.transfer) return "Ctrl+C cancel transfer   Ctrl+D detach";
   if (!s.connected)
     return page === "Thread" ? "Draft stays here   Ctrl+O activity   Ctrl+D detach" : "Offline   " + back;
   switch (page) {
@@ -506,39 +512,31 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
     if (text.startsWith("//")) return void s.send((value) => value.slice(1));
     if (!text.startsWith("/")) return void s.send();
     const command = text.trim().slice(1);
-    if (command === "remove") return s.attach();
+    const remove = /^remove(?:\s+(\d+))?$/.exec(command);
+    if (remove) return s.remove(remove[1] ? Number(remove[1]) : undefined);
+    if (command === "files") {
+      message.setText("");
+      const files = s.files.map((f, i) => i + 1 + "  " + oneLine(f.name) + " · " + f.mediaType);
+      return show(
+        "Help",
+        new Text(
+          [
+            blue("Draft attachments"),
+            "",
+            ...files,
+            files.length ? "\n/remove N removes one file · /remove clears all" : "No files attached",
+          ].join("\n"),
+          1,
+          0,
+        ),
+      );
+    }
     if (command === "attach" || command.startsWith("attach ")) {
       const path = command
         .slice(6)
         .trim()
         .replace(/^~\//, homedir() + "/");
-      try {
-        const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-        try {
-          const info = fstatSync(fd);
-          if (!info.isFile() || !info.size || info.size > 9 * 1024 * 1024) throw Error();
-          const bytes = readFileSync(fd);
-          const jpeg = bytes.subarray(0, 3).toString("hex") === "ffd8ff";
-          if (
-            !jpeg &&
-            (bytes.length > 256 * 1024 ||
-              /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(
-                new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
-              ))
-          )
-            throw Error();
-          return s.attach({
-            name: basename(path),
-            mediaType: jpeg ? "image/jpeg" : "text/plain",
-            data: bytes.toString("base64"),
-          });
-        } finally {
-          closeSync(fd);
-        }
-      } catch {
-        s.notice = "Use /attach PATH with a local text file up to 256 KiB or JPEG up to 9 MiB.";
-        return refresh();
-      }
+      return void s.stage(path);
     }
     const setting = /^(model|effort)(?:\s+(\S+))?$/.exec(command);
     if (setting) {
@@ -576,7 +574,8 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
       return true;
     }
     if (matchesKey(data, "ctrl+c")) {
-      if (s.state?.active) void s.cancel(s.state.active);
+      if (s.transfer) s.cancelTransfer();
+      else if (s.state?.active) void s.cancel(s.state.active);
       else {
         s.notice = "Ctrl+D to detach";
         refresh();

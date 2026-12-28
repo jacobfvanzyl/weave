@@ -17,7 +17,16 @@ type Status = ReturnType<ReturnType<typeof account>["status"]> & {
   threads: number;
   unhealthy: string[];
 };
-export type PickedFile = { name: string; mediaType: string; data: string };
+export type PickedFile = { name: string; mediaType: string } & (
+  | { data: string; token?: never }
+  | { token: string; size: number; data?: never }
+);
+export type UploadOptions = {
+  read?: (token: string, offset: number) => string;
+  progress?: (offset: number, size: number) => void;
+  signal?: AbortSignal;
+};
+export const chunkSize = 96 * 1024;
 export type Listing = Options &
   Partial<Benchmark> & {
     model?: string;
@@ -52,7 +61,7 @@ async function dial(path: string, signal?: AbortSignal) {
 export async function connect(path: string, expectedOwner?: string, signal?: AbortSignal) {
   const socket = await dial(path, signal);
   const pending = new Map<number, PromiseWithResolvers<unknown>>();
-  const uploads = new Map<string, number>();
+  const resources = new Map<string, Extract<Body, { kind: "resourceResult" }>["result"]>();
   const replies = new Map<string, Reply>();
   let seq = 0,
     current: Transcript | undefined;
@@ -65,7 +74,7 @@ export async function connect(path: string, expectedOwner?: string, signal?: Abo
           const frame = message.frame as Frame;
           if (frame.body.kind === "resourceResult") {
             const { key, result } = frame.body;
-            if (result.kind === "upload") uploads.set(key, result.next);
+            resources.set(key, result);
             continue;
           }
           const batch = current.receive(frame);
@@ -148,31 +157,54 @@ export async function connect(path: string, expectedOwner?: string, signal?: Abo
     inspect: (cursor: Cursor, page = 0) => call<Detail | null>({ kind: "inspect", cursor, page }),
     receipt: (generation: string, key: string, hash: string) =>
       call<Awaited<ReturnType<Thread["receipt"]>>>({ kind: "receipt", generation, key, hash }),
-    async upload(id: string, file: PickedFile) {
+    // Authorized by the original journal entry. Offsets count base64 characters.
+    async original(cursor: Cursor, id: string, offset: number) {
+      if (!current || current.state.head.generation !== cursor.generation) throw Error("Stale Thread");
+      const key = randomUUID();
+      const body: Body = {
+        kind: "resource",
+        key,
+        generation: cursor.generation,
+        action: { kind: "attachment", entryId: cursor.entryId, id, offset },
+      };
+      await call({ kind: "frame", frame: { protocol: "weave.thread.v2", threadId: current.threadId, body } });
+      const result = resources.get(key);
+      resources.delete(key);
+      if (result?.kind !== "attachment") throw Error("Original unavailable");
+      return result.data;
+    },
+    async upload(id: string, file: PickedFile, options: UploadOptions = {}) {
       if (!current) throw Error("Attach first");
       const generation = current.state.head.generation;
-      const { name, mediaType, data } = file;
-      for (let offset = 0; offset < data.length; ) {
+      const { name, mediaType } = file;
+      const size = file.data === undefined ? file.size : file.data.length;
+      const end = Math.max(size, 1);
+      const threadId = current.threadId;
+      async function sendPart(offset: number) {
+        const data =
+          file.data === undefined
+            ? options.read?.(file.token, offset)
+            : file.data.slice(offset, offset + chunkSize);
+        if (data === undefined || data.length !== Math.min(chunkSize, size - offset))
+          throw Error("Snapshot unavailable");
         const key = randomUUID();
-        const part = data.slice(offset, offset + 96 * 1024);
-        const action = {
-          kind: "upload" as const,
-          id,
-          name,
-          mediaType,
-          size: data.length,
-          offset,
-          data: part,
-        };
+        const action = { kind: "upload" as const, id, name, mediaType, size, offset, data };
         const body: Body = { kind: "resource", key, generation, action };
-        await call({
-          kind: "frame",
-          frame: { protocol: "weave.thread.v2", threadId: current.threadId, body },
-        });
-        const next = uploads.get(key);
-        uploads.delete(key);
-        if (next !== offset + part.length) throw Error("Attachment not accepted");
-        offset = next;
+        await call({ kind: "frame", frame: { protocol: "weave.thread.v2", threadId, body } });
+        const result = resources.get(key);
+        resources.delete(key);
+        if (result?.kind !== "upload" || result.next !== offset + data.length)
+          throw Error("Attachment not accepted");
+        if (!options.signal?.aborted) options.progress?.(result.next, size);
+      }
+      // Pipeline a window of ordered frames to amortize remote round trips.
+      const window = 8 * chunkSize;
+      for (let base = 0; base < end; base += window) {
+        options.signal?.throwIfAborted();
+        const batch = [];
+        for (let offset = base; offset < Math.min(base + window, end); offset += chunkSize)
+          batch.push(sendPart(offset));
+        await Promise.all(batch);
       }
     },
     command,

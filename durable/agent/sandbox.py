@@ -18,7 +18,7 @@ def require(result):
     return result
 
 
-def restrict():
+def restrict(media=None):
     if sys.platform == "darwin" and os.environ.get("WEAVE_SANDBOX_FILES") == "1":
         # File tools and revision pins only. No exec (including the local
         # shell), network or access to the service's credentials or journal.
@@ -65,8 +65,15 @@ def restrict():
         if os.path.exists(file):
             grant(file, read)
     grant("/dev/null", read | write | (1 << 14))
-    grant(".", work)
-    grant(os.environ["TMPDIR"], work)
+    if media is None:
+        grant(".", work)
+        grant(os.environ["TMPDIR"], work)
+    else:
+        helper, modules, source = media
+        grant(helper, read)
+        grant(os.path.join(os.path.dirname(modules), "package.json"), read)
+        grant(modules, read | execute | listing)
+        grant(source, read)
     require(libc.prctl(38, 1, 0, 0, 0))  # PR_SET_NO_NEW_PRIVS
     require(libc.syscall(enforce, rules, 0))
     os.close(rules)
@@ -107,3 +114,11 @@ def restrict():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_FSIZE, (512 << 20, 512 << 20))
     resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
+
+
+if __name__ == "__main__":
+    # The media helper decodes untrusted bytes with native libraries.
+    # Grant it exactly one input, with no writable directory or network.
+    node, helper, modules, source = sys.argv[1:5]
+    restrict((helper, modules, source))
+    os.execv(node, [node, helper, source, *sys.argv[5:]])

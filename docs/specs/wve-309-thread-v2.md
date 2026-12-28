@@ -87,8 +87,12 @@ advance the replay cursor. Application bindings have no private reader.
 * The app keeps up to 32 verified pages in memory per open view. Offline
   copies are labeled. Reconnecting asks for authority again. A different
   generation or a fresh view starts with an empty cache.
-* Stage JPEGs and UTF-8 documents with `upload` on the same connection as
-  the subsequent submit or steer. Pi admits the prompt once, including
+* Stage files with `upload` on the same connection as the subsequent
+  submit or steer. The default inline store accepts JPEGs and UTF-8
+  documents. The [personal Agent](../../durable/agent/README.md#files-in-a-message)
+  also accepts other originals. It stores immutable PandoFS blobs per Thread
+  and admits private references, small text and selected previews.
+  Pi admits the prompt once, including
   model input, and publishes attachment metadata. Reuse the original key
   and payload to recover a lost receipt. An uncommitted upload disappears
   on disconnect. A published photo, document, `weave_media` result or

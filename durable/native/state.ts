@@ -1,4 +1,5 @@
 import { failures } from "./interactive.ts";
+import { savedBody } from "./publications.ts";
 import type {
   Conversation,
   EntryRecord,
@@ -280,6 +281,16 @@ export async function admit(
     const multipart = action.prompt.some((p) => p.kind === "attachment");
     const picks = multipart && owner && !s.application ? transfers?.picks(action.prompt) : undefined;
     if (multipart && !picks) return reject("invalid");
+    // Commit file authority in exactly the same Pi transaction as the input.
+    // No tool can address a staged file by its name, path or digest.
+    const records = [];
+    for (const ref of picks?.originals ?? []) {
+      const record = await tx.doc(savedBody, root.id, "pick/" + ref.id, null);
+      if (record.body) return reject("invalid");
+      records.push({ record, ref });
+    }
+    picks?.publish?.();
+    for (const { record, ref } of records) record.body = JSON.stringify(ref);
     await root.admit(tx, {
       type: "input",
       requestId: submit ? "turn/" + turnId : "steer/" + key,
@@ -291,6 +302,7 @@ export async function admit(
         data: {
           kind: submit ? "input" : "steer",
           turnId,
+          ...(records.length ? { objects: true } : {}),
           ...(picks ? { text: picks.text, attachments: picks.attachments } : {}),
         },
       },

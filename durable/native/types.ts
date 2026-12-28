@@ -27,6 +27,7 @@ export type OverviewUpdate = Pick<ThreadOverview, "title" | "activity" | "decisi
 export type Send = (frame: Frame) => void;
 export type View = {
   connection?: object;
+  signal?: AbortSignal;
   owner?: boolean;
   attached?: boolean;
   attach(value: boolean): void;
@@ -65,6 +66,7 @@ export type Grant = {
 };
 export type { Selection, Resolve };
 export type Target = ComputeTarget & {
+  attachment?: import("./resources.ts").ObjectRef;
   template?: string;
   instance?: string;
   approval?: boolean;
@@ -107,6 +109,7 @@ export type Service = ComputeService<Operation, Receipt>;
 type Pin = (target: Target) => Promise<{ revision: number; revisionId: string }>;
 export type Services = {
   ownerFrameSize?: number;
+  attachments?: import("./resources.ts").AttachmentStore;
   // A trusted workspace can cover a file or compute operation under its saved
   // grant. This skips the owner prompt only. Dispatch still checks authorization.
   preapproved?(op: Operation): boolean;

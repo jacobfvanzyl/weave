@@ -23,7 +23,7 @@ import { capabilities } from "./templates.ts";
 import { fileRead } from "./file-policy.ts";
 import { catalog, finish, present, propose } from "./tools.ts";
 import { checkedSource, displays, preview, render, saveDisplay, savedBody } from "./publications.ts";
-import { selectFiles, stored, Transfers, unavailable } from "./resources.ts";
+import { reference, selectFiles, stored, Transfers, unavailable } from "./resources.ts";
 import { threadChoices } from "./selection.ts";
 import { reporter } from "./overview.ts";
 
@@ -113,7 +113,25 @@ export class Thread {
               if (!s.turn || s.turn.cancel || s.turn.call) return;
               const call: Call = { task, name, args, callId: String(task) };
               if (scope && !scope.allows(name)) call.reply = result("Tool unavailable", true);
-              else {
+              else if (name === "weave_read" && args.attachmentId !== undefined && tools.attachments) {
+                const ref =
+                  !scope &&
+                  (!s.template || s.template.definition.tools.includes(name)) &&
+                  typeof args.attachmentId === "string" &&
+                  (await reference(pi, args.attachmentId));
+                if (!ref) call.reply = result("Attachment unavailable in this Thread", true);
+                else {
+                  call.target = { attachment: ref };
+                  call.key = s.generation + "/" + call.callId;
+                  call.service = "files";
+                  append({
+                    kind: "toolProposed",
+                    tool: name,
+                    callId: call.callId,
+                    summary: "Read attachment " + ref.name,
+                  });
+                }
+              } else {
                 if (
                   (name === render || name === preview) &&
                   !args.path &&
@@ -483,7 +501,7 @@ export class Thread {
       const connection = view.connection ?? view;
       let transfers = this.#transfers.get(connection);
       if (!transfers && view.owner) {
-        transfers = new Transfers();
+        transfers = new Transfers(this.scope ? undefined : this.services.attachments?.open(view.signal));
         this.#transfers.set(connection, transfers);
       }
       if (b.kind === "resource") {
@@ -508,10 +526,29 @@ export class Thread {
         }
         if (action.kind === "upload") {
           const open = await this.#edit((s) => !s.closed);
-          return reply(open ? transfers.upload(action) : unavailable);
+          if (!open) return reply(unavailable);
+          // The private viewer serializes its own frames. Keep image decoding
+          // off the Thread queue so another viewer can steer or cancel.
+          const upload = transfers.upload(action);
+          if (!(upload instanceof Promise)) return reply(upload);
+          return async () => {
+            const result = await upload.catch(() => unavailable);
+            if (view.attached && view.owner && !this.#stopping) reply(result);
+          };
         }
-        if ("entryId" in action)
-          return reply(await this.#edit((_, pi) => stored(pi, action)).catch(() => unavailable));
+        if ("entryId" in action) {
+          const record = await this.#edit((_, pi) => stored(pi, action)).catch(() => unavailable);
+          if (record.kind !== "original") return reply(record);
+          const store = this.services.attachments;
+          if (!store) return reply(unavailable);
+          return async () => {
+            const result = await store
+              .original(record.ref, record.offset, view.signal)
+              .catch(() => unavailable);
+            if (view.attached && view.owner && !this.#stopping && generation === this.#last?.head.generation)
+              reply(result);
+          };
+        }
         const files = transfers;
         const select = () =>
           this.#edit(async (s) => {
@@ -747,7 +784,10 @@ export class Thread {
     }
     this.#busy = true;
     if (
-      (c.service === "compute" || c.service === "processes" || c.service === "client") &&
+      (c.target.attachment ||
+        c.service === "compute" ||
+        c.service === "processes" ||
+        c.service === "client") &&
       phase !== "publish"
     ) {
       this.#launch = new AbortController();
@@ -756,7 +796,12 @@ export class Thread {
     const work = async () => {
       let receipt: Receipt | null | undefined;
       try {
-        if (
+        if (c.target.attachment) {
+          if (!this.services.attachments || this.scope || c.name !== "weave_read" || c.service !== "files")
+            receipt = { state: "failed", text: "Attachment grant unavailable" };
+          else
+            receipt = await this.services.attachments.read(c.target.attachment, c.args, this.#launch?.signal);
+        } else if (
           phase === "start" &&
           ((await service?.authorized(c)) !== true || (this.scope && !this.scope.allows(c.name)))
         )

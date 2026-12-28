@@ -10,6 +10,7 @@ import { local } from "../native/local.ts";
 import { platformStore } from "../platform/store.ts";
 import { privateDatabase } from "../platform/subscription.ts";
 import type { account } from "./account.ts";
+import { attachments } from "./attachments.ts";
 import { effort, options, benchmark, ownerFrameSize } from "./settings.ts";
 import { capture, instructions, project, select, tools, workspace } from "./workspace.ts";
 import { endpoint, read, write, type Request } from "./wire.ts";
@@ -96,7 +97,10 @@ function supervisor(path: string, access: Access) {
       standing: () => initial ?? instructions(p, benchmark),
       services: (sql) => {
         output = (key, page) => capture(sql, key, page);
-        return workspace(p, sql, shutdown.signal);
+        return workspace(p, sql, shutdown.signal).then((services) => ({
+          ...services,
+          attachments: attachments(join(path, "threads", id, "objects")),
+        }));
       },
       report: (head, value) => directory.report(id, head, value),
       broadcast: (frame: Frame) => {
@@ -173,7 +177,9 @@ function supervisor(path: string, access: Access) {
   async function connection(socket: Socket) {
     let current: Instance | undefined;
     let id: string | undefined;
+    const lifetime = new AbortController();
     const view: View = {
+      signal: lifetime.signal,
       owner: true,
       attach(value) {
         this.attached = value && !socket.destroyed;
@@ -184,7 +190,10 @@ function supervisor(path: string, access: Access) {
         write(socket, { frame });
       },
     };
-    socket.once("close", () => view.attach(false));
+    socket.once("close", () => {
+      lifetime.abort();
+      view.attach(false);
+    });
     async function handle(request: Request) {
       switch (request.kind) {
         case "status":
@@ -198,7 +207,10 @@ function supervisor(path: string, access: Access) {
           if (
             frame.body.kind !== "attach" &&
             frame.body.kind !== "command" &&
-            !(frame.body.kind === "resource" && frame.body.action.kind === "upload")
+            !(
+              frame.body.kind === "resource" &&
+              (frame.body.action.kind === "upload" || frame.body.action.kind === "attachment")
+            )
           )
             throw Error();
           if (id && frame.threadId !== id) throw Error();

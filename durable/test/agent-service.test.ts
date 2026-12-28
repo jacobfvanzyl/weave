@@ -10,7 +10,14 @@ import type { Change } from "../ag-ui/transcript.ts";
 import { Transcript } from "../ag-ui/transcript.ts";
 import { connect, type Client } from "../agent/client.ts";
 import { serve } from "../agent/service.ts";
+import {
+  fauxAssistantMessage,
+  fauxToolCall,
+  fauxProvider,
+  type FauxResponseFactory,
+} from "@earendil-works/pi-ai/providers/faux";
 import { grant } from "../native/fixture.ts";
+import sharp from "sharp";
 import { Thread } from "../native/thread.ts";
 import type { Action, Item } from "../../protocol/thread/v2.ts";
 
@@ -507,3 +514,141 @@ test("large edit and shell pages survive restart outside the public transcript",
   assert.ok(before === original && after === content);
   assert.equal(await next.inspect(edit.cursor, 42), null);
 });
+
+test("originals survive restart, a model can read by ID only in the admitting Thread", linux, async (t) => {
+  const first = crypto.randomUUID(),
+    second = crypto.randomUUID();
+  const original = Buffer.from("prefix".repeat(220000) + "late marker");
+  const data = original.toString("base64");
+  let attempts = 0;
+  const replies: string[] = [];
+  const { c, view, id, client, restart, repo } = await setup(t, false, () => {
+    const f = fauxProvider();
+    f.setResponses(
+      Array.from(
+        { length: 12 },
+        (): FauxResponseFactory =>
+          ({ messages }) => {
+            const last = messages.findLast((m) => m.role !== "system")!;
+            if (last.role === "user" && typeof last.content === "string") {
+              attempts++;
+              return fauxAssistantMessage(
+                fauxToolCall("weave_read", {
+                  path: ".",
+                  attachmentId: first,
+                  format: "search",
+                  query: "late marker",
+                }),
+                { stopReason: "toolUse" },
+              );
+            }
+            replies.push(JSON.stringify(last.content));
+            return fauxAssistantMessage("done");
+          },
+      ),
+    );
+    return { ...grant(), provider: f.provider };
+  });
+  const progress: number[] = [];
+  await c.upload(
+    first,
+    { name: "input.log", mediaType: "text/plain", data },
+    { progress: (n) => progress.push(n) },
+  );
+  assert.ok(progress.length > 8);
+  assert.equal(progress.at(-1), data.length);
+  await c.upload(second, { name: "second", mediaType: "application/octet-stream", data: "AA==" });
+  const prompt = [
+    { kind: "text" as const, text: "attached" },
+    { kind: "attachment" as const, id: first, mediaType: "text/plain" },
+    { kind: "attachment" as const, id: second, mediaType: "application/octet-stream" },
+  ];
+  assert.equal((await c.command("files", { kind: "submit", prompt })).kind, "accepted");
+  await until(() => view.outcome("files"));
+  assert.doesNotMatch(replies[0], /late marker/);
+  assert.match(replies[0], /input.log/);
+  c.close();
+  await restart();
+  const next = await client();
+  const changes: Change[] = [];
+  const reopened = new Transcript(id);
+  await next.attach(reopened, (b) => changes.push(...b.changes));
+  const entry = changes.find((e) => e.item.kind === "input")!;
+  assert.doesNotMatch(JSON.stringify(entry), /digest|prefix/);
+  let collected = "";
+  while (collected.length < data.length) {
+    const part = await next.original(entry.cursor, first, collected.length);
+    assert.ok(part);
+    collected += part;
+  }
+  assert.ok(data === collected);
+  assert.equal(await next.original(entry.cursor, second, 0), "AA==");
+  await assert.rejects(next.original(entry.cursor, crypto.randomUUID(), 0));
+  await assert.rejects(next.original({ ...entry.cursor, generation: crypto.randomUUID() }, first, 0));
+  await next.submit("find", "read");
+  await until(() => reopened.outcome("read"));
+  assert.match(replies.at(-1)!, /byte 1320000/);
+  const other = await client();
+  const distinct = new Transcript(
+    await other.create(repo, { effort: "high", review: false }, false, "other"),
+  );
+  await other.attach(distinct);
+  await other.submit("find", "read-other");
+  await until(() => distinct.outcome("read-other"));
+  assert.match(replies.at(-1)!, /Attachment unavailable/);
+  assert.equal(attempts, 2);
+});
+
+test(
+  "the selected model receives only supported previews and the journal keeps the image",
+  linux,
+  async (t) => {
+    const inputs: string[] = [];
+    const { c, view } = await setup(t, false, () => {
+      const g = grant(
+        {
+          models: [
+            { id: "faux-1", input: ["text"], reasoning: true },
+            { id: "vision", input: ["text", "image"], reasoning: true },
+          ],
+        },
+        ({ messages }) => {
+          inputs.push(JSON.stringify(messages));
+        },
+      );
+      g.settings.thinkingLevel = "high";
+      g.choices = async () => [
+        { model: "faux-1", efforts: ["high"] },
+        { model: "vision", efforts: ["high"] },
+      ];
+      return g;
+    });
+    const id = crypto.randomUUID();
+    const data = (
+      await sharp({ create: { width: 40, height: 20, channels: 3, background: "blue" } })
+        .png()
+        .toBuffer()
+    ).toString("base64");
+    await c.upload(id, { name: "screen.png", mediaType: "image/png", data });
+    assert.equal(
+      (
+        await c.command("screen", {
+          kind: "submit",
+          prompt: [
+            { kind: "text", text: "look" },
+            { kind: "attachment", id, mediaType: "image/png" },
+          ],
+        })
+      ).kind,
+      "accepted",
+    );
+    await until(() => view.outcome("screen"));
+    assert.match(inputs[0], /text-only model/);
+    assert.doesNotMatch(inputs[0], /iVBOR/);
+    const picker = await c.modelOptions();
+    await c.chooseModel(picker.generation, picker.revision, { model: "vision", effort: "high" });
+    await c.submit("look again", "vision");
+    await until(() => view.outcome("vision"));
+    assert.match(inputs.at(-1)!, /iVBOR/);
+  },
+);

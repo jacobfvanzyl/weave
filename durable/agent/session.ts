@@ -36,12 +36,24 @@ type Proof = {
   sentText?: string;
 };
 export type Draft = {
-  file?: PickedFile;
+  file?: PickedFile; // legacy single-file draft
+  files?: PickedFile[];
   message?: Target & { text: string };
   answer?: { id: string; text: string };
   pending?: Proof;
 };
-export type DraftStore = { read(): Draft; write(value: Draft): void; close(): void };
+export type DraftStore = {
+  read(): Draft;
+  write(value: Draft): void;
+  close(): void;
+  stage?(
+    path: string,
+    signal: AbortSignal,
+    progress: (done: number, total: number) => void,
+  ): Promise<PickedFile>;
+  part?(token: string, offset: number): string;
+  discard?(token: string): void;
+};
 type Usage = Awaited<ReturnType<Port["usage"]>>;
 export type Review = NonNullable<Awaited<ReturnType<Port["review"]>>>;
 
@@ -59,6 +71,8 @@ export class ThreadSession {
   draft: Draft;
   connected = false;
   busy = false;
+  transfer = "";
+  #transfer?: AbortController;
   detached = false;
   notice = "";
   storageError = "";
@@ -219,6 +233,7 @@ export class ThreadSession {
   detach() {
     if (this.detached) return;
     this.detached = true;
+    this.#transfer?.abort();
     this.#lifetime.abort();
     clearTimeout(this.#retry);
     clearInterval(this.#heartbeat);
@@ -305,14 +320,73 @@ export class ThreadSession {
     this.changed();
   }
 
-  attach(file?: PickedFile) {
+  get files() {
+    return this.draft.files ?? (this.draft.file ? [this.draft.file] : []);
+  }
+
+  cancelTransfer() {
+    this.#transfer?.abort();
+  }
+
+  remove(index?: number) {
     if (this.busy || this.draft.pending) return this.#warn("Wait for the pending message.");
-    if (this.#save({ ...this.draft, file, message: undefined }))
-      this.#warn(
-        file
-          ? "Attached " + file.name + " · type a message to send or /remove to discard"
-          : "Attachment removed",
+    if (index !== undefined && !this.files[index - 1]) return this.#warn("Choose a file number from /files.");
+    const files = index === undefined ? [] : this.files.filter((_, i) => i !== index - 1);
+    if (
+      this.#save({
+        ...this.draft,
+        file: undefined,
+        files: files.length ? files : undefined,
+        message: undefined,
+      })
+    )
+      this.#warn("Attachment removed");
+  }
+
+  #progress(label: string, done: number, total: number) {
+    const next = label + " · " + (total ? Math.floor((done / total) * 100) : 100) + "%";
+    if (next !== this.transfer) {
+      this.transfer = next;
+      this.changed();
+    }
+  }
+
+  async stage(path: string) {
+    if (this.busy || this.draft.pending) return this.#warn("Wait for the pending message.");
+    if (!this.drafts.stage || !path) return this.#warn("Use /attach PATH with a local file.");
+    const controller = (this.#transfer = new AbortController());
+    this.busy = true;
+    const command = this.draft.message?.text;
+    this.#progress("Staging", 0, 1);
+    try {
+      const file = await this.drafts.stage(path, controller.signal, (done, total) =>
+        this.#progress("Staging", done, total),
       );
+      if (this.detached) return;
+      const files = [...this.files, file];
+      if (
+        controller.signal.aborted ||
+        !this.#save({
+          ...this.draft,
+          file: undefined,
+          files,
+          message: this.draft.message?.text === command ? undefined : this.draft.message,
+        })
+      ) {
+        if (file.token) this.drafts.discard?.(file.token);
+        return;
+      }
+      this.notice = "Attached " + file.name + " · /files to review";
+    } catch {
+      this.notice = controller.signal.aborted
+        ? "Staging cancelled"
+        : "Cannot stage this file. Use /attach PATH with a readable regular file.";
+    } finally {
+      this.busy = false;
+      this.transfer = "";
+      this.#transfer = undefined;
+      if (!this.detached) this.changed();
+    }
   }
 
   send(transform: (text: string) => string = (text) => text) {
@@ -320,10 +394,13 @@ export class ThreadSession {
     if (!draft?.text.trim()) return;
     if (this.stale) return this.#warn("Turn changed. Confirm the new destination first.");
     const steer = draft.mode === "steer";
-    const file = this.draft.file;
     const prompt = [
       { kind: "text" as const, text: transform(draft.text) },
-      ...(file ? [{ kind: "attachment" as const, id: crypto.randomUUID(), mediaType: file.mediaType }] : []),
+      ...this.files.map((file) => ({
+        kind: "attachment" as const,
+        id: crypto.randomUUID(),
+        mediaType: file.mediaType,
+      })),
     ];
     return this.#command(
       steer ? draft.turn! : crypto.randomUUID(),
@@ -386,6 +463,7 @@ export class ThreadSession {
     if (accepted) {
       if (draft.pending?.slot === "message") {
         delete draft.file;
+        delete draft.files;
         // A slow round trip must not eat the beginning of the next draft.
         // Remove only an unchanged, acknowledged prefix. A rewritten draft
         // stays intact and is never submitted automatically.
@@ -432,19 +510,40 @@ export class ThreadSession {
     this.changed();
     try {
       if (action.kind === "submit" || action.kind === "steer") {
-        const ref = action.prompt.find((p) => p.kind === "attachment");
-        if (ref) {
-          if (!port.upload || !this.draft.file) return this.#warn("Attachment unavailable.");
+        const refs = action.prompt.filter((p) => p.kind === "attachment");
+        if (refs.length) {
+          if (!port.upload || refs.length !== this.files.length) return this.#warn("Attachment unavailable.");
+          const controller = (this.#transfer = new AbortController());
+          controller.signal.addEventListener("abort", () => port.close(), { once: true });
           try {
-            await port.upload(ref.id, this.draft.file);
+            for (const [i, ref] of refs.entries()) {
+              const label = "Uploading " + (i + 1) + "/" + refs.length;
+              this.#progress(label, 0, 1);
+              await port.upload(ref.id, this.files[i], {
+                read: this.drafts.part,
+                signal: controller.signal,
+                progress: (done, total) => this.#progress(label, done, total),
+              });
+              controller.signal.throwIfAborted();
+            }
           } catch {
-            return this.#warn("Attachment upload failed. Nothing was sent to the model.");
+            port.close();
+            return this.#warn(
+              (controller.signal.aborted ? "Upload cancelled." : "Upload failed.") +
+                " Draft kept. Nothing submitted.",
+            );
+          } finally {
+            this.transfer = "";
+            this.#transfer = undefined;
           }
         }
       }
       const hash = await fingerprint({ turnId, action });
       if (this.detached || port !== this.#port) return;
-      if (!this.#save({ ...this.draft, pending: { generation, key, hash, slot, sentText } })) return;
+      if (!this.#save({ ...this.draft, pending: { generation, key, hash, slot, sentText } })) {
+        if (slot === "message" && this.files.length) port.close();
+        return;
+      }
       const reply = await port.command(turnId, action, key, queuedOnly);
       if (this.detached || port !== this.#port) return;
       if (reply.kind === "rejected") this.#settle(false, "Rejected · " + reply.reason);

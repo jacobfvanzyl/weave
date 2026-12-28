@@ -30,9 +30,9 @@ if [[ ! -d $release ]]; then
   work=$(mktemp -d "$base/releases/build.XXXXXXXX")
   trap 'rm -rf -- "$work"' EXIT
   mkdir "$work/bin" "$work/src"
-  git archive "$id" durable compute protocol pandofs/paths.json | tar x -C "$work/src"
+  git archive "$id" durable compute protocol pandofs/paths.json pandofs/blobs.ts | tar x -C "$work/src"
   cp "$work/src/durable/"package{,-lock}.json "$work/"
-  cp "$work/src/durable/agent/"{project.py,sandbox.py,weave-agent.service} "$work/"
+  cp "$work/src/durable/agent/"{project.py,sandbox.py,media.mjs,weave-agent.service} "$work/"
   durable/node_modules/.bin/esbuild "$work/src/durable/agent/cli.ts" --bundle --platform=node \
     --format=esm --packages=external --target=node24 --outfile="$work/cli.mjs"
   rm -rf -- "$work/src"

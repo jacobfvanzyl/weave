@@ -79,7 +79,7 @@ const pagedFiles = scopedFiles.map((tool) => {
         ...tool,
         description:
           description +
-          " For shell output use path . with outputId and page (zero based). For skill metadata use path . with skillsOffset.",
+          " For shell output use path . with outputId and page (zero based). For skill metadata use path . with skillsOffset. For a Thread attachment use path . with attachmentId. format: text (UTF-8 byte offset), search (query, byte offset), bytes (base64), render (image, PDF page or animation frame). PDF pages and frames start at page 1.",
         inputSchema: obj({
           path: str(),
           revision,
@@ -88,6 +88,9 @@ const pagedFiles = scopedFiles.map((tool) => {
           outputId: opt(str()),
           page: offset,
           skillsOffset: offset,
+          attachmentId: opt(str()),
+          format: opt(str()),
+          query: opt(str()),
         }),
       };
     default:

@@ -117,6 +117,11 @@ function fixture(t: TestContext) {
           sent(head);
           return head;
         },
+        async upload(_id, file, options) {
+          if (file.data === undefined) assert.ok(options?.read?.(file.token, 0));
+          options?.progress?.(1, 2);
+          options?.signal?.throwIfAborted();
+        },
         async command(turnId, value, key = "", queuedOnly = false) {
           commands.push({ turnId, action: value, key, queuedOnly });
           if (action.drop) {
@@ -660,11 +665,62 @@ test("an attachment stays local until a separate send and can be removed", async
   type("/attach " + file);
   send("\r");
   assert.match(await text(), /Attached.*sample.txt/);
-  assert.equal(s.draft.file?.data, Buffer.from("sample").toString("base64"));
+  assert.equal(s.files[0]?.data, Buffer.from("sample").toString("base64"));
   assert.equal(commands.length, 0);
+  const another = join(dir, "another file");
+  writeFileSync(another, "more");
+  type("/attach " + another);
+  send("\r");
+  assert.match(await text(), /Attached.*another file/);
+  type("/files");
+  send("\r");
+  assert.match(await text(), /2  another file/);
+  send("\x1b");
+  type("/remove 1");
+  send("\r");
+  await text();
+  assert.deepEqual(
+    s.files.map((f) => f.name),
+    ["another file"],
+  );
   type("/remove");
   send("\r");
   await text();
-  assert.equal(s.draft.file, undefined);
+  assert.equal(s.files.length, 0);
   assert.equal(commands.length, 0);
+});
+
+test("multiple draft snapshots survive source deletion, upload cancellation and reconnect", async (t) => {
+  const { start, directory, commands, store } = fixture(t);
+  const path = join(directory, "source");
+  writeFileSync(path, "hello".repeat(90000));
+  const s = await start();
+  await s.stage(path);
+  const token = s.files[0].token!;
+  assert.ok(token);
+  writeFileSync(path, "another");
+  await s.stage(path);
+  rmSync(path);
+  s.edit("read both");
+  s.detach();
+  const again = await start();
+  assert.equal(again.files.length, 2);
+  assert.equal(again.files[0].token, token);
+  again.changed = () => {
+    if (again.transfer.includes("50%")) again.cancelTransfer();
+  };
+  await again.send();
+  assert.equal(commands.length, 0);
+  assert.equal(again.draft.pending, undefined);
+  again.detach();
+  const final = await start();
+  assert.equal(final.files.length, 2);
+  await final.send();
+  assert.equal(final.files.length, 0);
+  const submitted = commands[0].action;
+  assert.equal(submitted.kind, "submit");
+  assert.equal(submitted.prompt.length, 3);
+  const d = store();
+  assert.throws(() => d.part!(token, 0));
+  d.close();
 });
