@@ -1,3 +1,5 @@
+import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
+import { interactive, failures } from "./interactive.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { BoundTemplate, Grant, Inference, Placement, AgentScope } from "./types.ts";
 import { createModels, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
@@ -71,6 +73,7 @@ export function configure(
         // Both paths share a single reservation and transport, even after a crash.
         let pending: Promise<ReturnType<typeof stream>> | undefined;
         const deferred = createAssistantMessageEventStream();
+        const retry = personal ? interactive(reserve) : undefined;
         const start = async () => {
           const reservation = await reserve();
           if (!reservation) throw Error("Request limit reached");
@@ -129,7 +132,7 @@ export function configure(
                 : m,
             ),
           };
-          const limit = brokered ? subscriptionLimits(maxTokens) : undefined;
+          const limit = brokered ? subscriptionLimits(maxTokens, retry) : undefined;
           const signals = [options?.signal, scope?.signal, limit?.signal].filter(
             (s): s is AbortSignal => !!s,
           );
@@ -165,6 +168,8 @@ export function configure(
         deferred.result = async () => {
           const answer = await (await events()).result();
           if (scope && !scope.active()) throw Error("Application access revoked");
+          if (retry && (answer.stopReason === "aborted" || answer.stopReason === "error"))
+            answer.errorMessage = isContextOverflow(answer) ? failures.context : retry.error();
           return answer;
         };
         return deferred;
@@ -179,7 +184,7 @@ export const outputLimit = "Model output limit reached.";
 // ChatGPT plan access rejects max_output_tokens. Limit the delivered stream
 // as well as checking reported token usage before Pi accepts any tool call.
 // The provider can count more tokens before cancellation reaches it.
-function subscriptionLimits(max?: number) {
+function subscriptionLimits(max?: number, retry?: ReturnType<typeof interactive>) {
   const abort = new AbortController();
   const stop = (): never => {
     abort.abort();
@@ -188,7 +193,7 @@ function subscriptionLimits(max?: number) {
   let requested = false;
   let bytes = 0;
   return {
-    signal: AbortSignal.any([abort.signal, AbortSignal.timeout(240_000)]),
+    signal: retry ? abort.signal : AbortSignal.any([abort.signal, AbortSignal.timeout(240_000)]),
     fetch: (async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (url !== "https://api.openai.com/v1/responses" || init?.method?.toUpperCase() !== "POST")
@@ -198,6 +203,7 @@ function subscriptionLimits(max?: number) {
       // One HTTP attempt for one reservation, including during verification.
       if (requested) throw Error("Subscription attempt already spent");
       requested = true;
+      if (retry) return retry.request(input, { ...init, redirect: "manual" });
       const response = await fetch(input, { ...init, redirect: "manual" });
       if (response.status >= 300 && response.status < 400) {
         await response.body?.cancel();

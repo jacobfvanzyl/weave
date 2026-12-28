@@ -19,14 +19,16 @@ export type Request =
     }
   | { kind: "frame"; frame: Frame; queuedOnly?: boolean }
   | { kind: "review"; requestId: string }
-  | { kind: "inspect"; cursor: Cursor }
+  | { kind: "inspect"; cursor: Cursor; page?: number }
   | { kind: "modelOptions" }
   | { kind: "chooseModel"; generation: string; revision: number; choice: Inference }
   | { kind: "receipt"; generation: string; key: string; hash: string }
   | { kind: "usage" };
 
-export type Detail =
-  { kind: "shell"; command?: string; output?: string } | Extract<ResourceResult, { kind: "edit" }>;
+export type Detail = { page?: number; firstChange?: number; pages?: number } & (
+  | { kind: "shell"; command?: string; output?: string }
+  | Extract<ResourceResult, { kind: "edit" }>
+);
 
 export function endpoint(path: string) {
   const info = lstatSync(path);

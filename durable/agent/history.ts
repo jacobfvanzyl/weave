@@ -76,7 +76,10 @@ export class History {
       switch (item.kind) {
         case "input":
         case "steer":
-          message(item.kind === "input" ? "you" : "steer", item.text);
+          message(
+            item.kind === "input" ? "you" : "steer",
+            [item.text, ...(item.attachments ?? []).map((file) => "Attached · " + file.name)].join("\n"),
+          );
           break;
         case "question":
           message("question", item.question);

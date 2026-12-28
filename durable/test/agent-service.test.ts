@@ -456,3 +456,54 @@ test("clients tolerate initial cold start but never resend work after disconnect
   await c.done;
   await assert.rejects(c.list(), /closed/);
 });
+
+test("private uploads and large submissions use ordinary durable admission", linux, async (t) => {
+  const { c, view, seen } = await setup(t, false);
+  const id = crypto.randomUUID();
+  const data = Buffer.from("document".repeat(20000)).toString("base64");
+  await c.upload(id, { name: "file.txt", mediaType: "text/plain", data });
+  const text = "work".repeat(40000);
+  const prompt = [
+    { kind: "text" as const, text },
+    { kind: "attachment" as const, id, mediaType: "text/plain" },
+  ];
+  const result = await c.command("large", { kind: "submit", prompt }, "once");
+  assert.equal(result.kind, "accepted");
+  await until(() => view.outcome("large"));
+  const entry = seen.find((item) => item.kind === "input")!;
+  assert.equal(entry.text, text);
+  assert.equal(entry.attachments?.[0].bytes, 160000);
+  assert.equal((await c.command("again", { kind: "submit", prompt })).kind, "rejected");
+});
+
+test("large edit and shell pages survive restart outside the public transcript", linux, async (t) => {
+  const { c, view, id, client, restart, repo } = await setup(t, false);
+  const original = "original".repeat(22000);
+  const content = "replacement".repeat(15000);
+  writeFileSync(join(repo, "notes"), original);
+  await c.submit("edit " + content, "edit");
+  await until(() => view.outcome("edit"));
+  assert.equal(readFileSync(join(repo, "notes"), "utf8") === content, true);
+  await c.submit("run printf '%080000d' 1; printf 'tail'", "run");
+  await until(() => view.outcome("run"));
+  c.close();
+  await restart();
+  const next = await client();
+  const changes: Change[] = [];
+  await next.attach(new Transcript(id), (batch) => changes.push(...batch.changes));
+  const shell = changes.find(({ item }) => item.kind === "toolProposed" && item.tool === "weave_shell")!;
+  const edit = changes.find(({ item }) => item.kind === "toolEnded" && item.edit)!;
+  const last = await next.inspect(shell.cursor, 2);
+  assert.ok(last?.kind === "shell" && last.pages === 3 && last.output?.endsWith("1tail"));
+  let before = "",
+    after = "";
+  for (let i = 0; ; i++) {
+    const detail = await next.inspect(edit.cursor, i);
+    assert.ok(detail?.kind === "edit");
+    before += detail.before;
+    after += detail.after;
+    if (i + 1 === detail.pages) break;
+  }
+  assert.ok(before === original && after === content);
+  assert.equal(await next.inspect(edit.cursor, 42), null);
+});

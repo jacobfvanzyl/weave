@@ -13,3 +13,7 @@ export type Benchmark = z.infer<typeof benchmark>;
 export const budget = ({ requests, output }: Benchmark) =>
   `Use at most ${requests} provider requests per turn, including summaries, with ${output} output tokens per request. Reserve room to report results.`;
 export type Options = z.infer<typeof options>;
+
+// The private socket accepts larger pasted messages than the public gateway.
+// Leave room for the v2 command envelope and the outer socket request.
+export const ownerFrameSize = 4 * 1024 * 1024;

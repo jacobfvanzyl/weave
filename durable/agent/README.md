@@ -47,6 +47,13 @@ splits and other views of the checkout.
 | Ctrl+D | Detach. The Thread keeps running. |
 | / | Show commands, including /help and /usage. Use // to send a leading slash. |
 
+Use `/attach PATH` to stage a local UTF-8 file (up to 256 KiB) or JPEG
+(up to 9 MiB) in the viewer. Check the name, then type a message to send
+both. `/remove` discards the file. Staging another file replaces it.
+The attachment snapshot stays with the draft until sent or removed. Avoid
+sensitive files. The private composer accepts up to 4 Mi UTF-16 code units
+including JSON framing and envelope headroom. Provider context limits apply.
+
 The editor saves drafts on **the computer running the viewer**. Ordinary
 `--tui` uses `$WEAVE_AGENT_HOME/viewer`. The [Mac viewer](rex.md) uses a
 private local directory beside the forward. Drafts are plain text in
@@ -62,7 +69,9 @@ and actual effects first. Ctrl+G clears the warning without resending.
 
 Activity loads details only on request. An edit shows the saved before and
 after content when captured. Shell details use the original Pi call and
-bounded workspace receipt. Some operations have no saved details. No
+private workspace receipt. Use the left and right arrows to page through
+large edits and command output. Patches open on the first changed page.
+Historical receipts can still have missing or truncated details. No
 command is re-executed and no checkout file is read to reconstruct a diff.
 Treat commands and output as private. The ordinary transcript contains
 only public summaries of tool calls.
@@ -129,7 +138,11 @@ different model, API key or vendor CLI login.
 Personal Weave Agent Threads have no Weave cap on model requests per turn,
 output tokens per response or streamed reply bytes. This includes existing
 Threads. Use `/usage` to inspect model calls and reported token usage.
-Summaries count as model calls. Provider and context limits still apply.
+Summaries and retry attempts count as model calls. Each arriving response
+chunk resets a four-minute inactivity timer. Explicit HTTP 429 and 503
+refusals allow three retries with exponential backoff. Longer Retry-After
+delays (over one minute) are left to the user. An uncertain POST or broken
+stream is never automatically retried. Provider and context limits apply.
 Use Ctrl+C to stop active work. Detaching leaves it running, including in
 YOLO mode. If a turn fails with saved assistant text, the viewer marks it
 **Incomplete**. Check Activity for work that already ran.
@@ -138,11 +151,15 @@ YOLO mode. If a turn fails with saved assistant text, the viewer marks it
   folder selects the chain from the root, preferring `AGENTS.override.md`,
   `AGENTS.md`, then `CLAUDE.md` per directory. The prompt includes up to
   48,000 bytes of guides, flags truncation and asks for nearer instructions
-  before editing. It offers up to 64 local `.agents/skills` and `.pi/skills`
-  descriptions from simple single-line front matter. The model reads skill
+  before editing. It lists local `.agents/skills` and `.pi/skills`
+  descriptions from simple single-line front matter. More metadata is available
+  through `weave_read` with `skillsOffset`. The model reads skill
   bodies on demand. Start a new Thread to refresh this context.
 - Listing, literal search, glob, stat and offset reads omit private and
   generated paths under [the shared path policy](../../pandofs/paths.json).
+  Continue reads at the returned byte offset and lists, globs and searches
+  at the returned result offset. File helpers report progress during scans
+  and are stopped after 30 seconds without progress.
   File tools reject traversal, symlinks, multiply linked files and binary
   text. A patch replaces one exact match. Creation and replacement use a
   sibling temporary file. Revisions are local metadata fingerprints including
@@ -152,7 +169,11 @@ YOLO mode. If a turn fails with saved assistant text, the viewer marks it
 - Shell permission is broader than file-tool access. Shell commands can read
   and write **all** checkout contents, including ignored files and `.git`.
   Each gets a fresh non-login Bash, a private scratch HOME and TMPDIR, system
-  tools on `/usr/bin:/bin`, 180 seconds and up to 32 KiB of combined output.
+  tools on `/usr/bin:/bin` and no wall-clock deadline. The Thread saves
+  combined output as text in private SQLite pages. The model receives a
+  first page and can fetch the rest through `weave_read` with `outputId`
+  and `page`. Large outputs and edit snapshots use disk space. Monitor
+  long commands and stop runaway jobs with Ctrl+C.
   Use Git and local tests there. Prepare dependencies before starting.
   Home-directory tools such as a private rustup installation are outside
   this grant. Landlock and seccomp restrict access to the checkout, scratch
@@ -207,8 +228,10 @@ systemctl --user start weave-agent.service
 
 The service runs independently of T3, Rex, a Host and the Dispatcher.
 Its only client endpoint is `~/.local/state/weave-agent/agent.sock` (0600)
-in an owner-only directory (0700). The unit limits the service and all
-its commands together to 175% CPU, 2,304 MiB of RAM and 160 tasks. Restarting
+in an owner-only directory (0700). The unit shares CPU by weight (75), starts reclaiming memory at 40%
+of machine RAM and bounds the service and commands together to 50% of RAM
+and 512 tasks. Tune these per placement with a systemd drop-in. Sandbox
+processes retain a 512 MiB individual file size limit and 1,024 descriptors. Restarting
 the unit removes its temporary command directories. For a foreground installation, run
 `weave-agent serve`. Set the same absolute `WEAVE_AGENT_HOME` for foreground
 server and clients to use a separate state directory. Never share it across

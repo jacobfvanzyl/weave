@@ -64,7 +64,38 @@ const scopedFiles = (
   ] as const
 ).map(([name, description, inputSchema]) => ({ name: "weave_" + name, description, inputSchema }));
 export const scopedFileNames = scopedFiles.map((tool) => tool.name);
-const fileTools = (services: Services) => (services.files.pin ? scopedFiles : basicFiles);
+const offset = opt(int({ minimum: 0 }));
+const pagedFiles = scopedFiles.map((tool) => {
+  const description = tool.description + " Continue with the returned offset.";
+  switch (tool.name) {
+    case "weave_list":
+      return { ...tool, description, inputSchema: obj({ path: str(), revision, offset }) };
+    case "weave_glob":
+      return { ...tool, description, inputSchema: obj({ path: str(), pattern: str(), revision, offset }) };
+    case "weave_search":
+      return { ...tool, description, inputSchema: obj({ query: str(), path: opt(str()), revision, offset }) };
+    case "weave_read":
+      return {
+        ...tool,
+        description:
+          description +
+          " For shell output use path . with outputId and page (zero based). For skill metadata use path . with skillsOffset.",
+        inputSchema: obj({
+          path: str(),
+          revision,
+          offset,
+          length: opt(int({ minimum: 1 })),
+          outputId: opt(str()),
+          page: offset,
+          skillsOffset: offset,
+        }),
+      };
+    default:
+      return tool;
+  }
+});
+const fileTools = (services: Services) =>
+  services.files.paging ? pagedFiles : services.files.pin ? scopedFiles : basicFiles;
 const shell = {
   name: "weave_shell",
   description: "Run a shell command in the selected working tree.",
@@ -371,10 +402,14 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   present(c as Operation, service, append, services.preapproved);
 }
 
-export function present(c: Operation, service: Service, append: Append, preapproved?: Services["preapproved"]) {
+export function present(
+  c: Operation,
+  service: Service,
+  append: Append,
+  preapproved?: Services["preapproved"],
+) {
   const { name, callId } = c;
-  const covered =
-    (c.service === "files" || c.service === "compute") && preapproved?.(c) === true;
+  const covered = (c.service === "files" || c.service === "compute") && preapproved?.(c) === true;
   if (
     c.service === "client"
       ? c.target.approval
@@ -405,7 +440,10 @@ export function finish(s: PolicyState, append: Append, receipt?: Receipt | null)
   const display = c.service === "displays" && outcome === "succeeded" ? receipt : undefined;
   const visual = display?.page?.visual;
   const media = display?.media;
-  const edit = c.service === "files" && outcome === "succeeded" ? receipt?.edit?.path : undefined;
+  const edit =
+    c.service === "files" && outcome === "succeeded"
+      ? (receipt?.edit?.path ?? receipt?.pagedEdit)
+      : undefined;
   append({
     kind: "toolEnded",
     callId: c.callId,

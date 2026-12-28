@@ -10,8 +10,8 @@ import { local } from "../native/local.ts";
 import { platformStore } from "../platform/store.ts";
 import { privateDatabase } from "../platform/subscription.ts";
 import type { account } from "./account.ts";
-import { effort, options, benchmark } from "./settings.ts";
-import { capturedOutput, instructions, project, select, tools, workspace } from "./workspace.ts";
+import { effort, options, benchmark, ownerFrameSize } from "./settings.ts";
+import { capture, instructions, project, select, tools, workspace } from "./workspace.ts";
 import { endpoint, read, write, type Request } from "./wire.ts";
 
 type Access = Pick<ReturnType<typeof account>, "grant" | "status">;
@@ -35,13 +35,13 @@ type Instance = {
   selected?: Inference;
   viewers: Set<View>;
   active: ReturnType<typeof local>;
-  output(key: string): string | undefined;
+  output(key: string, page: number): ReturnType<typeof capture>;
 };
 
 // The existing native directory owns creation keys, immutable project links
 // and the disposable activity index. Only Pi owns conversations and work.
 function supervisor(path: string, access: Access) {
-  const store = platformStore(path, () => false);
+  const store = platformStore(path, () => false, Infinity);
   const { directory, sql } = store;
   const shutdown = new AbortController();
   const instances = new Map<string, Instance>();
@@ -75,7 +75,9 @@ function supervisor(path: string, access: Access) {
     const grant = access.grant(options, benchmark, legacy);
     const { model, requests, tokens } = grant.settings;
     const viewers = new Set<View>();
-    let output: Instance["output"] = () => undefined;
+    let output: Instance["output"] = () => {
+      throw Error("Thread unavailable");
+    };
     const active = local(join(path, "threads", id), {
       threadId: id,
       grant,
@@ -93,7 +95,7 @@ function supervisor(path: string, access: Access) {
       },
       standing: () => initial ?? instructions(p, benchmark),
       services: (sql) => {
-        output = (key) => capturedOutput(sql, key);
+        output = (key, page) => capture(sql, key, page);
         return workspace(p, sql, shutdown.signal);
       },
       report: (head, value) => directory.report(id, head, value),
@@ -119,7 +121,7 @@ function supervisor(path: string, access: Access) {
         throw error;
       }
     });
-    const instance: Instance = { active, viewers, output: (key) => output(key) };
+    const instance: Instance = { active, viewers, output: (key, page) => output(key, page) };
     instances.set(id, instance);
     void active.catch(() => {
       unhealthy.add(id);
@@ -193,7 +195,12 @@ function supervisor(path: string, access: Access) {
           return create(request);
         case "frame": {
           const { frame } = request;
-          if (frame.body.kind !== "attach" && frame.body.kind !== "command") throw Error();
+          if (
+            frame.body.kind !== "attach" &&
+            frame.body.kind !== "command" &&
+            !(frame.body.kind === "resource" && frame.body.action.kind === "upload")
+          )
+            throw Error();
           if (id && frame.threadId !== id) throw Error();
           current ??= get(threadId.parse(frame.threadId));
           id = frame.threadId;
@@ -234,15 +241,40 @@ function supervisor(path: string, access: Access) {
             .strictObject({ generation: z.uuid(), entryId: z.int().positive() })
             .parse(request.cursor);
           const detail = await thread.inspectOperation(cursor);
-          if (detail?.kind !== "shell") return detail;
+          if (!detail || detail.kind === "edit") return detail;
+          const page = z
+            .int()
+            .nonnegative()
+            .parse(request.page ?? 0);
+          const { body, pages, receipt } = current.output(cursor.generation + "/" + detail.callId, page);
+          if (page && !body) return null;
+          if (detail.kind === "pagedEdit") {
+            if (!body || receipt?.pagedEdit !== detail.path) return null;
+            const { before, after } = JSON.parse(body);
+            return {
+              kind: "edit",
+              path: detail.path,
+              before,
+              after,
+              page,
+              pages,
+              firstChange: receipt.firstChange,
+            };
+          }
           const { callId, ...shell } = detail;
-          return { ...shell, output: current.output(cursor.generation + "/" + callId) };
+          if (pages <= 1 && receipt && receipt.state !== "unknown") return { ...shell, output: receipt.text };
+          const output = page
+            ? body
+            : receipt?.state === "unknown" && body
+              ? receipt.text + "\n" + body
+              : (receipt?.text ?? body);
+          return { ...shell, output, page, pages };
         }
         default:
           throw Error();
       }
     }
-    for await (const { seq, request } of read(socket, 256 * 1024)) {
+    for await (const { seq, request } of read(socket, ownerFrameSize + 1024)) {
       if (shutdown.signal.aborted || !Number.isSafeInteger(seq)) break;
       try {
         write(socket, { seq, value: await handle(request) });
@@ -312,7 +344,6 @@ export async function serve(path: string, access: Access) {
     }
     service = supervisor(path, access);
     await service.recover();
-    server.maxConnections = 64;
     server.listen(file);
     await once(server, "listening");
     chmodSync(file, 0o600);

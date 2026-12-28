@@ -209,3 +209,33 @@ test("private owner review binds the exact pending command, including after rest
   assert.equal(await c.thread.reviewOperation(id), undefined);
   assert.equal(readFileSync(join(repo, "result"), "utf8"), "unique-marker\n");
 });
+
+test("search, patches and shell output support continuation beyond the pilot cutoffs", linux, async (t) => {
+  const { repo, run, propose } = await setup(t);
+  const path = "large";
+  writeFileSync(join(repo, path), "prefix\n".repeat(610000) + "tail-marker");
+  assert.match((await run("weave_search", { path, query: "tail-marker" })).text!, /610001/);
+  assert.equal((await run("weave_patch", { path, oldText: "tail-marker", text: "done" })).state, "succeeded");
+  const shell = await propose("weave_shell", { command: "printf '%070000d' 123" });
+  shell.op.key = "7";
+  shell.op.callId = "7";
+  assert.match((await shell.start())!.text!, /outputId 7 page 1/);
+  const last = await run("weave_read", { path: ".", outputId: "7", page: 2 });
+  assert.match(last.text!, /123$/);
+  assert.equal((await run("weave_read", { path: ".", outputId: "8", page: 0 })).state, "failed");
+});
+
+test("search pages include late matches without exposing prefixes of binary files", linux, async (t) => {
+  const { repo, run } = await setup(t);
+  writeFileSync(join(repo, "binary"), "needle-private\n\0");
+  writeFileSync(join(repo, "lines"), ("needle" + "a".repeat(64) + "\n").repeat(600) + "needle-last");
+  const first = (await run("weave_search", { query: "needle" })).text!;
+  assert.doesNotMatch(first, /needle-private/);
+  const offset = Number(first.match(/continue with offset (\d+)/)?.[1]);
+  assert.ok(offset > 0);
+  assert.match((await run("weave_search", { query: "needle", offset })).text!, /needle-last/);
+  writeFileSync(join(repo, "emoji"), "a".repeat(32767) + "🌱");
+  const head = (await run("weave_read", { path: "emoji" })).text!;
+  assert.match(head, /continue at byte 32767/);
+  assert.match((await run("weave_read", { path: "emoji", offset: 32767 })).text!, /🌱/);
+});

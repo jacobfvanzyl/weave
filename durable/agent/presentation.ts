@@ -59,6 +59,8 @@ export const commands = [
   ["help", "Keyboard shortcuts"],
   ["model", "Choose a model for this Thread"],
   ["effort", "Change reasoning effort"],
+  ["attach", "Stage a local UTF-8 file or JPEG · /attach PATH"],
+  ["remove", "Remove the staged attachment"],
   ["activity", "Updates, commands and saved edits"],
   ["queue", "Inspect and withdraw follow-ups"],
   ["usage", "Model requests and token usage"],
@@ -216,7 +218,7 @@ export function describe(detail: Detail) {
   // A bounded diff avoids locking the editor on pathological repeated lines.
   const patch = createPatch(safe(path), before, after, "", "", { context: 3, timeout: 120 });
   if (!patch) return [blue("Before"), safe(before), "", blue("After"), safe(after)].join("\n");
-  if (before === after) return "No content changes";
+  if (before === after) return detail.pages ? "No changes on this page" : "No content changes";
   return safe(patch)
     .split("\n")
     .slice(2)

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { writeFileSync, chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -649,4 +649,22 @@ test("long Activity opens on the latest tool and stays separate from the chat vi
   send("\x1b");
   send("\x1b");
   assert.doesNotMatch(await text(), /check number/);
+});
+
+test("an attachment stays local until a separate send and can be removed", async (t) => {
+  const { s, commands, send, type, text } = await terminal(t);
+  const dir = mkdtempSync(join(tmpdir(), "weave-attachment-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "sample.txt");
+  writeFileSync(file, "sample");
+  type("/attach " + file);
+  send("\r");
+  assert.match(await text(), /Attached.*sample.txt/);
+  assert.equal(s.draft.file?.data, Buffer.from("sample").toString("base64"));
+  assert.equal(commands.length, 0);
+  type("/remove");
+  send("\r");
+  await text();
+  assert.equal(s.draft.file, undefined);
+  assert.equal(commands.length, 0);
 });

@@ -77,6 +77,9 @@ export type Receipt = ComputeReceipt & {
   page?: import("./publications.ts").Page;
   media?: import("./publications.ts").SavedMedia;
   preview?: { png: string; sha256: string; html?: string };
+  pagedEdit?: string;
+  firstChange?: number;
+  shellCapture?: boolean;
   edit?: { path: string; before: string; after: string };
   retried?: boolean;
 };
@@ -103,6 +106,7 @@ type MaybeAsync<T> = T | Promise<T>;
 export type Service = ComputeService<Operation, Receipt>;
 type Pin = (target: Target) => Promise<{ revision: number; revisionId: string }>;
 export type Services = {
+  ownerFrameSize?: number;
   // A trusted workspace can cover a file or compute operation under its saved
   // grant. This skips the owner prompt only. Dispatch still checks authorization.
   preapproved?(op: Operation): boolean;
@@ -115,6 +119,7 @@ export type Services = {
   preview?: import("./publications.ts").Previewer;
   displays?: Service;
   files: Service & {
+    paging?: boolean;
     directory?(
       target: Target,
       name: string,

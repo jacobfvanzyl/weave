@@ -1,3 +1,4 @@
+import { StringDecoder } from "node:string_decoder";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { lstatSync, realpathSync } from "node:fs";
@@ -7,9 +8,9 @@ import { homedir, tmpdir } from "node:os";
 import { z } from "zod";
 import policy from "../../pandofs/paths.json" with { type: "json" };
 import { fingerprint } from "../../compute/canonical.ts";
-import type { Operation, Receipt, Service, Services, Sql } from "../native/types.ts";
+import type { Operation, Receipt, Services, Sql } from "../native/types.ts";
 import { fileRead } from "../native/file-policy.ts";
-import { budget, type Benchmark } from "./settings.ts";
+import { ownerFrameSize, budget, type Benchmark } from "./settings.ts";
 
 export const project = z.strictObject({
   root: z.string().refine(isAbsolute),
@@ -64,6 +65,7 @@ export function tools(p: Project) {
 }
 
 const inputs = z.object({
+  moreSkills: z.boolean().optional(),
   guides: z.array(z.object({ path: z.string(), text: z.string(), truncated: z.boolean() })),
   skills: z.array(z.object({ path: z.string(), name: z.string(), description: z.string() })),
 });
@@ -71,12 +73,19 @@ type Job = { tool: "context" | "pin" } | { tool: string; args: Operation["args"]
 const result = z.object({
   state: z.enum(["succeeded", "failed", "unknown", "cancelled"]),
   text: z.string(),
+  pagedEdit: z.string().optional(),
+  firstChange: z.int().nonnegative().optional(),
   edit: z.object({ path: z.string(), before: z.string(), after: z.string() }).optional(),
 });
 
 // One short-lived, restricted child per call. No inherited shell environment,
 // SSH agent, request token, Git credentials, caller stdin or journal descriptor.
-async function invoke(p: Project, request: Job, signal?: AbortSignal): Promise<unknown> {
+async function invoke(
+  p: Project,
+  request: Job,
+  signal?: AbortSignal,
+  save?: (body: string) => void,
+): Promise<unknown> {
   const scratch = await mkdtemp(join(tmpdir(), "weave-command-"));
   try {
     if (signal?.aborted) return { state: "cancelled", text: "Cancelled before launch" };
@@ -114,35 +123,85 @@ async function invoke(p: Project, request: Job, signal?: AbortSignal): Promise<u
         }
       }
     }
-    const deadline = AbortSignal.timeout(shell ? 180_000 : 30_000);
-    const abort = signal ? AbortSignal.any([signal, deadline]) : deadline;
-    abort.addEventListener("abort", stop, { once: true });
-    child.once("exit", stop); // end descendants even when the command backgrounds them
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stalled = false;
+    function progress() {
+      if (shell) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        stalled = true;
+        stop();
+      }, 30_000);
+    }
+    signal?.addEventListener("abort", stop, { once: true });
+    child.once("exit", stop);
     child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify({ ...p, ...request, policy }));
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    const max = shell ? 32768 : 1 << 20;
-    function collect(chunk: Buffer) {
-      if (bytes < max) chunks.push(chunk.subarray(0, max - bytes));
-      bytes += chunk.length;
+    let pending = "",
+      first = "",
+      pages = 0,
+      failed = false;
+    const stdout = new StringDecoder(),
+      stderr = new StringDecoder();
+    function store(body: string) {
+      if (failed) return;
+      try {
+        if (!save) throw Error("Unexpected helper page");
+        save(body);
+        if (pages === 0) first = body;
+        pages++;
+      } catch {
+        failed = true;
+        stop();
+      }
     }
-    child.stdout.on("data", collect);
-    if (shell) child.stderr.on("data", collect);
-    else child.stderr.resume();
+    function collect(text: string) {
+      if (failed) return;
+      progress();
+      pending += text;
+      if (shell) {
+        while (pending.length > 32768) {
+          const end = /[\uD800-\uDBFF]/.test(pending[32767]) ? 32767 : 32768;
+          store(pending.slice(0, end));
+          pending = pending.slice(end);
+        }
+      } else {
+        let end;
+        while ((end = pending.indexOf("\n")) >= 0) {
+          const line = pending.slice(0, end);
+          pending = pending.slice(end + 1);
+          if (line.startsWith('{"before":')) store(line);
+          else first = line;
+        }
+      }
+    }
+    progress();
+    child.stdout.on("data", (chunk) => collect(stdout.write(chunk)));
+    child.stderr.on("data", (chunk) => (shell ? collect(stderr.write(chunk)) : progress()));
     try {
       const [code, killed] = await once(child, "close");
-      const output = Buffer.concat(chunks).toString();
-      if (killed) return { state: "unknown", text: "Interrupted after launch. Check for partial effects." };
+      collect(stdout.end() + stderr.end());
+      if (shell && pending) store(pending);
+      if (failed || killed)
+        return {
+          state: "unknown",
+          text:
+            (failed
+              ? "Could not save output."
+              : stalled
+                ? "Project operation stalled."
+                : "Interrupted after launch.") + " Check Activity for partial effects.",
+        };
       if (shell)
         return {
           state: code === 0 ? "succeeded" : "failed",
-          text: "Exit " + code + "\n" + output + (bytes > max ? "\n[truncated at 32768 bytes]" : ""),
+          text: "Exit " + code + "\n" + first,
         };
-      if (code !== 0 || bytes > max) throw Error("Project helper did not return a result");
-      return JSON.parse(output);
+      if (code !== 0 || pending) throw Error("Project helper did not return a result");
+      return JSON.parse(first);
     } finally {
-      abort.removeEventListener("abort", stop);
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -164,7 +223,10 @@ export async function instructions(p: Project, experiment?: Benchmark) {
         (p.yolo
           ? "Edits and weave_shell run without confirmation. Ask about ambiguous intent before destructive changes. "
           : "Edits and each weave_shell call require a decision. ") +
-        "Use the shell for Git, tests and builds. It starts fresh at the root, with no network or owner credentials. Commands have 180 seconds. Check exit status. Never work around a denial.",
+        "Use the shell for Git, tests and builds. It starts fresh at the root, with no network or owner credentials. Check exit status. Never work around a denial.",
+    ...(context.moreSkills
+      ? ["More project skills available via weave_read with path . and skillsOffset " + context.skills.length]
+      : []),
     ...(experiment ? [budget(experiment)] : []),
     ...context.guides.map(
       (g) =>
@@ -200,10 +262,24 @@ async function serial<T>(key: string, fn: () => Promise<T>) {
   }
 }
 
-// Called only with the key of a shell proposal verified by its owning Thread.
-export function capturedOutput(sql: Sql, key: string): string | undefined {
-  const [row] = sql("SELECT receipt FROM agent_receipts WHERE key=?", key);
-  if (row?.receipt) return (JSON.parse(String(row.receipt)) as Receipt).text;
+// Keys are scoped to this Thread and generation. Only the owner can read
+// edit pages. The model can page a completed shell capture by its call ID.
+export function capture(sql: Sql, key: string, page: number) {
+  const [row] = sql("SELECT body FROM agent_pages WHERE key=? AND page=?", key, page);
+  const [last] = sql("SELECT max(page) AS last FROM agent_pages WHERE key=?", key);
+  const [record] = sql("SELECT receipt FROM agent_receipts WHERE key=?", key);
+  const receipt = record?.receipt ? (JSON.parse(String(record.receipt)) as Receipt) : undefined;
+  return {
+    body: row ? (JSON.parse(String(row.body)) as string) : undefined,
+    pages: Number(last?.last ?? -1) + 1,
+    receipt,
+  };
+}
+
+function continuation(id: string, page: number, pages: number) {
+  return page + 1 < pages
+    ? "\n[continue with weave_read path . outputId " + id + " page " + (page + 1) + " of " + pages + " pages]"
+    : "";
 }
 
 export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): Promise<Services> {
@@ -212,6 +288,7 @@ export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): P
   const defaults = { tree: grant, compute: p.readOnly ? null : "local" };
   sql("CREATE TABLE IF NOT EXISTS agent_revision(id INTEGER PRIMARY KEY, version INTEGER, digest TEXT)");
   sql("CREATE TABLE IF NOT EXISTS agent_receipts(key TEXT PRIMARY KEY, hash TEXT, receipt TEXT)");
+  sql("CREATE TABLE IF NOT EXISTS agent_pages(key TEXT, page INTEGER, body TEXT, PRIMARY KEY(key,page))");
   const current = async () => {
     const { revisionId } = z
       .object({ revisionId: z.string().regex(/^[a-f0-9]{64}$/) })
@@ -238,12 +315,12 @@ export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): P
     (op.name === "weave_shell"
       ? op.service === "compute" && op.target.compute === "local"
       : op.service === "files");
-  const service: Service & { pin: typeof pin } = {
+  const service: Services["files"] & { pin: typeof pin } = {
+    paging: true,
     pin,
-    resolve({ tree, name, compute, args }) {
+    resolve({ tree, name, compute }) {
       if (tree !== grant || !allowed.includes(name) || (name === "weave_shell" && compute !== "local"))
         return null;
-      if (JSON.stringify(args).length > 64000) return null;
       return { ...defaults, grant };
     },
     authorized,
@@ -268,13 +345,33 @@ export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): P
           await hash(op),
         );
         if (!claim.length) return reconcile(op);
+        let pages = 0;
+        const save = (body: string) => {
+          sql("INSERT INTO agent_pages VALUES(?,?,?)", op.key, pages++, JSON.stringify(body));
+        };
+        const output = () => {
+          const page = Number(args.page ?? 0);
+          const id = String(args.outputId);
+          if (!/^\d+$/.test(id) || !Number.isSafeInteger(page) || page < 0) return;
+          const prefix = op.key.slice(0, op.key.lastIndexOf("/") + 1);
+          const saved = capture(sql, prefix + id, page);
+          if (!saved.receipt?.shellCapture || saved.body === undefined) return;
+          return { state: "succeeded", text: saved.body + continuation(id, page, saved.pages) };
+        };
         const r: Receipt = result.parse(
-          await invoke(
-            p,
-            { tool: name, args, revisionId: t.revisionId },
-            lifetime && signal ? AbortSignal.any([lifetime, signal]) : (lifetime ?? signal),
-          ),
+          name === "weave_read" && args.outputId !== undefined
+            ? (output() ?? { state: "failed", text: "No such shell output page" })
+            : await invoke(
+                p,
+                { tool: name, args, revisionId: t.revisionId },
+                lifetime && signal ? AbortSignal.any([lifetime, signal]) : (lifetime ?? signal),
+                save,
+              ),
         );
+        if (name === "weave_shell" && pages) {
+          r.shellCapture = true;
+          r.text += continuation(op.callId, 0, pages);
+        }
         if (fileRead(name)) r.revision = t.revision;
         else {
           const after = await current().catch(() => undefined);
@@ -288,6 +385,7 @@ export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): P
     reconcile,
   };
   return {
+    ownerFrameSize,
     defaults,
     session: () => null,
     files: service,

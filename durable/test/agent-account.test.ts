@@ -278,3 +278,54 @@ test("blocking Pi compaction keeps the journal and charges the same turn", async
   assert.ok(c.events().some((e) => e.kind === "input" && e.text === "original user request"));
   assert.equal((await c.thread.usage()).reserved, 3);
 });
+
+test("personal requests count temporary refusals and never replay a dropped connection", async (t) => {
+  const { a, login, usage } = setup(t);
+  await login();
+  await a.check();
+  const c = await open(t, fixtures, a.grant(options.parse({})));
+  const send = globalThis.fetch;
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init: RequestInit) => {
+    attempts++;
+    if (attempts === 1) return new Response(null, { status: 429 });
+    if (attempts >= 3) throw Error("private connection error");
+    return send(input, init);
+  });
+  await c.submit("one", "work");
+  assert.equal((await c.wait("turnEnded")).outcome.kind, "completed");
+  assert.equal((await c.thread.usage()).reserved, 2);
+  assert.equal(usage.requests.length, 1);
+  await c.submit("two", "work");
+  const end = (await c.wait("turnEnded", 2)).outcome;
+  assert.ok(end.kind === "failed");
+  assert.match(end.message, /Delivery is uncertain/);
+  assert.equal(attempts, 3);
+});
+
+test("the personal timeout follows streaming activity and expires on silence", async (t) => {
+  const { interactive, failures } = await import("../native/interactive.ts");
+  const client = interactive(async () => true, 100);
+  let push!: () => void;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_input: unknown, init: RequestInit) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            push = () => controller.enqueue(new Uint8Array([42]));
+            init.signal!.addEventListener("abort", () => controller.error(Error("stalled")));
+          },
+        }),
+      ),
+  );
+  const reader = (await client.request("https://example.invalid", {})).body!.getReader();
+  for (let i = 0; i < 6; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    push();
+    assert.equal((await reader.read()).done, false);
+  }
+  await assert.rejects(reader.read(), /stalled/);
+  assert.equal(client.error(), failures.idle);
+});

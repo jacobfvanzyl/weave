@@ -7,7 +7,7 @@ import { openDirectory } from "../native/directory.ts";
 
 // The directory owns reservations and installation policy. Each Thread
 // remains a separate Pi database and has its own exclusive writer lock.
-export function platformStore(path: string, allow: Allow) {
+export function platformStore(path: string, allow: Allow, threadLimit?: number) {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   const meta = statSync(path);
   if (meta.mode & 0o077 || meta.uid !== process.getuid?.())
@@ -29,7 +29,7 @@ export function platformStore(path: string, allow: Allow) {
       throw err;
     }
   };
-  const directory = openDirectory(sql, atomic, (id) => id, allow);
+  const directory = openDirectory(sql, atomic, (id) => id, allow, allow, threadLimit);
   return { path, sql, atomic, directory, close: () => db.close() };
 }
 export type Store = ReturnType<typeof platformStore>;

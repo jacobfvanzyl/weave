@@ -10,16 +10,17 @@ export const protocol: Protocol = "weave.thread.v2";
 // rejection, so leave its contents to validCommand below.
 const envelope = compile({ ...schema, $defs: { ...schema.$defs, Action: {} } });
 export type Incoming =
-  (Omit<Command, "action"> & { action: unknown }) | Extract<Frame["body"], { kind: "manage" }>;
+  | (Omit<Command, "action"> & { action: unknown })
+  | Extract<Frame["body"], { kind: "manage" }>;
 type Envelope = Omit<Frame, "body"> & { body: Exclude<Frame["body"], Command> | Incoming };
 const actionSchema = compile({ $defs: schema.$defs, $ref: "#/$defs/Action" });
 const id = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
-export function validate(frame: unknown, threadId: string, view: View) {
+export function validate(frame: unknown, threadId: string, view: View, maxFrame = 128 * 1024) {
   if (
     !frame ||
     typeof frame !== "object" ||
-    JSON.stringify(frame).length > 128 * 1024 ||
+    JSON.stringify(frame).length > maxFrame ||
     !envelope.check(frame)
   )
     throw Error("Invalid envelope");

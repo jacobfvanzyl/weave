@@ -178,7 +178,9 @@ export class Thread {
                 turnId: s.turn.id,
                 first: s.turn.spent === 1,
                 inference: s.inference ? copy(s.inference.current) : undefined,
-                standing: s.standing,
+                standing: tools.files.paging
+                  ? s.standing?.replace("Commands have 180 seconds. Check exit status.", "Check exit status.")
+                  : s.standing,
               };
             });
             if (!reservation || !reservation.first || reservation.standing !== undefined || !options.standing)
@@ -358,7 +360,9 @@ export class Thread {
         const item = project(entry);
         if (item?.kind === "toolEnded" && item.edit) {
           const result = await stored(pi, { kind: "edit", entryId });
-          return result.kind === "edit" ? result : null;
+          return result.kind === "edit"
+            ? result
+            : { kind: "pagedEdit" as const, callId: item.callId, path: item.edit };
         }
         if (item?.kind !== "toolProposed" || item.tool !== "weave_shell") return null;
         const shell = { kind: "shell" as const, callId: item.callId };
@@ -464,7 +468,7 @@ export class Thread {
 
   async receive(frame: unknown, view: View, queuedOnly = false) {
     const read = await this.#serial(async () => {
-      const b = validate(frame, this.threadId, view);
+      const b = validate(frame, this.threadId, view, view.owner ? this.services.ownerFrameSize : undefined);
       if (b.kind === "attach") {
         view.attach(false);
         const state = await this.#publish();

@@ -1,3 +1,4 @@
+import { failures } from "./interactive.ts";
 import type {
   Conversation,
   EntryRecord,
@@ -106,6 +107,9 @@ function terminal(turn: Turn, sub: SubmissionRecord, settings: Settings, answer?
     (answer?.model?.[0]?.role === "assistant" && answer.model[0].stopReason === "length")
   )
     return failed(outputLimit);
+  if (settings.requests === null && sub.reason === "model_error") {
+    for (const message of Object.values(failures)) if (sub.detail === message) return failed(message);
+  }
   if (sub.status === "done") return { kind: "completed" };
   return failed(
     settings.requests !== null && turn.spent >= settings.requests

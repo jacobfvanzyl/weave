@@ -17,6 +17,7 @@ type Status = ReturnType<ReturnType<typeof account>["status"]> & {
   threads: number;
   unhealthy: string[];
 };
+export type PickedFile = { name: string; mediaType: string; data: string };
 export type Listing = Options &
   Partial<Benchmark> & {
     model?: string;
@@ -51,6 +52,7 @@ async function dial(path: string, signal?: AbortSignal) {
 export async function connect(path: string, expectedOwner?: string, signal?: AbortSignal) {
   const socket = await dial(path, signal);
   const pending = new Map<number, PromiseWithResolvers<unknown>>();
+  const uploads = new Map<string, number>();
   const replies = new Map<string, Reply>();
   let seq = 0,
     current: Transcript | undefined;
@@ -61,6 +63,11 @@ export async function connect(path: string, expectedOwner?: string, signal?: Abo
         if (message.frame) {
           if (!current) throw Error();
           const frame = message.frame as Frame;
+          if (frame.body.kind === "resourceResult") {
+            const { key, result } = frame.body;
+            if (result.kind === "upload") uploads.set(key, result.next);
+            continue;
+          }
           const batch = current.receive(frame);
           const body = frame.body;
           if (body.kind === "accepted" || body.kind === "rejected") replies.set(body.key, body);
@@ -138,9 +145,36 @@ export async function connect(path: string, expectedOwner?: string, signal?: Abo
       return current.state;
     },
     review: (requestId: string) => call<Review | null>({ kind: "review", requestId }),
-    inspect: (cursor: Cursor) => call<Detail | null>({ kind: "inspect", cursor }),
+    inspect: (cursor: Cursor, page = 0) => call<Detail | null>({ kind: "inspect", cursor, page }),
     receipt: (generation: string, key: string, hash: string) =>
       call<Awaited<ReturnType<Thread["receipt"]>>>({ kind: "receipt", generation, key, hash }),
+    async upload(id: string, file: PickedFile) {
+      if (!current) throw Error("Attach first");
+      const generation = current.state.head.generation;
+      const { name, mediaType, data } = file;
+      for (let offset = 0; offset < data.length; ) {
+        const key = randomUUID();
+        const part = data.slice(offset, offset + 96 * 1024);
+        const action = {
+          kind: "upload" as const,
+          id,
+          name,
+          mediaType,
+          size: data.length,
+          offset,
+          data: part,
+        };
+        const body: Body = { kind: "resource", key, generation, action };
+        await call({
+          kind: "frame",
+          frame: { protocol: "weave.thread.v2", threadId: current.threadId, body },
+        });
+        const next = uploads.get(key);
+        uploads.delete(key);
+        if (next !== offset + part.length) throw Error("Attachment not accepted");
+        offset = next;
+      }
+    },
     command,
     submit: (text: string, id: string = randomUUID()) =>
       command(id, { kind: "submit", prompt: [{ kind: "text", text }] }, id),

@@ -1,10 +1,12 @@
 """One request per restricted child. No service, login or journal handles."""
+import codecs
 import fnmatch
 import hashlib
 import json
 import os
 import secrets
 import stat
+import time
 import sys
 import unicodedata
 from contextlib import contextmanager
@@ -13,7 +15,16 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sandbox import restrict
 
 LIMIT = 32768
-FILE = 4 << 20
+# Only the private helper emits progress. Shell output never extends a deadline.
+last_progress = 0
+
+def progress():
+    global last_progress
+    now = time.monotonic()
+    if request.get("tool") != "weave_shell" and now - last_progress > 1:
+        print(".", file=sys.stderr, flush=True)
+        last_progress = now
+
 DIR = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
 changed = "Working tree changed. Inspect the current files before proposing another action."
 
@@ -69,6 +80,7 @@ def revision():
     digest = hashlib.sha256()
     def visit(fd):
         for name in sorted(os.listdir(fd)):
+            progress()
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
             digest.update(os.fsencode(name) + b"\0")
             digest.update(str(metadata(info)).encode())
@@ -84,7 +96,7 @@ def revision():
     return digest.hexdigest()
 
 
-def read(fd, name, start=0, limit=FILE):
+def read(fd, name, start=0, limit=-1):
     info = status(fd, name)
     check(info and stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "Expected a regular file without links")
     with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb") as f:
@@ -112,51 +124,87 @@ def paths(path):
                     yield fd, k, "/".join(names + [base[2:], k] if base != "." else names + [k])
 
 
+def page(rows, args, field="offset"):
+    offset = args.get("offset", 0)
+    result, size = [], 0
+    for i, line in enumerate(rows):
+        progress()
+        if i < offset:
+            continue
+        if result and size + len(line) > LIMIT:
+            result.append(f"[continue with {field} {i}]")
+            break
+        result.append(line)
+        size += len(line) + 1
+    return "\n".join(result)
+
+
 def find(path, args):
     query = args.get("query")
     pattern = args.get("pattern")
-    check((query or pattern) and len(query or pattern) <= 1024)
-    result, size, remaining = [], 0, 64 << 20
+    check(query or pattern)
     for fd, k, candidate in paths(path):
-        if size >= LIMIT or len(result) >= 500 or remaining <= 0:
-            result.append("[truncated — narrow the search]")
-            break
+        progress()
         if pattern:
             if fnmatch.fnmatchcase(candidate, pattern) or (pattern.startswith("**/") and
                                                          fnmatch.fnmatchcase(candidate, pattern[3:])):
-                result.append(candidate)
-                size += len(candidate)
+                yield candidate
             continue
         try:
-            data, _ = read(fd, k)
-            remaining -= len(data)
-            for number, line in enumerate(data.decode().splitlines(), 1):
-                index = line.find(query)
-                if index >= 0:
-                    hit = f"{candidate}:{number}: " + line[max(0, index - 240):index + 600]
-                    result.append(hit)
-                    size += len(hit)
-                    if size >= LIMIT or len(result) >= 500:
-                        break
+            with os.fdopen(os.open(k, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb") as f:
+                info = os.fstat(f.fileno())
+                check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+                # Verify text before returning even a matching prefix.
+                decoder = codecs.getincrementaldecoder("utf-8")()
+                while chunk := f.read(1 << 20):
+                    progress()
+                    check(b"\0" not in chunk)
+                    decoder.decode(chunk)
+                decoder.decode(b"", final=True)
+                f.seek(0)
+                for number, raw in enumerate(f, 1):
+                    progress()
+                    check(b"\0" not in raw)
+                    line = raw.decode().rstrip("\r\n")
+                    index = line.find(query)
+                    if index >= 0:
+                        yield f"{candidate}:{number}: " + line[max(0, index - 240):index + 600]
         except (OSError, ValueError):
             continue
-    return "\n".join(result) or "No matches"
 
 
 def edit(fd, name, args):
     before = status(fd, name)
     data = b""
+    original = ""
     if before:
         data, before = read(fd, name)
-        check(len(data) == before.st_size, "File too large to replace")
+        check(len(data) == before.st_size, changed)
+        original = data.decode()
     text = args["text"]
     if "oldText" in args:
         old = args["oldText"]
-        original = data.decode()
         check(old and original.find(old) >= 0 and original.find(old) == original.rfind(old), "Expected one exact match. Read the file again.")
         text = original.replace(old, text, 1)
     encoded = text.encode()
-    check(len(encoded) <= FILE and b"\0" not in encoded)
+    check(b"\0" not in encoded)
+    # Save both versions before publishing a large edit. Only the completed
+    # receipt exposes these pages to the owner. Never mix them into model text.
+    large = len(data) + len(encoded) > 65536
+    if large:
+        # Align the unchanged tail after a patch, avoiding a false difference
+        # on every subsequent page after an insertion or deletion.
+        start = original.find(old) if "oldText" in args else 0
+        suffix = len(original) - start - len(old) if "oldText" in args else 0
+        longest = max(len(original), len(text)) - suffix
+        suffix -= min(suffix, LIMIT - longest % LIMIT)
+        left, right = len(original) - suffix, len(text) - suffix
+        for i in range(0, max(left, right), LIMIT):
+            print(json.dumps({"before": original[i:min(i+LIMIT, left)],
+                              "after": text[i:min(i+LIMIT, right)]}), flush=True)
+        for i in range(left, len(original), LIMIT):
+            part = original[i:i+LIMIT]
+            print(json.dumps({"before": part, "after": part}), flush=True)
     tmp = ".agent-" + secrets.token_hex(16)
     handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
     try:
@@ -181,7 +229,10 @@ def edit(fd, name, args):
             pass
     os.fsync(fd)
     result = {"state": "succeeded", "text": f"Wrote {len(encoded)} bytes"}
-    if len(data) + len(encoded) <= 65536:
+    if large:
+        result["pagedEdit"] = args["path"]
+        result["firstChange"] = start // LIMIT
+    else:
         result["edit"] = {"path": args["path"], "before": data.decode(), "after": text}
     return result
 
@@ -189,12 +240,16 @@ def edit(fd, name, args):
 def files(tool, args):
     path = args.get("path", ".")
     names = parts(path)
+    if tool == "weave_read" and "skillsOffset" in args:
+        skills = context(request["focus"], True)["skills"]
+        rows = (json.dumps(skill, ensure_ascii=False) for skill in skills)
+        return page(rows, {"offset": args["skillsOffset"]}, "skillsOffset") or "No more skills"
     if tool == "weave_list":
         with directory(names) as fd:
             entries = sorted(k for k in os.listdir(fd) if not hidden(k))
-            return "\n".join(entries[:500] + (["[truncated]"] if len(entries) > 500 else []))
+            return page(entries, args)
     if tool in ("weave_glob", "weave_search"):
-        return find(path, args)
+        return page(find(path, args), args) or "No matches"
     check(names)
     with directory(names[:-1]) as fd:
         name = names[-1]
@@ -205,6 +260,13 @@ def files(tool, args):
         if tool == "weave_read":
             start = args.get("offset", 0)
             data, info = read(fd, name, start, min(LIMIT, args.get("length", LIMIT)))
+            # Never split a valid UTF-8 character across continuation pages.
+            if start + len(data) < info.st_size:
+                decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+                decoder.decode(data)
+                remainder = decoder.getstate()[0]
+                if remainder and len(remainder) < len(data):
+                    data = data[:-len(remainder)]
             end = start + len(data)
             suffix = f"\n[continue at byte {end} of {info.st_size}]" if end < info.st_size else ""
             return data.decode(errors="replace") + suffix
@@ -229,14 +291,21 @@ def run(req):
         # Exec in the checked directory with the same Landlock and seccomp
         # domain. Close stdin so a command cannot consume owner input.
         os.dup2(os.open("/dev/null", os.O_RDONLY), 0)
-        os.execv("/bin/bash", ["bash", "--noprofile", "--norc", "-c", req["args"]["command"]])
+        command = req["args"]["command"]
+        # Linux bounds a single exec argument even when the total fits.
+        if len(command.encode()) >= 32 * os.sysconf("SC_PAGESIZE"):
+            script = os.path.join(os.environ["TMPDIR"], "command")
+            with open(script, "x", encoding="utf-8") as f:
+                f.write(command)
+            os.execv("/bin/bash", ["bash", "--noprofile", "--norc", script])
+        os.execv("/bin/bash", ["bash", "--noprofile", "--norc", "-c", command])
     text = files(req["tool"], req["args"])
     if isinstance(text, dict):
         return text
-    return {"state": "succeeded", "text": text[:LIMIT + 128]}
+    return {"state": "succeeded", "text": text}
 
 
-def context(focus):
+def context(focus, all_skills=False):
     # Only approved project paths, from the root through the chosen folder.
     names = parts(focus)
     guides = []
@@ -248,7 +317,7 @@ def context(focus):
             for file in ("AGENTS.override.md", "AGENTS.md", "CLAUDE.md"):
                 if status(fd, file) is not None:
                     path = "/".join(folder + [file])
-                    raw, info = read(fd, file, limit=min(24000, left))
+                    raw, info = read(fd, file, limit=left)
                     left -= len(raw)
                     guides.append({"path": path, "text": raw.decode(errors="replace"),
                                    "truncated": len(raw) != info.st_size})
@@ -257,9 +326,9 @@ def context(focus):
             root = "/".join(folder + [source, "skills"])
             try:
                 for fd, file, path in paths(root):
-                    if file != "SKILL.md" or len(skills) >= 64:
+                    if file != "SKILL.md":
                         continue
-                    data, _ = read(fd, file, limit=4096)
+                    data, _ = read(fd, file)
                     fields = {}
                     for line in data.decode(errors="replace").splitlines()[1:]:
                         if line.strip() == "---":
@@ -267,10 +336,17 @@ def context(focus):
                         key, _, value = line.partition(":")
                         fields[key.strip()] = value.strip().strip("\"'")
                     if fields.get("disable-model-invocation", "").lower() != "true":
-                        skills.append({"path": path, "name": fields.get("name", path.split("/")[-2])[:96],
-                                       "description": fields.get("description", "")[:300]})
+                        skills.append({"path": path, "name": fields.get("name", path.split("/")[-2]),
+                                       "description": fields.get("description", "")})
             except (OSError, ValueError):
                 pass
+    if all_skills:
+        return {"skills": skills}
+    size = 0
+    for index, skill in enumerate(skills):
+        size += len(json.dumps(skill))
+        if size > LIMIT:
+            return {"guides": guides, "skills": skills[:index], "moreSkills": True}
     return {"guides": guides, "skills": skills}
 
 

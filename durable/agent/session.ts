@@ -1,7 +1,8 @@
+import { ownerFrameSize } from "./settings.ts";
 import { fingerprint } from "../../compute/canonical.ts";
 import type { Action } from "../../protocol/thread/v2.ts";
 import { Transcript, type Request, type State } from "../ag-ui/transcript.ts";
-import type { Client, Listing } from "./client.ts";
+import type { Client, Listing, PickedFile } from "./client.ts";
 import type { Inference, InferenceState } from "../native/types.ts";
 import { History, type Tool } from "./history.ts";
 
@@ -21,7 +22,8 @@ export type Port = Pick<
   | "list"
   | "modelOptions"
   | "chooseModel"
->;
+> &
+  Partial<Pick<Client, "upload">>;
 export type ModelOptions = Awaited<ReturnType<Port["modelOptions"]>>;
 export type Route = { owner: string; open(signal?: AbortSignal): Promise<Port> };
 export type Mode = "send" | "steer" | "queue";
@@ -34,6 +36,7 @@ type Proof = {
   sentText?: string;
 };
 export type Draft = {
+  file?: PickedFile;
   message?: Target & { text: string };
   answer?: { id: string; text: string };
   pending?: Proof;
@@ -258,10 +261,10 @@ export class ThreadSession {
     return this.#port === port && this.#current(request, "tool_call") ? detail : null;
   }
 
-  async inspect(tool: Tool) {
+  async inspect(tool: Tool, page = 0) {
     const port = this.#port;
     if (!port || !this.connected || (!tool.edit && tool.name !== "weave_shell")) return null;
-    const detail = await port.inspect(tool.edit?.cursor ?? tool.cursor);
+    const detail = await port.inspect(tool.edit?.cursor ?? tool.cursor, page);
     return this.#port === port ? detail : null;
   }
 
@@ -302,12 +305,26 @@ export class ThreadSession {
     this.changed();
   }
 
+  attach(file?: PickedFile) {
+    if (this.busy || this.draft.pending) return this.#warn("Wait for the pending message.");
+    if (this.#save({ ...this.draft, file, message: undefined }))
+      this.#warn(
+        file
+          ? "Attached " + file.name + " · type a message to send or /remove to discard"
+          : "Attachment removed",
+      );
+  }
+
   send(transform: (text: string) => string = (text) => text) {
     const draft = this.draft.message;
     if (!draft?.text.trim()) return;
     if (this.stale) return this.#warn("Turn changed. Confirm the new destination first.");
     const steer = draft.mode === "steer";
-    const prompt = [{ kind: "text" as const, text: transform(draft.text) }];
+    const file = this.draft.file;
+    const prompt = [
+      { kind: "text" as const, text: transform(draft.text) },
+      ...(file ? [{ kind: "attachment" as const, id: crypto.randomUUID(), mediaType: file.mediaType }] : []),
+    ];
     return this.#command(
       steer ? draft.turn! : crypto.randomUUID(),
       { kind: steer ? "steer" : "submit", prompt },
@@ -368,6 +385,7 @@ export class ThreadSession {
     const draft = { ...this.draft };
     if (accepted) {
       if (draft.pending?.slot === "message") {
+        delete draft.file;
         // A slow round trip must not eat the beginning of the next draft.
         // Remove only an unchanged, acknowledged prefix. A rewritten draft
         // stays intact and is never submitted automatically.
@@ -405,13 +423,25 @@ export class ThreadSession {
     if (this.busy || this.draft.pending || this.detached) return;
     if (!this.connected || !port || !this.state) return this.#warn("Disconnected. Nothing was sent.");
     if (this.state.closed) return this.#warn("This Thread is closed.");
-    if (JSON.stringify(action).length > 127 * 1024) return this.#warn("Message too long for this Thread.");
+    if (JSON.stringify(action).length > ownerFrameSize - 1024)
+      return this.#warn("Message too long for this Thread.");
     const generation = this.state.head.generation;
     const sentText = slot === "message" ? this.draft.message?.text : undefined;
     const key = action.kind === "submit" ? turnId : crypto.randomUUID();
     this.busy = true;
     this.changed();
     try {
+      if (action.kind === "submit" || action.kind === "steer") {
+        const ref = action.prompt.find((p) => p.kind === "attachment");
+        if (ref) {
+          if (!port.upload || !this.draft.file) return this.#warn("Attachment unavailable.");
+          try {
+            await port.upload(ref.id, this.draft.file);
+          } catch {
+            return this.#warn("Attachment upload failed. Nothing was sent to the model.");
+          }
+        }
+      }
       const hash = await fingerprint({ turnId, action });
       if (this.detached || port !== this.#port) return;
       if (!this.#save({ ...this.draft, pending: { generation, key, hash, slot, sentText } })) return;

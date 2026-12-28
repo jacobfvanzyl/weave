@@ -31,6 +31,7 @@ export function openDirectory(
   objectId: (id: string) => string,
   allow: Allow,
   personal: Allow = allow,
+  threadLimit = 4096,
 ) {
   const versions = templates(sql);
   sql(`CREATE TABLE IF NOT EXISTS threads (
@@ -121,7 +122,7 @@ export function openDirectory(
       if (!(owner ? resolvePersonal(template) : resolve(template, clients)))
         throw new DirectoryError("Template requirements unavailable");
     }
-    if (Number(sql("SELECT COUNT(*) AS n FROM threads")[0].n) >= 4096)
+    if (Number.isFinite(threadLimit) && Number(sql("SELECT COUNT(*) AS n FROM threads")[0].n) >= threadLimit)
       throw new DirectoryError("Directory full");
     const suffix = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(15))))
       .replaceAll("+", "-")

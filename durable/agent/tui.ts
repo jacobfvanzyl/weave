@@ -1,3 +1,4 @@
+import { openSync, fstatSync, closeSync, readFileSync, constants } from "node:fs";
 import { basename, join } from "node:path";
 import { homedir, hostname } from "node:os";
 import {
@@ -101,6 +102,8 @@ function status(s: ThreadSession, page: Page, width: number) {
   const next = s.inference?.next;
   if (next && page === "Thread")
     rows.push(line(width, blue("Next turn") + "   " + oneLine(next.model) + " · " + next.effort));
+  if (page === "Thread" && s.draft.file)
+    rows.push(line(width, blue("Attached · ") + oneLine(s.draft.file.name)));
   if (alert) rows.push(line(width, alert));
   return rows;
 }
@@ -174,6 +177,9 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
   let request: Request | undefined;
   let review: Review | null = null;
   let inspecting: Tool | undefined;
+  let detailPage = 0,
+    detailCount = 0,
+    loading = 0;
   let inspectedState = "";
   let synced = false;
   let lastReport = "";
@@ -370,12 +376,20 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
     }
     choices(kind, options, kind === "Effort" ? model : undefined, direct);
   }
-  async function loadDetail(tool: Tool) {
+  async function loadDetail(tool: Tool, requested?: number): Promise<void> {
+    const index = requested ?? 0;
+    const serial = ++loading;
+    detailPage = index;
+    detailCount = 0;
+    current.scrollToStart();
     const state = (inspectedState = tool.status);
     const summary = timeline(tool) + "\n" + faint(safe(tool.summary));
     detail.setText(summary + "\n\n" + faint("Loading…"));
-    const result = await s.inspect(tool).catch(() => null);
-    if (tool !== inspecting || state !== inspectedState) return;
+    const result = await s.inspect(tool, index).catch(() => null);
+    if (serial !== loading || tool !== inspecting || state !== inspectedState) return;
+    if (requested === undefined && result?.firstChange) return loadDetail(tool, result.firstChange);
+    detailCount = result?.pages ?? 0;
+    const paging = detailCount > 1 ? "\n" + blue("← →  Page " + (index + 1) + " of " + detailCount) : "";
     const text = result
       ? describe(result)
       : tool.name === "weave_shell" || tool.edit
@@ -383,7 +397,7 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
         : tool.name === "weave_edit" || tool.name === "weave_patch"
           ? "No saved diff for this operation."
           : "";
-    detail.setText(summary + (text ? "\n\n" + text : ""));
+    detail.setText(summary + paging + (text ? "\n\n" + text : ""));
     ui.requestRender();
   }
 
@@ -492,6 +506,40 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
     if (text.startsWith("//")) return void s.send((value) => value.slice(1));
     if (!text.startsWith("/")) return void s.send();
     const command = text.trim().slice(1);
+    if (command === "remove") return s.attach();
+    if (command === "attach" || command.startsWith("attach ")) {
+      const path = command
+        .slice(6)
+        .trim()
+        .replace(/^~\//, homedir() + "/");
+      try {
+        const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          const info = fstatSync(fd);
+          if (!info.isFile() || !info.size || info.size > 9 * 1024 * 1024) throw Error();
+          const bytes = readFileSync(fd);
+          const jpeg = bytes.subarray(0, 3).toString("hex") === "ffd8ff";
+          if (
+            !jpeg &&
+            (bytes.length > 256 * 1024 ||
+              /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(
+                new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+              ))
+          )
+            throw Error();
+          return s.attach({
+            name: basename(path),
+            mediaType: jpeg ? "image/jpeg" : "text/plain",
+            data: bytes.toString("base64"),
+          });
+        } finally {
+          closeSync(fd);
+        }
+      } catch {
+        s.notice = "Use /attach PATH with a local text file up to 256 KiB or JPEG up to 9 MiB.";
+        return refresh();
+      }
+    }
     const setting = /^(model|effort)(?:\s+(\S+))?$/.exec(command);
     if (setting) {
       message.setText("");
@@ -554,6 +602,11 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
     if (page === "Model" || page === "Effort") {
       picker?.handleInput(data);
       ui.requestRender();
+      return true;
+    }
+    if (page === "Details" && inspecting && (matchesKey(data, "left") || matchesKey(data, "right"))) {
+      const next = detailPage + (matchesKey(data, "left") ? -1 : 1);
+      if (next >= 0 && next < detailCount) void loadDetail(inspecting, next);
       return true;
     }
     const up = matchesKey(data, "up"),

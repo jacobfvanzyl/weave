@@ -13,9 +13,12 @@ RuntimeDirectoryMode=0700
 NoNewPrivileges=yes
 LimitCORE=0
 KillMode=control-group
-TasksMax=160
-MemoryMax=2304M
-CPUQuota=175%
+# Fair scheduling on a shared computer. Allow bursts on idle cores, then
+# reclaim under pressure. Placement-specific overrides belong in a drop-in.
+CPUWeight=75
+MemoryHigh=40%
+MemoryMax=50%
+TasksMax=512
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=45
