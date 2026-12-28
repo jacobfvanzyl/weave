@@ -192,3 +192,28 @@ fork per generation, and a proven writer barrier **inside the running fork**.
 Verify and store a recoverable return outside the fork before allowing stop
 or deletion. Use the same approval, transfer, PTY, failure and recovery cases
 under a confirmed budget. Keep the assigned Computer path independent.
+
+### Cloudflare Sandboxes follow-up
+
+The [isolated Cloudflare pilot](../../cloud/sandbox/README.md) uses the
+[native Linux API](https://developers.cloudflare.com/sandbox/get-started/).
+The temporary Personal login had Containers write permission. Cloudflare
+rejected application discovery with HTTP 401 and explicitly required
+[Workers Paid](https://developers.cloudflare.com/containers/platform/pricing/).
+The CLI deployment dry run passed. No Worker was deployed and no paid
+instance was created.
+
+Local workerd, SQLite Durable Objects, Pi Durable, Compute, Projects and
+PandoFS Direct ran with a simulated container. Both the fixture and an
+archive of `29da17ec` passed the two builds, read-back, release and
+recreation checks. A separate test checked isolation across two slots,
+grant enforcement, failed digest verification, duplicate suppression,
+receipt retrieval and stale owner rejection.
+
+The Weave run staged 27,404,573 bytes through Direct locally. The first
+Worker request included 79 TypeScript files and used 526,267 bytes. The
+second used 110 bytes and verified cached source content. The recovery
+request sent 526,284 bytes to a fresh directory. This is a selective
+workload transfer. The native verifier stayed on the Mac. Managed latency,
+Linux isolation, remote cleanup and the 5 s readiness target remain
+unverified.

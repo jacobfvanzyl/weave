@@ -1,5 +1,5 @@
 // Explicit opt-in. Only generated commands and a disposable git archive.
-// Both providers run the same tests. The local control is not a Docker run.
+// Cloudflare supports just the continuity cases. Run provider-specific tests separately.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -22,6 +22,8 @@ import { Sandbox, type Template } from "../../compute/engine/sandbox.ts";
 import { dockerSandbox } from "../../compute/engine/docker/sandbox.ts";
 import { running, type ExecutionReport } from "../../compute/service.ts";
 
+import { cfPilot, managed, type Transport } from "./cloudflare-pilot.ts";
+import { workloads } from "../../cloud/sandbox/workload.ts";
 import { select, workspace } from "../agent/workspace.ts";
 import { open } from "./native-client.ts";
 import { grant } from "../native/fixture.ts";
@@ -43,7 +45,7 @@ async function until(box: Sandbox, id: string, done = (r: ExecutionReport) => !r
   }
 }
 
-function pilot(t: TestContext, weave = false) {
+function pilot(t: TestContext, weave = false, cf?: Transport) {
   const base = realpathSync(mkdtempSync("/tmp/weave-wve381-"));
   const root = join(base, "repo");
   const home = join(base, "control");
@@ -102,6 +104,7 @@ function pilot(t: TestContext, weave = false) {
     disconnect = false,
     interrupted = 0,
     permitted = true;
+  const managedTimes: unknown[] = [];
   const losses = new Map<string, () => Promise<void>>();
   function session(id: string, idleMs = 60000) {
     const db = new DatabaseSync(join(home, id + ".db"));
@@ -111,69 +114,71 @@ function pilot(t: TestContext, weave = false) {
       home,
       db: files,
       binary: PANDOFS_ATTACH,
-      local: SANDBOX_IMAGE ? [] : ["control"],
+      local: cf ? ["cf-pilot"] : SANDBOX_IMAGE ? [] : ["control"],
     });
     if (!SANDBOX_IMAGE)
       assert.equal(process.platform, "darwin", "Use the Docker provider or the Mac control");
-    const template: Template = SANDBOX_IMAGE
-      ? dockerSandbox("bazzite", SANDBOX_IMAGE)
-      : {
-          id: "control",
-          route: "trusted-fixture",
-          image: "local-node",
-          capabilities: { os: process.platform, arch: process.arch, tools: ["node"] },
-          online: () => true,
-          open(instance, store) {
-            store.exec("CREATE TABLE IF NOT EXISTS control_paths(instance TEXT, pair TEXT PRIMARY KEY)");
-            const path = join(home, instance);
-            // The verifier and supervisor run outside the command profile.
-            // Only fixed pilot programs run here, never arbitrary user input.
-            let work = "";
-            const m = new LocalMachine({
-              id: "control",
-              root: path,
-              binary: COMPUTE_BINARY!,
-              directory: () => work,
-            });
-            const launch = m.start.bind(m);
-            m.start = async (l) => {
-              work = directory.directory!("control", l.directory!);
-              assert.equal(work, join(home, "copies", l.directory!, "work"));
-              store.prepare("INSERT OR IGNORE INTO control_paths VALUES(?,?)").run(instance, l.directory!);
-              const profile = `(version 1)(deny default)(import "system.sb")
+    const template: Template = cf
+      ? cfPilot(directory, cf, process.env.PILOT_URL!, "a", managedTimes)
+      : SANDBOX_IMAGE
+        ? dockerSandbox("bazzite", SANDBOX_IMAGE)
+        : {
+            id: "control",
+            route: "trusted-fixture",
+            image: "local-node",
+            capabilities: { os: process.platform, arch: process.arch, tools: ["node"] },
+            online: () => true,
+            open(instance, store) {
+              store.exec("CREATE TABLE IF NOT EXISTS control_paths(instance TEXT, pair TEXT PRIMARY KEY)");
+              const path = join(home, instance);
+              // The verifier and supervisor run outside the command profile.
+              // Only fixed pilot programs run here, never arbitrary user input.
+              let work = "";
+              const m = new LocalMachine({
+                id: "control",
+                root: path,
+                binary: COMPUTE_BINARY!,
+                directory: () => work,
+              });
+              const launch = m.start.bind(m);
+              m.start = async (l) => {
+                work = directory.directory!("control", l.directory!);
+                assert.equal(work, join(home, "copies", l.directory!, "work"));
+                store.prepare("INSERT OR IGNORE INTO control_paths VALUES(?,?)").run(instance, l.directory!);
+                const profile = `(version 1)(deny default)(import "system.sb")
             (allow file-map-executable process-exec process-fork sysctl-read file-read-metadata)
             (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/System")
                (subpath "/opt/homebrew") (subpath "/dev") (subpath "/private/etc"))
             (allow file-ioctl (subpath "/dev"))
             (allow file-write* (literal "/dev/null") (literal "/dev/tty"))
             (allow file-read* file-write* (subpath (param "ROOT")) (subpath (param "HOME")))`;
-              const argv = [
-                "/usr/bin/sandbox-exec",
-                "-D",
-                "ROOT=" + work,
-                "-D",
-                "HOME=" + join(path, "home"),
-                "-p",
-                profile,
-                ...("argv" in l ? l.argv : ["/bin/bash", "--noprofile", "--norc", "-c", l.script]),
-              ];
-              return launch({ id: l.id, directory: l.directory, size: l.size, deadline: l.deadline, argv });
-            };
-            return Object.assign(m, {
-              exists: async () => existsSync(path),
-              destroy: async () => {
-                for (const row of store
-                  .prepare("SELECT pair FROM control_paths WHERE instance=?")
-                  .all(instance)) {
-                  const pair = String(row.pair);
-                  assert.match(pair, /^[0-9a-f]{64}$/);
-                  rmSync(join(home, "copies", pair), { recursive: true, force: true });
-                }
-                rmSync(path, { recursive: true, force: true });
-              },
-            });
-          },
-        };
+                const argv = [
+                  "/usr/bin/sandbox-exec",
+                  "-D",
+                  "ROOT=" + work,
+                  "-D",
+                  "HOME=" + join(path, "home"),
+                  "-p",
+                  profile,
+                  ...("argv" in l ? l.argv : ["/bin/bash", "--noprofile", "--norc", "-c", l.script]),
+                ];
+                return launch({ id: l.id, directory: l.directory, size: l.size, deadline: l.deadline, argv });
+              };
+              return Object.assign(m, {
+                exists: async () => existsSync(path),
+                destroy: async () => {
+                  for (const row of store
+                    .prepare("SELECT pair FROM control_paths WHERE instance=?")
+                    .all(instance)) {
+                    const pair = String(row.pair);
+                    assert.match(pair, /^[0-9a-f]{64}$/);
+                    rmSync(join(home, "copies", pair), { recursive: true, force: true });
+                  }
+                  rmSync(path, { recursive: true, force: true });
+                },
+              });
+            },
+          };
     let admitted = 0;
     const capture = directory.capture.bind(directory);
     directory.capture = async (...args) => {
@@ -234,7 +239,10 @@ function pilot(t: TestContext, weave = false) {
       project: catalogue.id,
       defaults: { id: "base", version: "default-node" },
       overrides: new Map([
-        [catalogue.id, { id: SANDBOX_IMAGE ? "rust-node" : "mac-node", version: template.image }],
+        [
+          catalogue.id,
+          { id: cf ? "cf-node" : SANDBOX_IMAGE ? "rust-node" : "mac-node", version: template.image },
+        ],
       ]),
       providers: [template],
       policy: {
@@ -258,6 +266,7 @@ function pilot(t: TestContext, weave = false) {
     read,
     write,
     times,
+    managedTimes,
     root,
     projects,
     catalogue,
@@ -275,12 +284,20 @@ function pilot(t: TestContext, weave = false) {
 
 for (const weave of [false, true]) {
   test("Agent continuity on " + (weave ? "Weave archive" : "fixture"), async (t) => {
-    const f = pilot(t, weave);
+    const url = process.env.PILOT_URL;
+    if (url && SANDBOX_IMAGE) throw Error("Choose a single provider");
+    const cf =
+      url === "simulation"
+        ? ((await (await import("./cloudflare-simulation.mjs")).simulate(t)) as Transport)
+        : url
+          ? managed(url, process.env.PILOT_KEY ?? "")
+          : undefined;
+    const f = pilot(t, weave, cf);
     const threadId = thread();
     const b = f.session(threadId);
     const c = await open(t, (sql) => workspace(f.p, sql, undefined, b), grant(), undefined, {
       threadId,
-      timeoutMs: SANDBOX_IMAGE || weave ? 180000 : 5000,
+      timeoutMs: cf || SANDBOX_IMAGE || weave ? 180000 : 5000,
     });
     let count = 0;
     async function turn(text: string, approve = true) {
@@ -317,22 +334,10 @@ for (const weave of [false, true]) {
     await turn("read notes");
     await turn("run touch refused", false);
     assert.equal(b.state.generation, 0);
-    const build =
-      `node --disable-warning=ExperimentalWarning -e 'const fs=require("node:fs"), mod=require("node:module");
-const begin=performance.now();let files=0;
-for(const path of fs.readdirSync("compute",{recursive:true})){
-  if(!path.endsWith(".ts")) continue;
-  const out="dist/"+path.slice(0,-3)+".mjs";
-  fs.mkdirSync(require("node:path").dirname(out),{recursive:true});
-  fs.writeFileSync(out,mod.stripTypeScriptTypes(fs.readFileSync("compute/"+path,"utf8")));
-  files++;
-}
-console.log("build",files,Math.round(performance.now()-begin));' && node --check dist/canonical.mjs` +
-      (SANDBOX_IMAGE ? ` && cargo -V && printf 'fn main() {}' | rustc - -o dist/smoke && dist/smoke` : "");
-    const cold = await turn(
-      'run test ! -e .git && test ! -e .env && test ! -e private.fixture && test "$(cat notes)" = first && echo warm > "$HOME/sentinel" && echo ok > result && ' +
-        build,
-    );
+    const rust = SANDBOX_IMAGE
+      ? ` && cargo -V && printf 'fn main() {}' | rustc - -o dist/smoke && dist/smoke`
+      : "";
+    const cold = await turn("run " + workloads.cold + rust);
     assert.equal(f.read("result"), "ok\n");
     const first = b.state.instance;
     assert.ok(first);
@@ -340,10 +345,7 @@ console.log("build",files,Math.round(performance.now()-begin));' && node --check
     const readMs = await turn("read result");
     await turn("edit second");
     const editAt = Date.now();
-    const warm = await turn(
-      'run test "$(cat notes)" = second && test -e dist/canonical.mjs && test -e "$HOME/sentinel" && node -p "Date.now()" > seen && ' +
-        build,
-    );
+    const warm = await turn("run " + workloads.warm + rust);
     const visibility = Number(f.read("seen")) - editAt;
     assert.ok(Number.isFinite(visibility));
     assert.equal(b.state.instance, first);
@@ -364,9 +366,7 @@ console.log("build",files,Math.round(performance.now()-begin));' && node --check
     assert.equal(await b.sweep(Number.MAX_SAFE_INTEGER), true);
     const release = ms(releaseStart);
     assert.equal(b.state.instance, null);
-    const recovered = await turn(
-      'run test ! -e "$HOME/sentinel" && test ! -e dist/canonical.mjs && test "$(cat notes)" = second && grep -q ok result && echo continued > next',
-    );
+    const recovered = await turn("run " + workloads.recover);
     assert.notEqual(b.state.instance, first);
     assert.equal(b.state.generation, 2);
     assert.equal(f.read("next"), "continued\n");
@@ -383,6 +383,7 @@ console.log("build",files,Math.round(performance.now()-begin));' && node --check
         release,
         recovered,
         ...f.times,
+        ...(cf && { managed: f.managedTimes }),
         history: files,
       }),
     );
