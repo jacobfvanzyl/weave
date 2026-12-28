@@ -5,6 +5,10 @@ admission, the queue, the durable command ID and retained output. The caller
 chooses whether to include a directory. A Computer can run without any files,
 hosted storage, Weave account or model.
 
+The opt-in [Sandbox Zero pilot](../docs/research/2026-12-28-sandbox-zero.md)
+uses the Node embedding to select a prepared Environment, reuse a private
+instance within a Thread and return changes through PandoFS Direct.
+
 ## Run locally
 
 Use Node 22.19 or newer and Rust 1.95 on macOS or Linux. From this directory

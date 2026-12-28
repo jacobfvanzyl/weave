@@ -9,7 +9,7 @@ import type { Description, Launch, Machine, Page, Remote } from "../contract/mac
 import type { Output, Size } from "../contract/index.ts";
 
 const count = z.int().nonnegative();
-const receipt = z.object({
+export const receipt = z.object({
   id: z.uuid(),
   socket: z.string().regex(/^\/tmp\/compute-[\w-]+\/ctl$/),
   stdout: count,
@@ -45,7 +45,7 @@ type Options = {
   // Trusted resolver on this machine, never a path from a network request.
   directory?: (ref: string) => string;
 };
-const origin = (process: string): Remote => ({ process, stdout: 0, stderr: 0 });
+export const origin = (process: string): Remote => ({ process, stdout: 0, stderr: 0 });
 export class LocalMachine implements Machine {
   readonly description: Description;
   readonly #state: string;
@@ -142,23 +142,7 @@ export class LocalMachine implements Machine {
   }
   async read(remote: Readonly<Remote>): Promise<Page> {
     const r = this.#stateOf(remote.process);
-    const next = { ...remote };
-    const output: Output[] = [];
-    let gap = false;
-    for (const f of r.frames) {
-      const k = f.stream === "stderr" ? "stderr" : "stdout";
-      const b = Buffer.from(f.data, "base64");
-      if (next[k] < f.offset) gap = true;
-      const bytes = b.subarray(Math.max(next[k] - f.offset, 0));
-      if (bytes.length) output.push({ stream: f.stream, bytes });
-      next[k] = Math.max(next[k], f.offset + b.length);
-    }
-    for (const k of ["stdout", "stderr"] as const) {
-      if (next[k] > r[k]) throw Error("Missing output evidence");
-      if (next[k] < r[k]) gap = true;
-      next[k] = r[k];
-    }
-    return { next, output, gap, exit: r.exit ?? undefined };
+    return supervisorPage(remote, r);
   }
   async #control(remote: Remote, control: object) {
     const state = this.#stateOf(remote.process);
@@ -181,4 +165,25 @@ export class LocalMachine implements Machine {
   resize(r: Remote, size: Size) {
     return this.#control(r, { kind: "resize", size });
   }
+}
+
+export function supervisorPage(remote: Readonly<Remote>, r: z.infer<typeof receipt>): Page {
+  if (r.id !== remote.process) throw Error("Session mismatch");
+  const next = { ...remote };
+  const output: Output[] = [];
+  let gap = false;
+  for (const f of r.frames) {
+    const k = f.stream === "stderr" ? "stderr" : "stdout";
+    const b = Buffer.from(f.data, "base64");
+    if (next[k] < f.offset) gap = true;
+    const bytes = b.subarray(Math.max(next[k] - f.offset, 0));
+    if (bytes.length) output.push({ stream: f.stream, bytes });
+    next[k] = Math.max(next[k], f.offset + b.length);
+  }
+  for (const k of ["stdout", "stderr"] as const) {
+    if (next[k] > r[k]) throw Error("Missing output evidence");
+    if (next[k] < r[k]) gap = true;
+    next[k] = r[k];
+  }
+  return { next, output, gap, exit: r.exit ?? undefined };
 }

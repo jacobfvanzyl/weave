@@ -16,9 +16,9 @@ export async function open(
   services: Options["services"] = connectedFixtures,
   model = grant(),
   instructions?: string,
-  config?: Partial<Pick<Options, "standing" | "initialTemplate" | "resolveTemplate" | "resources" | "report">> & { owner?: boolean },
+  config?: Partial<Pick<Options, "standing" | "initialTemplate" | "resolveTemplate" | "resources" | "report">> & { owner?: boolean; threadId?: string; timeoutMs?: number },
 ) {
-  const threadId = "wt-" + randomBytes(16).toString("base64url");
+  const threadId = config?.threadId ?? "wt-" + randomBytes(16).toString("base64url");
   const frame = (body: unknown) => ({ protocol: "weave.thread.v2", threadId, body });
   const dir = await mkdtemp(join(tmpdir(), "native-"));
   let current: Awaited<ReturnType<typeof local>>, view: View, err: unknown;
@@ -56,7 +56,7 @@ export async function open(
   });
   const events = () => frames.filter((f) => f.kind === "entry").map((f) => f.item);
   const wait = async <K extends Item["kind"]>(kind: K, n = 1) => {
-    for (let i = 0; i < 500; i++) {
+    for (let i = 0; i < (config?.timeoutMs ?? 5000) / 10; i++) {
       if (err) throw err;
       const found = events().filter((e) => e.kind === kind);
       if (found.length >= n) return found[n - 1] as Extract<Item, { kind: K }>;

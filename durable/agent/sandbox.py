@@ -1,4 +1,4 @@
-"""Linux-only, unprivileged command boundary for a trusted, owner-selected checkout.
+"""Unprivileged Linux commands and macOS file tools for a trusted checkout.
 
 The service supplies a clean environment, a private scratch directory and pipes.
 No network, user home, service socket or credential directory is granted. This
@@ -19,6 +19,20 @@ def require(result):
 
 
 def restrict():
+    if sys.platform == "darwin" and os.environ.get("WEAVE_SANDBOX_FILES") == "1":
+        # File tools and revision pins only. No exec (including the local
+        # shell), network or access to the service's credentials or journal.
+        lib = c.CDLL("/usr/lib/libsandbox.dylib")
+        error = c.c_char_p()
+        profile = b"""(version 1)(deny default)
+            (allow file-read-metadata)
+            (allow file-read* file-write* (subpath (param "ROOT")))
+            (allow file-read* (subpath "/System/Library") (subpath "/usr/lib")
+                (subpath "/Library/Developer/CommandLineTools"))"""
+        args = (c.c_char_p * 3)(b"ROOT", os.getcwdb(), None)
+        if lib.sandbox_init_with_parameters(profile, 0, args, c.byref(error)) != 0:
+            raise RuntimeError("File sandbox unavailable")
+        return
     if platform.machine() not in ("x86_64", "aarch64") or sys.platform != "linux":
         raise RuntimeError("Unsupported platform")
     libc = c.CDLL(None, use_errno=True)

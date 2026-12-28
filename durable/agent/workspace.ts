@@ -7,6 +7,8 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { z } from "zod";
 import policy from "../../pandofs/paths.json" with { type: "json" };
+import type { Sandbox } from "../../compute/engine/sandbox.ts";
+import { sandboxShell } from "./sandbox.ts";
 import { fingerprint } from "../../compute/canonical.ts";
 import type { Operation, Receipt, Services, Sql } from "../native/types.ts";
 import { fileRead } from "../native/file-policy.ts";
@@ -85,6 +87,7 @@ async function invoke(
   request: Job,
   signal?: AbortSignal,
   save?: (body: string) => void,
+  sandboxFiles = false,
 ): Promise<unknown> {
   const scratch = await mkdtemp(join(tmpdir(), "weave-command-"));
   try {
@@ -95,6 +98,7 @@ async function invoke(
       stdio: "pipe",
       detached: true,
       env: {
+        ...(sandboxFiles && !shell ? { WEAVE_SANDBOX_FILES: "1" } : {}),
         PATH: "/usr/bin:/bin",
         LANG: "C.UTF-8",
         HOME: scratch,
@@ -282,17 +286,32 @@ function continuation(id: string, page: number, pages: number) {
     : "";
 }
 
-export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): Promise<Services> {
-  const grant = await fingerprint(p);
+export async function workspace(
+  p: Project,
+  sql: Sql,
+  lifetime?: AbortSignal,
+  sandbox?: Sandbox,
+): Promise<Services> {
+  const box = p.readOnly ? undefined : sandbox;
+  if (box && box.root !== p.root) throw Error("Wrong Sandbox checkout");
+  const grant = await fingerprint(box ? [p, box.identity] : p);
   const allowed = tools(p);
-  const defaults = { tree: grant, compute: p.readOnly ? null : "local" };
+  const defaults = box
+    ? {
+        tree: grant,
+        compute: "sandbox",
+        computer: box.computer,
+        environment: box.environment.id,
+        environmentVersion: box.environment.version,
+      }
+    : { tree: grant, compute: p.readOnly ? null : "local" };
   sql("CREATE TABLE IF NOT EXISTS agent_revision(id INTEGER PRIMARY KEY, version INTEGER, digest TEXT)");
   sql("CREATE TABLE IF NOT EXISTS agent_receipts(key TEXT PRIMARY KEY, hash TEXT, receipt TEXT)");
   sql("CREATE TABLE IF NOT EXISTS agent_pages(key TEXT, page INTEGER, body TEXT, PRIMARY KEY(key,page))");
   const current = async () => {
     const { revisionId } = z
       .object({ revisionId: z.string().regex(/^[a-f0-9]{64}$/) })
-      .parse(await invoke(p, { tool: "pin" }, lifetime));
+      .parse(await invoke(p, { tool: "pin" }, lifetime, undefined, !!sandbox));
     const [r] = sql(
       `INSERT INTO agent_revision VALUES (1,1,?) ON CONFLICT(id) DO UPDATE SET
       version=version+(digest<>excluded.digest), digest=excluded.digest RETURNING version`,
@@ -302,30 +321,63 @@ export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): P
   };
   const pin = () => serial(p.identity, current);
   const hash = (op: Operation) => fingerprint([op.service, op.name, op.args, op.target]);
-  async function reconcile(op: Operation) {
+  async function shell(box: Sandbox, op: Operation, start: boolean, signal?: AbortSignal) {
+    let pages = 0;
+    const save = (body: string) =>
+      sql("INSERT OR REPLACE INTO agent_pages VALUES(?,?,?)", op.key, pages++, JSON.stringify(body));
+    const check = start ? async () => (await current()).revisionId === op.target.revisionId : undefined;
+    const result = await sandboxShell(box, op, save, signal, check);
+    if (result.state === "retry" || result.state === "unknown") return result;
+    if (pages) {
+      result.shellCapture = true;
+      result.text += continuation(op.callId, 0, pages);
+    }
+    const after = await current().catch(() => undefined);
+    if (after) {
+      result.revision = after.revision;
+      result.text = "[revision " + after.revision + "]\n" + result.text;
+    }
+    sql("UPDATE agent_receipts SET receipt=? WHERE key=?", JSON.stringify(result), op.key);
+    return result;
+  }
+  async function reconcile(op: Operation, signal?: AbortSignal): Promise<Receipt> {
     const [row] = sql("SELECT * FROM agent_receipts WHERE key=?", op.key);
-    if (row && row.hash === (await hash(op)) && row.receipt)
-      return JSON.parse(String(row.receipt)) as Receipt;
-    return { state: "unknown" as const };
+    if (!row || row.hash !== (await hash(op))) return { state: "unknown" };
+    if (row.receipt) return JSON.parse(String(row.receipt)) as Receipt;
+    if (box && op.name === "weave_shell" && authorized(op)) return shell(box, op, false, signal);
+    return { state: "unknown" };
   }
   const authorized = (op: Operation) =>
     allowed.includes(op.name) &&
     op.target.grant === grant &&
     op.target.tree === grant &&
     (op.name === "weave_shell"
-      ? op.service === "compute" && op.target.compute === "local"
+      ? op.service === "compute" &&
+        op.target.compute === defaults.compute &&
+        (!box ||
+          (op.target.computer === box.computer &&
+            op.target.environment === box.environment.id &&
+            op.target.environmentVersion === box.environment.version &&
+            typeof op.args.command === "string" &&
+            !op.args.background))
       : op.service === "files");
   const service: Services["files"] & { pin: typeof pin } = {
     paging: true,
     pin,
     resolve({ tree, name, compute }) {
-      if (tree !== grant || !allowed.includes(name) || (name === "weave_shell" && compute !== "local"))
+      if (
+        tree !== grant ||
+        !allowed.includes(name) ||
+        (name === "weave_shell" && compute !== defaults.compute)
+      )
         return null;
       return { ...defaults, grant };
     },
     authorized,
     describe({ name, target, args }) {
       const path = typeof args.path === "string" ? " " + JSON.stringify(args.path) : "";
+      if (box && name === "weave_shell")
+        return name + " on " + box.computer + " · " + box.name + " · revision " + target.revision;
       return name + path + " in " + JSON.stringify(p.root) + " at revision " + target.revision;
     },
     start(op, signal) {
@@ -344,7 +396,9 @@ export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): P
           op.key,
           await hash(op),
         );
-        if (!claim.length) return reconcile(op);
+        if (!claim.length) return reconcile(op, signal);
+        const abort = lifetime && signal ? AbortSignal.any([lifetime, signal]) : (lifetime ?? signal);
+        if (box && name === "weave_shell") return shell(box, op, true, abort);
         let pages = 0;
         const save = (body: string) => {
           sql("INSERT INTO agent_pages VALUES(?,?,?)", op.key, pages++, JSON.stringify(body));
@@ -361,12 +415,7 @@ export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): P
         const r: Receipt = result.parse(
           name === "weave_read" && args.outputId !== undefined
             ? (output() ?? { state: "failed", text: "No such shell output page" })
-            : await invoke(
-                p,
-                { tool: name, args, revisionId: t.revisionId },
-                lifetime && signal ? AbortSignal.any([lifetime, signal]) : (lifetime ?? signal),
-                save,
-              ),
+            : await invoke(p, { tool: name, args, revisionId: t.revisionId }, abort, save, !!sandbox),
         );
         if (name === "weave_shell" && pages) {
           r.shellCapture = true;
@@ -382,7 +431,7 @@ export async function workspace(p: Project, sql: Sql, lifetime?: AbortSignal): P
         return r;
       });
     },
-    reconcile,
+    reconcile: (op, signal) => serial(p.identity, () => reconcile(op, signal)),
   };
   return {
     ownerFrameSize,

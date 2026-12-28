@@ -380,6 +380,11 @@ export class Compute {
       remainingMicros: Math.max(0, (this.#options.budgetMicros ?? 0) - this.#pool.spentMicros),
     };
   }
+  async lookup(key: string) {
+    const job = this.#jobs.store.prior("person", key);
+    if (!job?.approved) return;
+    return this.request({ kind: "output", id: job.info.id });
+  }
   recorded(key: string) {
     return !!this.#jobs.store.prior("person", key);
   }
