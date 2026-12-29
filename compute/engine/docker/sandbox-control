@@ -24,10 +24,14 @@ if request["action"] == "start":
     if info.st_uid != 23456 or not stat.S_ISDIR(info.st_mode):
         sys.exit(4)
     os.mkdir(run)
+    # Pin the Environment's sole installed toolchain. Otherwise a checkout's
+    # rust-toolchain.toml can make rustup try to install components offline.
+    (toolchain,) = os.listdir("/usr/local/rustup/toolchains")
     argv = ["/usr/bin/setpriv", "--reuid=23456", "--regid=23456", "--clear-groups",
             "--no-new-privs", "--", "/usr/bin/env", "-i", "HOME=/home/work", "TERM=xterm-256color",
             "LANG=C.UTF-8", "PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin",
-            "RUSTUP_HOME=/usr/local/rustup", "CARGO_HOME=/home/work/.cargo",
+            "RUSTUP_HOME=/usr/local/rustup", "RUSTUP_TOOLCHAIN=" + toolchain,
+            "CARGO_HOME=/home/work/.cargo",
             "CARGO_NET_OFFLINE=true", "npm_config_offline=true"] + request["argv"]
     payload = dict(id=key, cwd=cwd, dev=str(info.st_dev), ino=str(info.st_ino),
                    argv=argv, size=request.get("size"), deadline=request["deadline"])
