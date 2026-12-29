@@ -1,6 +1,6 @@
 --- a/src/private_replica/attachment/ownership.rs
 +++ b/src/private_replica/attachment/ownership.rs
-@@ -34,8 +34,23 @@
+@@ -34,6 +34,21 @@
      Verify,
  }
 
@@ -19,23 +19,60 @@
 +    }};
 +}
 +
- impl Handover {
--    fn owner(&self, file: &File, regular: bool, pass: Pass) -> Result<()> {
-+    fn owner(&self, file: &File, regular: bool, pass: Pass, times: &mut Timings) -> Result<()> {
-         let st = fs::fstat(file)?;
+ // A descriptor pins the directory, not its location. Check the binding
+ // again at group exit and around each mutation, even between siblings.
+ struct Parent<'a> {
+@@ -44,10 +59,10 @@
+ }
+
+ impl<'a> Parent<'a> {
+-    fn open(root: &'a File, path: &'a str, id: Id) -> Result<Self> {
+-        let dir = parent_of(root, path)?;
++    fn open(root: &'a File, path: &'a str, id: Id, times: &mut Timings) -> Result<Self> {
++        let dir = timed!(times, "parent", parent_of(root, path)?);
          ensure!(
-             (if regular {
-@@ -54,32 +69,38 @@
+-            identity(&dir)? == id && contains(root, &dir)?,
++            identity(&dir)? == id && timed!(times, "contains", contains(root, &dir)?),
+             "parent directory changed"
+         );
+         Ok(Self {
+@@ -58,10 +73,10 @@
+         })
+     }
+
+-    fn recheck(&self) -> Result<()> {
++    fn recheck(&self, times: &mut Timings) -> Result<()> {
+         ensure!(
+-            identity(&parent_of(self.root, self.path)?)? == self.id
+-                && contains(self.root, &self.dir)?,
++            identity(&timed!(times, "parent", parent_of(self.root, self.path)?))? == self.id
++                && timed!(times, "contains", contains(self.root, &self.dir)?),
+             "ownership target moved"
+         );
+         Ok(())
+@@ -92,6 +107,7 @@
+         entry: Option<(&str, &Mark)>,
+         pass: Pass,
+         parent: &Parent<'_>,
++        times: &mut Timings,
+     ) -> Result<()> {
+         let regular = entry.is_some();
+         if self.owned(file, regular)? {
+@@ -99,23 +115,27 @@
          }
          ensure!(pass != Pass::Verify, "ownership change not effective");
          if pass == Pass::Change {
+-            parent.recheck()?;
++            parent.recheck(times)?;
+             if let Some((name, mark)) = entry {
+                 mark.check(file, &parent.dir, name)?;
+             }
 -            fs::fchown(
 -                file,
 -                Some(Uid::from_raw(self.uid)),
 -                Some(Gid::from_raw(self.gid)),
 -            )?;
 -            file.sync_all()?;
--            self.owner(file, regular, Pass::Verify)?;
 +            timed!(
 +                times,
 +                "chown",
@@ -46,7 +83,9 @@
 +                )?
 +            );
 +            timed!(times, "sync", file.sync_all()?);
-+            self.owner(file, regular, Pass::Verify, times)?;
+             ensure!(self.owned(file, regular)?, "ownership change not effective");
+-            parent.recheck()?;
++            parent.recheck(times)?;
          }
          Ok(())
      }
@@ -54,51 +93,46 @@
 -    fn walk(&self, work: &Workspace, scan: &Scan, pass: Pass) -> Result<()> {
 +    fn walk(&self, work: &Workspace, scan: &Scan, pass: Pass, times: &mut Timings) -> Result<()> {
          work.check()?;
-         let mut dirs = BTreeSet::from([""]);
-         for path in scan.files.keys() {
-             let (prefix, name) = split(path);
--            let dir = parent_of(&work.root, prefix)?;
-+            let dir = timed!(times, "parent", parent_of(&work.root, prefix)?);
-             ensure!(
--                identity(&dir)? == scan.dirs[prefix] && contains(&work.root, &dir)?,
-+                identity(&dir)? == scan.dirs[prefix]
-+                    && timed!(times, "contains", contains(&work.root, &dir)?),
-                 "parent directory changed"
-             );
-             let mark = &scan.marks[path];
--            let file = mark.open(&dir, name)?;
--            self.owner(&file, true, pass)?;
-+            let file = timed!(times, "open", mark.open(&dir, name)?);
-+            timed!(times, "file", self.owner(&file, true, pass, times)?);
-             ensure!(
--                inode(&stat(&dir, name)?) == mark.inode && contains(&work.root, &dir)?,
-+                inode(&stat(&dir, name)?) == mark.inode
-+                    && timed!(times, "contains", contains(&work.root, &dir)?),
-                 "ownership target moved"
-             );
-             for (end, _) in path.rmatch_indices('/') {
-@@ -91,14 +112,16 @@
-         // The root goes last. Never enumerate or change unrelated entries
-         // under a selected parent, including empty and excluded directories.
-         for path in dirs.into_iter().rev() {
--            let dir = parent_of(&work.root, path)?;
-+            let dir = timed!(times, "parent", parent_of(&work.root, path)?);
-             ensure!(
--                identity(&dir)? == scan.dirs[path] && contains(&work.root, &dir)?,
-+                identity(&dir)? == scan.dirs[path]
-+                    && timed!(times, "contains", contains(&work.root, &dir)?),
-                 "directory changed during handover"
-             );
--            self.owner(&dir, false, pass)?;
-+            timed!(times, "dir", self.owner(&dir, false, pass, times)?);
-             ensure!(
--                identity(&parent_of(&work.root, path)?)? == scan.dirs[path],
-+                identity(&timed!(times, "parent", parent_of(&work.root, path)?))?
-+                    == scan.dirs[path],
-                 "ownership target moved"
-             );
+         // Lexicographic order can interleave a child subtree with files
+         // in its parent. Group the selected names, never directory entries.
+@@ -137,28 +157,38 @@
+             if files.is_empty() {
+                 continue;
+             }
+-            let parent = Parent::open(&work.root, path, scan.dirs[path])?;
++            let parent = Parent::open(&work.root, path, scan.dirs[path], times)?;
+             for &(name, mark) in files {
+-                let file = mark.open(&parent.dir, name)?;
+-                self.owner(&file, Some((name, mark)), pass, &parent)?;
++                let file = timed!(times, "open", mark.open(&parent.dir, name)?);
++                timed!(
++                    times,
++                    "file",
++                    self.owner(&file, Some((name, mark)), pass, &parent, times)?
++                );
+                 ensure!(
+                     inode(&stat(&parent.dir, name)?) == mark.inode,
+                     "ownership target moved"
+                 );
+             }
+-            parent.recheck()?;
++            parent.recheck(times)?;
          }
-@@ -107,6 +130,8 @@
+         // Only selected ancestors, children before parents and root last.
+         for path in dirs.into_keys().rev() {
+-            let parent = Parent::open(&work.root, path, scan.dirs[path])?;
+-            self.owner(&parent.dir, None, pass, &parent)?;
+-            parent.recheck()?;
++            let parent = Parent::open(&work.root, path, scan.dirs[path], times)?;
++            timed!(
++                times,
++                "dir",
++                self.owner(&parent.dir, None, pass, &parent, times)?
++            );
++            parent.recheck(times)?;
+         }
+         work.check()
+     }
  }
 
  pub(super) fn handover(work: &Workspace, pair: &mut Pair, req: &Request) -> Result<Value> {
@@ -107,7 +141,7 @@
      let job = Handover {
          uid: req.uid.context("missing uid")?,
          gid: req.gid.context("missing gid")?,
-@@ -128,18 +153,26 @@
+@@ -180,18 +210,26 @@
              }),
          "expected a settled incoming operation with this exact pin"
      );
@@ -140,7 +174,7 @@
      ensure!(
          after.files == pair.common
              && after.dirs == before.dirs
-@@ -149,14 +182,20 @@
+@@ -201,14 +239,20 @@
                  .all(|(path, mark)| before.marks[path].inode == mark.inode),
          "checkout changed during handover"
      );

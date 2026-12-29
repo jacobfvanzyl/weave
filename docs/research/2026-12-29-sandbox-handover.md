@@ -1,5 +1,8 @@
 # WVE-381 · PandoFS ownership handover in Sandbox Zero
 
+The [sibling grouping results](#grouping-sibling-checks) below follow the
+initial profile. The reproduction steps support both revisions.
+
 **Warm edits spend most of the handover checking paths.** The verifier
 visited 1,823 files and 226 directories three times. Just one entry
 needed a new owner. Checking containment and reopening parents took
@@ -119,15 +122,95 @@ wrong pins, unsafe links and interrupted transfers. The offline Cargo
 cache lacked an unrelated dev dependency, so we built that test source
 directly with rustc against the release artifacts. The original Linux
 fixture and both depth variants passed.
+## Grouping sibling checks
+
+[PandoFS d15d392](https://github.com/jacobfvanzyl/pandofs/commit/d15d3920f479ef34f411cb56c2abc9ad484c6a71)
+groups selected files by parent within each ownership walk. This handles
+sibling names separated by a subtree in lexical order. Each group uses
+one open parent at a time. The verifier checks the directory identity
+and containment on entry and exit and again before and after any chown.
+It checks every marked file, including its binding before a mutation.
+The supervisor must still exclude concurrent writers. Both content scans,
+all three walks, per-entry syncs and the journal barriers remain in place.
+
+### Warm Weave comparison
+
+Before and after are independent medians of three live runs each. Both
+series used the Mac controller, Bazzite Docker, the same historical
+launcher, the same archive and a profiled Linux verifier. Time rows are
+milliseconds. Counts cover all three walks. The phase times overlap.
+
+| Measurement | Before | Grouped |
+| --- | ---: | ---: |
+| Containment calls | 11,616 | 2,618 |
+| Parent opens | 6,825 | 2,618 |
+| Parent opens and containment, ms | 405.6 | 108.3 |
+| All three walks | 510.6 | 192.2 |
+| Both content scans | 216.8 | 258.2 |
+| **Native handover** | **762.0** | **484.4** |
+| Handover through peer | 800.8 | 517.1 |
+| Prepare input | 1,587 | 1,287 |
+| Claim to launch | 2,454 | 2,150 |
+| Dispatch | 71 | 79 |
+| Edit visibility | 2,675 | 2,376 |
+| Warm Agent turn | 4,324 | 4,120 |
+
+Warm native handover took 551.9, 401.3 and 484.4 ms. The walks still
+checked 1,823 files and 226 directories on every pass. Each warm edit
+sent 632 bytes, returned 641 bytes and needed one ownership sync. All
+three runs recovered the acknowledged changes after release. The new
+median cold build took 32,571 ms and recovery took 31,380 ms.
+
+Cold native handover took 12,095 ms, of which 11,312 ms went to 2,048
+syncs. Recreation took 12,149 ms with 11,499 ms in 2,050 syncs. Sync
+times varied widely on this shared host. Grouping did not change the
+sync count, so the cold improvement cannot be attributed to grouping.
+For warm edits, the two scans now take longer than the combined ownership
+walks. The 500 ms target measures the entire edit-to-command interval.
+
+### Paired depth controls
+
+Each trial ran the old verifier, the grouped verifier and the grouped
+profile build on the same settled checkout, reversing the order on
+alternate trials. Each proof matched exactly after removing diagnostic
+fields. These are fresh measurements of the original and new binaries
+together. They use ten trials per depth and include wrapper startup.
+
+| Median ms | Old | Grouped | Grouped with clocks |
+| --- | ---: | ---: | ---: |
+| One level | 121.5 | 75.9 | 74.0 |
+| Six levels | 297.3 | 77.8 | 85.1 |
+
+For the extra baseline column, first build the original release from
+`4803f807` in the disposable builder. Save it as
+`/usr/local/libexec/pandofs-attach-baseline` and make a matching
+`compute-directory-baseline` with the same substitution as the control
+wrapper below. Set `HANDOVER_BASELINE=1` for the two depth runs.
+The standard control wrapper should use the uninstrumented grouped
+release. No pilot binaries were installed on the host.
+
+### Verification
+
+35 native unit tests and 12 attachment tests passed on Linux, including
+a moved ancestor with a still-open descriptor, file substitution,
+symlinks, hard links and siblings interleaved with nested paths. We also
+ran the ownership test with a real UID change. The temporary offline
+test manifest omitted the unused HTTP test server dependency. The release
+builds used the unchanged locked manifest. Both Weave Cargo projects
+passed locked checks with the new pin. The 17 Direct tests used the
+existing Mac verifier. A separate initial and reused checkout test ran
+the uninstrumented grouped release with the Rust wrapper from
+`weave-sandbox:wve382-b7a22184` in a disposable container. The Rust
+controller running on Bazzite is a different benchmark. All temporary
+containers and the pilot image were removed.
+
 ## What was timed
 
 The [measurement patch](../../pandofs/direct/profile-handover.patch) adds
-monotonic clocks to a disposable copy of PandoFS at
-`4803f8078c627e31f084166a0c05a96ed03095e6`. It puts counts and nanoseconds
+monotonic clocks to a disposable copy of PandoFS at the matching revision. It puts counts and nanoseconds
 in a diagnostic field on the handover reply. The [Direct profiler](../../pandofs/direct/profile-hooks.mjs)
 accepts only known counter names and nonnegative integer pairs. It reports
-milliseconds rounded to tenths. The production verifier, wire contract,
-installed binaries and source pin are unchanged. Never ship the diagnostic
+milliseconds rounded to tenths. The clocks are absent from the production verifier and wire contract. Never ship the diagnostic
 binary or image.
 
 * `right.handover` starts at the peer call and ends when the result returns.
@@ -149,6 +232,9 @@ binary or image.
 
 ## Reproduce on an isolated Linux builder
 
+For the initial profile use the recipe and patch at Weave `400e9891`
+with PandoFS `4803f807`. The following recipe uses sibling grouping.
+
 From the Weave root, use a disposable Linux amd64 container with Rust,
 Python 3 for the historical harness, Git and a populated public crate
 cache. Use only an existing read-only registry cache on the shared host.
@@ -163,7 +249,7 @@ umask 077
 export DOCKER_CONTEXT=bazzite
 stage=$(mktemp -d)
 builder="wve381-handover-$(openssl rand -hex 6)"
-pin=4803f8078c627e31f084166a0c05a96ed03095e6
+pin=d15d3920f479ef34f411cb56c2abc9ad484c6a71
 mkdir "$stage/source"
 git -C ../pandofs archive "$pin" Cargo.toml Cargo.lock src | tar xf - -C "$stage/source"
 git show 4883a58e:pandofs/direct/compute-directory > "$stage/compute-directory"

@@ -62,9 +62,13 @@ with tempfile.TemporaryDirectory() as folder:
                 # The original incoming operation is settled. No command has
                 # run yet. Compare identical owner checks in alternating order.
                 plain = ["/usr/local/libexec/compute-directory-control", pair]
+                baseline = ["/usr/local/libexec/compute-directory-baseline", pair]
+                endpoints = [plain, remote]
+                if os.environ.get("HANDOVER_BASELINE") == "1":
+                    endpoints.insert(0, baseline)
                 for trial in range(10):
                     sample = {"depth": depth}
-                    for endpoint in ([plain, remote] if trial % 2 == 0 else [remote, plain]):
+                    for endpoint in (endpoints if trial % 2 == 0 else reversed(endpoints)):
                         start = perf_counter_ns()
                         report = invoke("right", "handover", endpoint=endpoint, operation=name,
                                         base=pin, expectedRoot=pin, uid=23456, gid=23456)
@@ -76,7 +80,7 @@ with tempfile.TemporaryDirectory() as folder:
                             sample.update(profileNs=elapsed, phases=clocks)
                         else:
                             assert clocks is None
-                            sample["controlNs"] = elapsed
+                            sample["baselineNs" if endpoint is baseline else "controlNs"] = elapsed
                     print(json.dumps(sample))
             control = invoke("right", "verify", operation=name, base=pin, expectedRoot=pin)
             assert control["root"] == pin and control["state"] == "applied"

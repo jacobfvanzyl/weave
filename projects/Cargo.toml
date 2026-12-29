@@ -21,7 +21,7 @@ anyhow = "1"
 caseless = "0.2"
 clap = { version = "4", features = ["derive", "env"], optional = true }
 getrandom = "0.4"
-pandofs = { git = "ssh://git@github.com/jacobfvanzyl/pandofs.git", rev = "4803f8078c627e31f084166a0c05a96ed03095e6" }
+pandofs = { git = "ssh://git@github.com/jacobfvanzyl/pandofs.git", rev = "d15d3920f479ef34f411cb56c2abc9ad484c6a71" }
 rustix = { version = "1", features = ["process", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
