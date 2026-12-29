@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "rex-rust-zero"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+futures-util = { version = "0.3", features = ["sink"] }
+memchr = "2"
+percent-encoding = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net", "process", "io-util", "io-std"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[dev-dependencies]
+insta = "1"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
