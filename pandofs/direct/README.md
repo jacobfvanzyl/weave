@@ -183,3 +183,8 @@ checks executable mode, verifies a one-byte edit and returned result,
 and reopens the controller. It measures command wall time separately from
 verification, execution and delivery. See the [local results and
 reproduction steps](../../docs/research/2026-12-21-direct-compute.md).
+
+For Sandbox Zero, the [ownership handover profile](../../docs/research/2026-12-29-sandbox-handover.md)
+separates tree scans, containment checks, ownership changes and file
+sync. Use the profiling patch only in a throwaway copy of the pinned
+source. It adds diagnostics to the test verifier's reply.
