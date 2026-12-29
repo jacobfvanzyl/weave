@@ -1,0 +1,21 @@
+[package]
+name = "browser-zero-wk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace]
+
+[build-dependencies]
+tauri-build = "=2.7.4"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+tiny_http = "0.12"
+tokio = { version = "1", features = ["sync", "time"] }
+tauri = { version = "=2.12.5", features = ["unstable"] }
+# Hold the actual webview stack at the app lockfile versions.
+tauri-runtime = "=2.12.2"
+tauri-runtime-wry = "=2.12.3"
+wry = { version = "=0.57.2", default-features = false }

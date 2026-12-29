@@ -1,0 +1,16 @@
+{
+  "productName": "Browser Zero wk",
+  "version": "0.1.0",
+  "identifier": "com.veezee.browserzero.wk",
+  "build": { "frontendDist": "../../dist" },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; frame-src 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": [
+        { "identifier": "shell-only", "webviews": ["shell"], "permissions": ["allow-control"] }
+      ]
+    }
+  },
+  "bundle": { "icon": ["../../native/icon.png"], "macOS": { "minimumSystemVersion": "14.0" } }
+}

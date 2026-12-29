@@ -1,0 +1,25 @@
+:root { color-scheme:dark; font:14px system-ui; background:#16191e; color:#eff2f7; }
+body { margin:0 }
+main { height:100dvh; padding:0 16px; box-sizing:border-box; display:grid; grid-template-rows:56px 52px minmax(0,1fr) 40px }
+header,nav,footer { display:flex; align-items:center; gap:8px }
+header { border-bottom:1px solid #343840; gap:12px }
+header output,footer span,.primary { margin-left:auto }
+span,small,footer,header output { color:#a9b4c3; font-size:12px }
+small { background:#252e36; padding:4px 8px; border-radius:5px; color:#a9e2d1 }
+input { accent-color:#69c6aa; width:110px }
+button { font:500 12px system-ui; color:inherit; border:1px solid #3a414b; background:#282d35; border-radius:6px; padding:6px 10px; cursor:pointer }
+button:hover { background:#3e4653 }
+button:focus-visible { outline:2px solid #a0ceff }
+.primary { background:#a4e6d0; color:#162923 }
+.primary:hover { background:#c5f6e7 }
+section { display:grid; gap:12px; grid-auto-rows:minmax(0,1fr) }
+article { display:grid; grid-template-rows:42px minmax(0,1fr); min-width:0; min-height:0; border:1px solid #3a414b; background:#20252b; border-radius:9px 9px 0 0 }
+article nav { gap:3px; padding:0 7px }
+article button { border:0; background:transparent; padding:6px 7px }
+b { font:600 13px ui-monospace,monospace; display:grid; place-items:center; width:24px; height:24px; background:#a4e6d0; color:#142523; border-radius:6px; margin-right:5px }
+article:last-child b { background:#aabafa }
+.slot { background:#14161a }
+dialog { background:#252a32; border:1px solid #414b59; padding:28px; border-radius:14px }
+dialog::backdrop { background:#0e1116bf }
+dialog nav { margin-top:26px }
+code { color:#a9e2d1 }

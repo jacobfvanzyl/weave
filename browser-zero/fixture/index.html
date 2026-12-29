@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Field journal</title>
+<style>
+  body { background:#faf9f6; color:#292f30; margin:0 auto; max-width:36rem; padding:clamp(14px,5vw,36px); font:14px system-ui }
+  h1 { font:normal 32px Georgia; margin:18px 0 6px }
+  small { font:600 11px ui-monospace,monospace; letter-spacing:.13em; color:#396556 }
+  a { color:#215e4e }
+  input,button { font:inherit; padding:6px 10px; border-radius:6px; background:white; border:1px solid #c8cfcc }
+  button { cursor:pointer }
+  nav,section { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:16px 0 }
+  section { border-top:1px solid #ddd; padding-top:16px }
+  output { font:12px ui-monospace,monospace }
+</style>
+<small>FIELD JOURNAL / SYNTHETIC</small>
+<h1></h1>
+<nav><a href="/">Home</a><a href="/details">Details</a></nav>
+<section>Set account <button>Lake</button><button>Fern</button></section>
+<output id="identity"></output>
+<section>
+  <label>Focus test <input type="text" placeholder="Type a note"></label>
+  <label id="sample"><input type="checkbox" id="reviewed"> Sample reviewed</label>
+</section>
+<nav>
+  <a href="/details" target="_blank">Popup</a>
+  <a href="/export" download="sample.txt">Download</a>
+  <a href="/outside">Blocked route</a>
+  <button id="probe">Probe shell access</button>
+</nav>
+<output id="result"></output>
+<script src="/page.js"></script>
+</html>
