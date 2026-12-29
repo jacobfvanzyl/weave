@@ -6,6 +6,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+from time import perf_counter_ns
 
 if os.environ.get("COMPUTE_TEST_IMAGE") != "1" or os.geteuid() != 0:
     raise RuntimeError("Requires a throwaway test image")
@@ -20,13 +21,20 @@ with tempfile.TemporaryDirectory() as folder:
     (left / "in").write_text("from Git")
     (left / "nested").mkdir()
     (left / "nested" / "other").write_text("control")
+    depth = int(os.environ.get("HANDOVER_PROFILE_DEPTH", "0"))
+    if depth:
+        assert 1 <= depth <= 16
+        parent = left.joinpath(*(["level"] * depth))
+        parent.mkdir(parents=True)
+        for index in range(512):
+            (parent / str(index)).write_bytes(b"x" * 64)
     source = ["/usr/local/libexec/pandofs-attach", left, path / "journal"]
     remote = ["/usr/local/libexec/compute-directory", pair]
 
-    def invoke(direction, kind, data=b"", **kwargs):
+    def invoke(direction, kind, data=b"", endpoint=None, **kwargs):
         line = json.dumps(dict(version=1, pair=pair, scope="test", side=direction,
                                quiescent=True, kind=kind, **kwargs)) + "\n"
-        result = subprocess.run(source if direction == "left" else remote,
+        result = subprocess.run(endpoint or (source if direction == "left" else remote),
                                 env={}, input=line.encode() + data, stdout=subprocess.PIPE, check=True)
         return result.stdout if kind == "send" else json.loads(result.stdout)
 
@@ -50,6 +58,26 @@ with tempfile.TemporaryDirectory() as folder:
                            expectedRoot=pin, uid=23456, gid=23456)
             assert proof["state"] == "applied", proof
             assert proof["ownership"] == {"uid": 23456, "gid": 23456}
+            if depth and i == 0:
+                # The original incoming operation is settled. No command has
+                # run yet. Compare identical owner checks in alternating order.
+                plain = ["/usr/local/libexec/compute-directory-control", pair]
+                for trial in range(10):
+                    sample = {"depth": depth}
+                    for endpoint in ([plain, remote] if trial % 2 == 0 else [remote, plain]):
+                        start = perf_counter_ns()
+                        report = invoke("right", "handover", endpoint=endpoint, operation=name,
+                                        base=pin, expectedRoot=pin, uid=23456, gid=23456)
+                        elapsed = perf_counter_ns() - start
+                        clocks = report.pop("handoverProfile", None)
+                        assert report == {k: v for k, v in proof.items() if k != "handoverProfile"}
+                        if endpoint is remote:
+                            assert clocks and "chown" not in clocks and "sync" not in clocks
+                            sample.update(profileNs=elapsed, phases=clocks)
+                        else:
+                            assert clocks is None
+                            sample["controlNs"] = elapsed
+                    print(json.dumps(sample))
             control = invoke("right", "verify", operation=name, base=pin, expectedRoot=pin)
             assert control["root"] == pin and control["state"] == "applied"
             command = """[ ! -w .. ]

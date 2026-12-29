@@ -37,6 +37,25 @@ export const authorized = timed("authorize", selection.authorized);
 export const unchanged = timed("identity", selection.unchanged);
 export const inspect = timed("inspect", selection.inspect);
 
+// Only the disposable verifier built with profile-handover.patch supplies
+// these nested clocks. Never copy arbitrary response fields into the log.
+function handover(profile) {
+  const metrics = context.getStore();
+  if (!metrics || !profile) return;
+  const phases = [
+    "total", "before", "check", "change", "after", "verify", "audit", "save", "observe",
+    "file", "dir", "parent", "contains", "open", "chown", "sync",
+  ];
+  for (const key of phases) {
+    const pair = profile[key];
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every((v) => Number.isSafeInteger(v) && v >= 0))
+      continue;
+    const bucket = (metrics["handover." + key] ??= { n: 0, ms: 0 });
+    bucket.n += pair[0];
+    bucket.ms += pair[1] / 1e6;
+  }
+}
+
 function peer(open) {
   return (...args) => {
     const original = open(...args);
@@ -46,7 +65,9 @@ function peer(open) {
       async run(request, body) {
         const start = performance.now();
         try {
-          return await original.run(request, body);
+          const result = await original.run(request, body);
+          if (request.kind === "handover") handover(result.handoverProfile);
+          return result;
         } finally {
           record(request.side + "." + request.kind, start);
         }
