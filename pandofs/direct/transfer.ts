@@ -315,12 +315,16 @@ export async function transfer(c: Connection, l: Leg): Promise<string> {
   const receiving = l.from === "left" ? c.destination : c.source;
   const side = l.from === "left" ? "right" : "left";
   if (!l.plan) {
+    // plan() has just authorized this exact proposal. Saving is synchronous.
+    // A restored proposal still needs a fresh check, as does every send
+    // after negotiation below.
     l.plan = await plan(c, l, sending());
     c.save();
+  } else if (!l.done) {
+    approve(c, l.plan);
   }
   const p = l.plan;
   if (l.done) return p.root;
-  approve(c, p);
   if (l.base === p.root && !(l.from === "left" && c.freshReceipt)) {
     check(!p.changed.length && !p.deletes.length);
     const sender = sending();

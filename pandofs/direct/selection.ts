@@ -6,11 +6,38 @@ import { generatedDirectory } from "../paths.ts";
 import { safe } from "./policy.ts";
 export { safe, policy } from "./policy.ts";
 export type Source = { root: string; identity: string; git?: string; branch?: string };
+// Resolve the system launcher once, outside the checkout. Never accept a
+// caller-supplied PATH, DEVELOPER_DIR or a user-writable Git installation.
+function systemGit() {
+  const fallback = "/usr/bin/git";
+  if (process.platform !== "darwin") return fallback;
+  try {
+    const path = line(
+      execFileSync("/usr/bin/xcrun", ["--find", "git"], {
+        cwd: "/",
+        env: { PATH: "/usr/bin:/bin" },
+        encoding: "utf8",
+        timeout: 5000,
+      }),
+    );
+    if (path !== "/Applications/Xcode.app/Contents/Developer/usr/bin/git") return fallback;
+    for (let p = path; p !== "/Applications"; p = dirname(p)) {
+      const info = lstatSync(p);
+      if (info.uid !== 0 || info.mode & 0o022 || !(p === path ? info.isFile() : info.isDirectory()))
+        return fallback;
+    }
+    return path;
+  } catch {
+    return fallback;
+  }
+}
+let executable: string | undefined;
+
 // Only read names and branch identity. No hooks, filters, credentials,
 // submodule traversal, working-tree checkout or mutation of the Git index.
 function git(root: string, args: string[], input?: string) {
   const output = execFileSync(
-    "/usr/bin/git",
+    (executable ??= systemGit()),
     [
       "-c",
       "core.fsmonitor=false",
@@ -82,25 +109,34 @@ export function select(s: Source) {
   )
     .map((p) => p.replace(/\/$/, ""))
     .filter((p) => safe(p) && !generatedDirectory(p.split("/").at(-1)!));
+  return { paths: eligible(s), localPaths: locals };
+}
+
+// Authorization needs membership of just the negotiated names. Re-read
+// Git's current selection, without walking unrelated files or computing
+// the ignored-directory list used only for endpoint construction.
+function eligible(s: Source, only?: Set<string>) {
   const list = split(git(s.root, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]));
-  const paths = [
+  return [
     ...new Set(
-      list.filter(safe).filter((p) => {
-        const full = join(s.root, p);
-        const st = lstatSync(full, { throwIfNoEntry: false });
-        if (!st) return false;
-        check(st.isFile() && realpathSync(full) === full, "Cannot publish links or submodules");
-        return true;
-      }),
+      list
+        .filter((name) => (only ? only.has(name) : safe(name)))
+        .filter((p) => {
+          const full = join(s.root, p);
+          const st = lstatSync(full, { throwIfNoEntry: false });
+          if (!st) return false;
+          check(st.isFile() && realpathSync(full) === full, "Cannot publish links or submodules");
+          return true;
+        }),
     ),
   ].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
-  return { paths, localPaths: locals };
 }
 
 export function authorized(s: Source, paths: string[], tracked?: string[]) {
   check(paths.every(safe), "Path outside directory grant");
   if (!s.git || !paths.length) return;
-  const existing = new Set(tracked ?? select(s).paths);
+  check(unchanged(s), "Source identity or branch changed");
+  const existing = new Set(tracked ?? eligible(s, new Set(paths)));
   const incoming = paths.filter((p) => !existing.has(p));
   if (!incoming.length) return;
   // Git returns status 1 for a completely unignored result.
