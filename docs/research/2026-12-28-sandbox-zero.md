@@ -1,6 +1,10 @@
 # WVE-381 · Sandbox Zero
 
-**Partial validation, 28 December 2026.** A native Pi Durable Thread on the Mac
+**Update, 29 December 2026.** The [PandoFS profile and live Docker results](2026-12-29-sandbox-verification.md)
+cover the self-hosted Linux path. The [Cloudflare run](#live-cloudflare-sandboxes-29-december)
+below covers a narrower managed workload. Fly remains open.
+
+**Initial validation, 28 December 2026.** A native Pi Durable Thread on the Mac
 edited files, ran two builds in the same execution environment, read back the
 result and continued on a new instance after reclamation. The pilot used the
 real Agent workspace, Projects CLI, Compute supervisor and PandoFS Direct
@@ -140,8 +144,8 @@ durable/node_modules/.bin/esbuild pandofs/direct/index.ts --bundle --platform=no
 
 ### Linux Docker
 
-Both attempts to reach the shared Bazzite daemon timed out over SSH.
-No image, container or volume was created there. The older synthetic Docker
+On 28 December both attempts to reach Bazzite timed out over SSH.
+The [29 December run](2026-12-29-sandbox-verification.md) succeeded. The older synthetic Docker
 replica remains separate. This pilot streams the existing protected
 `compute-directory` protocol through Docker exec. The command runs as
 23456 with a private home, no network or host mounts, and an offline package

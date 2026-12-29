@@ -110,6 +110,13 @@ owner discard with `compute discard ID --root ROOT`. There is no expiry
 that discards unclaimed results. The bundled configuration creates no
 bucket and provisions no disposable machine.
 
+## Profile the Sandbox Zero file path
+
+The [profiling runbook](../../docs/research/2026-12-29-sandbox-verification.md)
+builds a temporary Direct module with timings for selection, Git, filesystem
+calls and each verifier operation. It leaves the deployed adapter and native
+verifier unchanged. Use only with disposable integration fixtures.
+
 ## Existing hosted Working Trees
 
 An embedding can supply a trusted `workspace.options.authority` module
