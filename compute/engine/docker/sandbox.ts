@@ -1,15 +1,14 @@
 // An owner-prepared OCI image. No bind mounts, Docker socket, image builds,
 // package credentials or checkout in the image. Only fixed helpers run as root.
-import { DirectoryPipe } from "./pipe.ts";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { pipeline } from "node:stream/promises";
+import { SandboxPipe } from "./pipe.ts";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Bytes } from "../../adapters/channel.ts";
 import { origin, receipt, supervisorPage } from "../../adapters/local.ts";
 import type { Template } from "../sandbox.ts";
 import type { Remote } from "../../contract/machine.ts";
 
+const exec = promisify(execFile);
 const label = "dev.weave.sandbox";
 const helper = "/usr/local/libexec/";
 const hex = /^[0-9a-f]{64}$/;
@@ -17,41 +16,13 @@ const hex = /^[0-9a-f]{64}$/;
 export function dockerSandbox(context: string, image: string, id = "docker"): Template {
   if (!/^[\w.-]+$/.test(context) || !/^sha256:[a-f0-9]{64}$/.test(image))
     throw Error("Explicit Docker context and immutable image required");
-  async function* exchange(args: string[], body?: Bytes, current = () => true) {
-    if (!current()) throw Error("Grant unavailable");
-    const p = spawn("docker", ["--context", context, ...args], { timeout: 300000 });
-    p.stderr.resume();
-    const done = once(p, "close");
-    const writing = pipeline(body ?? [], p.stdin);
-    void done.catch(() => {});
-    void writing.catch(() => p.kill());
-    try {
-      for await (const b of p.stdout) {
-        if (!current()) throw Error("Grant revoked");
-        yield b;
-      }
-      const [[code]] = await Promise.all([done, writing]);
-      if (code !== 0 || !current()) throw Error("Docker " + args[0] + " interrupted");
-    } finally {
-      if (p.exitCode === null) p.kill();
-      await Promise.allSettled([done, writing]);
-    }
-  }
-  async function docker(args: string[], request?: object) {
-    const parts: Buffer[] = [];
-    let size = 0;
-    for await (const b of exchange(
-      args,
-      request
-        ? (async function* () {
-            yield Buffer.from(JSON.stringify(request));
-          })()
-        : undefined,
-    )) {
-      if ((size += b.length) > 512 * 1024) throw Error("Oversize Docker receipt");
-      parts.push(b);
-    }
-    return Buffer.concat(parts).toString().trim();
+  // Only container lifecycle operations still use individual CLI calls.
+  async function docker(args: string[]) {
+    const { stdout } = await exec("docker", ["--context", context, ...args], {
+      timeout: 300000,
+      maxBuffer: 512 * 1024,
+    });
+    return stdout.trim();
   }
   return {
     id,
@@ -103,7 +74,7 @@ export function dockerSandbox(context: string, image: string, id = "docker"): Te
         }
         return status;
       }
-      let pipe: DirectoryPipe | undefined;
+      let pipe: SandboxPipe | undefined;
       function connect() {
         if (pipe?.readyState === 1) return pipe;
         const child = spawn("docker", [
@@ -118,14 +89,13 @@ export function dockerSandbox(context: string, image: string, id = "docker"): Te
           helper + "verifier.mjs",
         ]);
         child.stderr.resume();
-        const next = new DirectoryPipe(child.stdout, child.stdin);
+        const next = new SandboxPipe(child.stdout, child.stdin);
         child.once("error", () => next.close());
         next.once("close", () => child.kill());
         pipe = next;
         return next;
       }
-      const call = (request: object) =>
-        docker(["exec", "-i", container(), helper + "sandbox-control"], request);
+      const call = (request: object) => connect().call(request);
       async function state(id: string) {
         const data = await call({ id, action: "read" });
         if (data === "missing") return;

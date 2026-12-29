@@ -84,21 +84,31 @@ case "$1" in
   inspect) echo "/weave-wve381-${instance} ${image} ${instance} none 0 $(/bin/cat status)" ;;
   start) test "$2" = ${id}; echo running > status ;;
   exec) test "$3" = ${id}
-    if test "$4" = /usr/bin/env; then
-      test "$7" = /usr/local/libexec/verifier.mjs
-      exec "${process.execPath}" --input-type=module -e '
-        import { DirectoryPipe } from "${new URL("../engine/docker/pipe.ts", import.meta.url)}";
-        let count = 0;
-        new DirectoryPipe(process.stdin, process.stdout, (_, bytes) => {
-          if (++count === 3) process.exit(1);
-          return bytes;
-        });
-      '
-    fi
-    /bin/cat > input
-    if /usr/bin/grep -q '"action":"read"' input; then
-      echo '{"id":"${processId}","socket":"/tmp/compute-example/ctl","stdout":0,"stderr":0,"frames":[],"exit":{"kind":"exited","code":0}}'
-    else /bin/cp input launch; fi ;;
+    test "$4" = /usr/bin/env
+    test "$7" = /usr/local/libexec/verifier.mjs
+    exec "${process.execPath}" --input-type=module -e '
+      import { SandboxPipe } from "${new URL("../engine/docker/pipe.ts", import.meta.url)}";
+      import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+      let count = 0;
+      new SandboxPipe(process.stdin, process.stdout, (_, bytes) => {
+        if (++count === 3) process.exit(1);
+        return bytes;
+      }, async (bytes) => {
+        const request = JSON.parse(bytes.toString());
+        if (request.id !== "${processId}") throw Error("wrong process");
+        if (request.action === "read") return Buffer.from(JSON.stringify({
+          id: request.id, socket: "/tmp/compute-example/ctl", stdout: 0,
+          stderr: 0, frames: [], exit: {kind: "exited", code: 0}
+        }));
+        if (request.action === "start") {
+          writeFileSync("launch", bytes);
+          return Buffer.alloc(0);
+        }
+        appendFileSync("controls", request.control.kind + " ");
+        if (existsSync("drop-reply")) process.exit(1);
+        return Buffer.from("ok");
+      });
+    ' ;;
   rm) test "$3" = ${id}; /bin/rm status ;;
   *) exit 11;;
 esac
@@ -134,6 +144,16 @@ esac
   const remote = await m.start({ id: processId, script: "private-marker", directory: ref });
   assert.equal((await m.read(remote)).exit?.kind, "exited");
   assert.match(readFileSync(join(root, "launch"), "utf8"), /private-marker/);
+  await m.write(remote, Buffer.from("private-marker"));
+  await m.resize(remote, { columns: 120, rows: 40 });
+  await m.stop(remote);
+  assert.equal(readFileSync(join(root, "controls"), "utf8"), "write resize stop ");
+  assert.equal(readFileSync(join(root, "calls"), "utf8").match(/ exec /g)?.length, 2);
+  // The helper saw the write, then the transport went away before its reply.
+  writeFileSync(join(root, "drop-reply"), "");
+  await assert.rejects(m.write(remote, Buffer.from("once")), /interrupted/);
+  assert.deepEqual(await m.lookup(processId), remote);
+  assert.equal(readFileSync(join(root, "controls"), "utf8"), "write resize stop write ");
   await m.close();
   const next = provider.open(instance, state);
   assert.deepEqual(await next.lookup(processId), remote);
@@ -151,5 +171,6 @@ esac
   assert.match(log, /--cap-drop ALL/);
   assert.match(log, /--security-opt no-new-privileges/);
   assert.doesNotMatch(log, /private-marker|--volume|--mount|--privileged/);
+  assert.equal(log.match(/ exec /g)?.length, 4);
   assert.equal(log.match(/ create /g)?.length, 1);
 });
