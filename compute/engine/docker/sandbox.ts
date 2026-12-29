@@ -1,5 +1,6 @@
 // An owner-prepared OCI image. No bind mounts, Docker socket, image builds,
 // package credentials or checkout in the image. Only fixed helpers run as root.
+import { DirectoryPipe } from "./pipe.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { pipeline } from "node:stream/promises";
@@ -102,6 +103,27 @@ export function dockerSandbox(context: string, image: string, id = "docker"): Te
         }
         return status;
       }
+      let pipe: DirectoryPipe | undefined;
+      function connect() {
+        if (pipe?.readyState === 1) return pipe;
+        const child = spawn("docker", [
+          "--context",
+          context,
+          "exec",
+          "-i",
+          container(),
+          "/usr/bin/env",
+          "-i",
+          "/usr/local/bin/node",
+          helper + "verifier.mjs",
+        ]);
+        child.stderr.resume();
+        const next = new DirectoryPipe(child.stdout, child.stdin);
+        child.once("error", () => next.close());
+        next.once("close", () => child.kill());
+        pipe = next;
+        return next;
+      }
       const call = (request: object) =>
         docker(["exec", "-i", container(), helper + "sandbox-control"], request);
       async function state(id: string) {
@@ -160,23 +182,18 @@ export function dockerSandbox(context: string, image: string, id = "docker"): Te
           if (status === "created" || status === "exited") await docker(["start", container()]);
           else if (status !== "running") throw Error("Sandbox unavailable");
         },
-        channel(ref, body, current) {
-          if (!hex.test(ref)) throw Error("Invalid attachment");
-          return exchange(
-            [
-              "exec",
-              "-i",
-              container(),
-              "/usr/bin/timeout",
-              "-k",
-              "3s",
-              "300s",
-              helper + "compute-directory",
-              ref,
-            ],
-            body,
-            current,
-          );
+        async *channel(ref, body, current) {
+          if (!hex.test(ref) || !current()) throw Error("Invalid attachment");
+          const link = connect();
+          let complete = false;
+          try {
+            yield* link.request(ref, body, current);
+            complete = true;
+          } finally {
+            // A withdrawn grant can prevent even a cancellation frame.
+            // Drop the link on interruption. Never replay an operation here.
+            if (!complete) link.close();
+          }
         },
         async start(l) {
           if (!l.directory || !hex.test(l.directory)) throw Error("Missing attachment");
@@ -204,10 +221,13 @@ export function dockerSandbox(context: string, image: string, id = "docker"): Te
         resize: (r, size) => control(r, { kind: "resize", size }),
         stop: (r) => control(r, { kind: "stop" }),
         async destroy() {
+          pipe?.close();
           if (await inspect()) await docker(["rm", "-f", container()]);
           if (await inspect()) throw Error("Removal unconfirmed");
         },
-        async close() {},
+        async close() {
+          pipe?.close();
+        },
       };
     },
   };

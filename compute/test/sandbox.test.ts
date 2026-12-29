@@ -84,7 +84,17 @@ case "$1" in
   inspect) echo "/weave-wve381-${instance} ${image} ${instance} none 0 $(/bin/cat status)" ;;
   start) test "$2" = ${id}; echo running > status ;;
   exec) test "$3" = ${id}
-    if test "$4" = /usr/bin/timeout; then /bin/cat; exit; fi
+    if test "$4" = /usr/bin/env; then
+      test "$7" = /usr/local/libexec/verifier.mjs
+      exec "${process.execPath}" --input-type=module -e '
+        import { DirectoryPipe } from "${new URL("../engine/docker/pipe.ts", import.meta.url)}";
+        let count = 0;
+        new DirectoryPipe(process.stdin, process.stdout, (_, bytes) => {
+          if (++count === 3) process.exit(1);
+          return bytes;
+        });
+      '
+    fi
     /bin/cat > input
     if /usr/bin/grep -q '"action":"read"' input; then
       echo '{"id":"${processId}","socket":"/tmp/compute-example/ctl","stdout":0,"stderr":0,"frames":[],"exit":{"kind":"exited","code":0}}'
@@ -101,19 +111,30 @@ esac
   const m = provider.open(instance, state);
   await m.acquire();
   const bytes = Buffer.from([0, 1, 255, 10]);
-  const response = [];
-  for await (const b of m.channel!(
-    ref,
-    (async function* () {
-      yield bytes;
-    })(),
-    () => true,
-  ))
-    response.push(b);
-  assert.deepEqual(Buffer.concat(response), bytes);
+  t.after(() => m.close());
+  const exchange = async () => {
+    const response = [];
+    for await (const b of m.channel!(
+      ref,
+      (async function* () {
+        yield bytes;
+      })(),
+      () => true,
+    ))
+      response.push(b);
+    assert.deepEqual(Buffer.concat(response), bytes);
+  };
+  await exchange();
+  await exchange();
+  assert.equal(readFileSync(join(root, "calls"), "utf8").match(/verifier[.]mjs/g)?.length, 1);
+  await assert.rejects(exchange(), /interrupted/);
+  assert.equal(readFileSync(join(root, "calls"), "utf8").match(/verifier[.]mjs/g)?.length, 1);
+  await exchange();
+  assert.equal(readFileSync(join(root, "calls"), "utf8").match(/verifier[.]mjs/g)?.length, 2);
   const remote = await m.start({ id: processId, script: "private-marker", directory: ref });
   assert.equal((await m.read(remote)).exit?.kind, "exited");
   assert.match(readFileSync(join(root, "launch"), "utf8"), /private-marker/);
+  await m.close();
   const next = provider.open(instance, state);
   assert.deepEqual(await next.lookup(processId), remote);
   const status = join(root, "status");

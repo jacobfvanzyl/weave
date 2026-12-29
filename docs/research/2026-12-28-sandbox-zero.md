@@ -147,7 +147,10 @@ durable/node_modules/.bin/esbuild pandofs/direct/index.ts --bundle --platform=no
 On 28 December both attempts to reach Bazzite timed out over SSH.
 The [29 December run](2026-12-29-sandbox-verification.md) succeeded. The older synthetic Docker
 replica remains separate. This pilot streams the existing protected
-`compute-directory` protocol through Docker exec. The command runs as
+`compute-directory` protocol through one non-TTY Docker exec connection
+per live controller and Sandbox. Build a new image with the relay before
+using the updated controller. A missing relay blocks file preparation.
+The command runs as
 23456 with a private home, no network or host mounts, and an offline package
 environment. The verifier and detached Compute supervisor run outside that
 account. The container has two CPUs, 2 GiB and a 256-process limit. The
@@ -155,7 +158,7 @@ prototype defaults to a three-minute command deadline. Validate the actual
 image, user separation, PTY, writer barrier and cleanup live before adoption.
 
 Use reviewed Linux amd64 builds of the two native programs. Build from a
-four-file allowlist with the Dockerfile on stdin. Keep build context and
+five-file allowlist with the Dockerfile on stdin. Keep build context and
 image ID file outside the checkout. Reuse only a clean prepared image.
 Measure preparation separately from the test's acquire and dispatch clocks.
 
@@ -167,6 +170,8 @@ mkdir "$stage/context"
 cp "${LINUX_COMPUTE:?}" "$stage/context/compute"
 cp "${LINUX_PANDOFS_ATTACH:?}" "$stage/context/pandofs-attach"
 cp pandofs/direct/compute-directory compute/engine/docker/sandbox-control "$stage/context/"
+durable/node_modules/.bin/esbuild compute/engine/docker/verifier.ts \
+  --bundle --platform=node --format=esm --outfile="$stage/context/verifier.mjs" || exit 1
 time docker --context bazzite build --platform linux/amd64 --network none \
   --iidfile "$stage/image" -f - "$stage/context" < compute/engine/docker/Sandbox.Dockerfile || exit 1
 export SANDBOX_IMAGE="$(cat "$stage/image")"
