@@ -99,6 +99,19 @@ function pilot(t: TestContext, weave = false, cf?: Transport) {
     dispatch: [],
     ready: [],
   };
+  // Report successful provider round trips only, without terminal data or IDs.
+  const controls: Record<"poll" | "write" | "resize" | "stop", number[]> = {
+    poll: [],
+    write: [],
+    resize: [],
+    stop: [],
+  };
+  async function measure<T>(kind: keyof typeof controls, run: () => Promise<T>) {
+    const begin = now();
+    const result = await run();
+    controls[kind].push(ms(begin));
+    return result;
+  }
   let loseReply = false,
     loseReturn = false,
     disconnect = false,
@@ -225,8 +238,14 @@ function pilot(t: TestContext, weave = false, cf?: Transport) {
           interrupted++;
           throw Error("Disconnected");
         }
-        return read(r);
+        return measure("poll", () => read(r));
       };
+      const write = m.write.bind(m);
+      const resize = m.resize.bind(m);
+      const stop = m.stop.bind(m);
+      m.write = (r, data) => measure("write", () => write(r, data));
+      m.resize = (r, size) => measure("resize", () => resize(r, size));
+      m.stop = (r) => measure("stop", () => stop(r));
       return m;
     };
     const box = new Sandbox({
@@ -266,6 +285,7 @@ function pilot(t: TestContext, weave = false, cf?: Transport) {
     read,
     write,
     times,
+    controls,
     managedTimes,
     root,
     projects,
@@ -440,7 +460,10 @@ test("same PTY, second Thread, lost launch reply, disconnect, cancellation and c
   assert.equal(await previous.sweep(Number.MAX_SAFE_INTEGER), false);
   assert.equal(await b.sweep(Number.MAX_SAFE_INTEGER), false);
   f.disconnect(false);
-  await b.request({ kind: "resize", key: "size", id: tty, columns: 81, rows: 33, epoch: 0 });
+  // The first resize may reopen the link. Separate it from warm resizes.
+  for (let columns = 75; columns <= 81; columns++) {
+    await b.request({ kind: "resize", key: "size-" + columns, id: tty, columns, rows: 33, epoch: 0 });
+  }
   await b.request({ kind: "input", key: "key", id: tty, text: "Hello\n", epoch: 0 });
   const out = await until(b, tty);
   assert.match(Buffer.concat(out.output.map((o) => Buffer.from(o.data, "base64"))).toString(), /33 81/);
@@ -469,6 +492,7 @@ test("same PTY, second Thread, lost launch reply, disconnect, cancellation and c
   const final = await until(b, conflict, (r) => r.info.state === "succeeded");
   assert.equal(final.files?.state, "applied");
   assert.equal(f.read("collision"), "remote\n");
+  t.diagnostic(JSON.stringify(f.controls));
   assert.equal(await b.sweep(Number.MAX_SAFE_INTEGER), true);
   assert.equal(f.read("effect"), "once\n");
 });

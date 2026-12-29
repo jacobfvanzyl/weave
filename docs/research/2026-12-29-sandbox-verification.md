@@ -1,8 +1,10 @@
 # WVE-381 · Sandbox Zero file verification profile
 
-The [follow-up measurements](#persistent-docker-connection-and-git-follow-up)
-below cover the persistent transport and reduced Git overhead. The initial
-profile describes the earlier implementation.
+The [latest measurements](#command-dispatch-polling-and-terminal-control)
+cover sharing the Docker connection with command and terminal traffic.
+The [first follow-up](#persistent-docker-connection-and-git-follow-up)
+covers the directory transport and Git changes. The initial profile
+describes the earlier implementation.
 
 A small warm edit moved **632 bytes in and 641 bytes back** through
 PandoFS Direct. The local path still took 1.64 s across input and return.
@@ -180,8 +182,8 @@ provisioned. Compare each path with its own baseline.
   zero additional launches after. A Docker CLI counter observed one
   relay launch for the first two builds together and one more after
   recreation. Closing a controller drops its connection. Reopening a
-  retained generation establishes a new one. Command dispatch and
-  polling still use separate Docker exec calls.
+  retained generation establishes a new one. In this first iteration,
+  command dispatch and polling still used separate Docker exec calls.
 * Direct still checks the current branch, Git selection and ignore rules.
   Authorization now checks file metadata for the negotiated names only.
   Full source selections still inspect every eligible path. A fresh
@@ -234,8 +236,7 @@ barriers. Keep authorization and journal checks in place.
 
 ### Repeat the comparison
 
-Use the [five-file image recipe](2026-12-28-sandbox-zero.md#linux-docker)
-with the updated controller. Older images lack the relay. Deploying the
+Use the five-file image recipe at `6669d828` with its matching controller. Older images lack the relay. Deploying the
 new controller against an old image blocks input before command launch.
 Use the four-file recipe at the baseline revision for that controller.
 Keep the two builds and adapters separate. We used existing native
@@ -265,6 +266,146 @@ All 32 Compute and 17 Direct tests passed. Both pilot images and all
 test containers were removed. The Docker image ID inventory matched
 the initial one. No production Worker, installed helper or named Computer
 changed.
+
+## Command dispatch, polling and terminal control
+
+[Compute at 7e05d8f4](../../compute/engine/docker/sandbox.ts) sends launch,
+receipt lookup, status reads, terminal writes, resize and stop through
+the same non-TTY Docker exec connection as PandoFS. Container creation,
+inspection, start and removal stay on the Docker CLI. A CLI counter saw
+two execs per continuity test, one for each generation. The warm build
+did not open another connection.
+
+The [pipe](../../compute/engine/docker/pipe.ts) reserves the high bit of
+the length header for a second set of flow-controlled streams. No directory
+reference or file content selects the command handler. The relay buffers
+at most 4 MiB of command JSON per request and waits for an explicit end
+packet before running the fixed protected launcher. Replies are limited
+to 512 KiB. The launcher still runs once per request. Only the detached
+supervisor owns the process and its receipt. An interrupted operation
+fails without a transport retry. The controller can reconnect to check
+the original ID. A stop acknowledgement still requires a separate final
+receipt before file capture.
+
+**Rebuild the image with the new relay.** The directory-only relay from
+`6669d828` rejects command frames. A successful file transfer on an old
+image does not prove that dispatch will work.
+
+### Checkout measurements
+
+We ran the generated fixture once and three sequential Weave archive
+runs on Bazzite. Both columns below are independent medians of three
+live runs in milliseconds. The first column repeats the previous Docker
+measurements. Both series used the same archive, Linux binaries,
+toolchains, resource limits and protected launcher. This isolates the
+transport change from the concurrent Rust helper migration. Shared host
+load varied. The warm input and return were 632 and 641 bytes every time.
+
+| Measurement | Directory only | Shared with commands |
+| --- | ---: | ---: |
+| Warm launch to supervisor receipt | 523 | **71** |
+| Claim to launch | 2,423 | 2,476 |
+| Edit to command observation | 2,910 | 2,706 |
+| Warm Direct total | 2,668 | 2,723 |
+| Prepare | 1,535 | 1,593 |
+| Verify | 192 | 187 |
+| Capture | 945 | 976 |
+| First Agent build | 31,836 | 36,681 |
+| Second Agent build | 4,562 | 4,347 |
+| First release | 778 | 803 |
+| Recovery turn | 37,955 | 33,565 |
+
+Dispatch fell 86%. All three warm observations (71, 70 and 186 ms)
+beat 250 ms. Claim to launch took 2,476, 2,303 and 3,122 ms, missing
+the 3 s target once. All three edit observations missed 500 ms.
+The warm turn improved by 215 ms at the median but varied from 4,154
+to 6,524 ms. The cold and recovery medians moved in opposite directions.
+These small samples cannot establish a change in full materialization
+cost. Input preparation alone still took a median of 1,593 ms. Measure
+the ownership handover and remaining Docker inspection calls separately
+before changing any verification checks.
+
+The generated fixture dispatched in 90 and 97 ms for its first two
+builds. On Weave the Node emit loop took a median of 319 and 225 ms
+respectively. Warm acquire took 182 ms and the following file read
+took 302 ms. The image build used cached base layers and spent 60 s
+exporting and unpacking the image. This work preceded acquisition.
+
+### Provider round trips
+
+For a direct comparison of the control paths, we alternated the old
+and new controllers three times on the same rebuilt image. Each run used
+fresh instances and the ordinary Direct adapter. The pilot measures
+each successful provider method from call to reply, excluding Agent
+overhead and injected read failures. Medians pool the samples in each
+series. The number of polls depends on when the command finishes.
+
+| Successful call | Old median ms | New median ms | Old / new samples |
+| --- | ---: | ---: | ---: |
+| Status read | 273.5 | 49 | 36 / 35 |
+| Terminal write | 282.5 | 58.5 | 6 / 6 |
+| Stop acknowledgement | 292 | 57 | 3 / 3 |
+| First resize after controller restart | 280 | 419 | 3 / 3 |
+| Subsequent resize | 280 | 82.5 | 6 / 6 |
+
+The first resize after restart regressed. It was the first operation
+on the reopened terminal and could pay for a fresh Docker connection.
+It took 266, 553 and 419 ms on the updated controller. We added a fourth
+paired run with six more resizes per terminal to measure the warm path.
+Only the last row uses that run. Its first resize took 277 ms on the old
+controller and 907 ms on the new one. The pilot now includes those resizes
+by default and checks the final size from inside the terminal.
+
+All seven live integration cases passed. The PTY survived reconnect,
+the lost launch reply produced one side effect, a second Thread could
+not access it, cancellation returned partial output, and a concurrent
+edit blocked idle release through restart until explicit resolution.
+All 36 Compute tests and the Durable type-check passed. The transport
+tests also cut the connection before request completion and after
+terminal input, and exercised polling during a stalled directory transfer.
+No pilot containers or tagged image remained after cleanup.
+
+### Repeating this run
+
+Use the [fixture wrapper](#repeat-the-comparison) and [profile setup](#reproduce)
+for this comparison. For the measured image use the
+[five-file Docker recipe at 7e05d8f4](https://github.com/jacobfvanzyl/weave/blob/7e05d8f4625d443b3c13b3dae6dfd307c696d0a7/docs/research/2026-12-28-sandbox-zero.md#linux-docker). Keep the launcher and verifier from that revision to
+exclude changes in helper implementation. Use the same updated integration
+test in both temporary source trees. For the old controller, restore
+just `compute/engine/docker/{pipe,sandbox,verifier}.ts` from `6669d828`
+in a disposable copy after building the shared image. Both controllers
+understand its directory framing. To reproduce the original three pairs
+exactly, start the resize loop at 81 columns in both temporary copies.
+For the extra pair start at 75 as checked in. Leave the working directory
+at the Git repository root for the archive wrapper.
+
+```sh
+# Run once in the updated tree with the archived fixture wrapper on PATH.
+export DOCKER_CONTEXT=bazzite PATH="$profile_dir/bin:$PATH"
+test -n "${SANDBOX_IMAGE:?}"
+unset PILOT_URL PILOT_KEY
+pilot=durable/test/sandbox-zero.integration.ts
+DIRECT_MODULE="$profile_dir/profile.mjs" node --test --test-name-pattern='Agent continuity on fixture' "$pilot"
+for n in 1 2 3; do
+  DIRECT_MODULE="$profile_dir/profile.mjs" node --test --test-reporter=spec \
+    --test-name-pattern='Agent continuity on Weave archive' "$pilot" > "$profile_dir/archive-$n.log" || exit 1
+done
+
+# Supply the two temporary source roots and the ordinary Direct bundle.
+export DIRECT_MODULE="${ORDINARY_DIRECT_MODULE:?}"
+for n in 1 2 3; do
+  for tree in "${PRIOR_TREE:?}" "${UPDATED_TREE:?}"; do
+    node --test --test-reporter=spec --test-name-pattern='same PTY' "$tree/$pilot" || exit 1
+  done
+done
+node --test --test-skip-pattern='Agent continuity|same PTY' "$UPDATED_TREE/$pilot"
+```
+
+Read `dispatch[1]` for warm launch through the first validated receipt,
+`ready[1]` for claim to launch, and the four control arrays for successful
+calls. Split the first resize from the remaining six when present.
+The stop clock ends when the supervisor accepts the request. The test
+then waits for cancellation and checks that partial output returned.
 
 ## Reproduce
 
