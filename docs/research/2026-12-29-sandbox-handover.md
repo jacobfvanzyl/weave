@@ -1,7 +1,8 @@
 # WVE-381 · PandoFS ownership handover in Sandbox Zero
 
-The [sibling grouping results](#grouping-sibling-checks) below follow the
-initial profile. The reproduction steps support both revisions.
+The [latest run](#reusing-verified-contents-within-one-call) measures
+handover and input receive after [sibling grouping](#grouping-sibling-checks).
+The first section describes the original profile.
 
 **Warm edits spend most of the handover checking paths.** The verifier
 visited 1,823 files and 226 directories three times. Just one entry
@@ -204,11 +205,94 @@ the uninstrumented grouped release with the Rust wrapper from
 controller running on Bazzite is a different benchmark. All temporary
 containers and the pilot image were removed.
 
+## Reusing verified contents within one call
+
+[PandoFS df43668](https://github.com/jacobfvanzyl/pandofs/commit/df43668b1fd761385181817de6b0b0d631ea9042)
+reads the whole selected directory at the start of handover. When the
+result exactly matches the already validated common tree, the verifier
+can skip a second validation of that manifest. It still checks every
+path on disk. The final scan can reuse that call's digests for unchanged
+files under the same pinned parent identity. Receive does the same
+between its pre-install scan and final observation. Displaced files
+remain held, so a staged replacement has a different identity.
+
+Reuse requires a writer-free interval. Both operations enumerate again
+and verify the final namespace and file marks. No digest evidence passes
+from receive to handover or across requests. Named selections, tracked
+scans, live installs and recovery of pending installs keep their existing
+verification paths. Ownership still has three walks, two journal saves
+and a sync for every ownership change.
+
+### Warm results
+
+Independent medians of three Mac-to-Bazzite Agent runs per version, in
+milliseconds. The baseline is the grouped run above. Both used the same
+archive, historical launcher and instrumented verifier configuration.
+
+| Measurement | Grouped | Within-call reuse |
+| --- | ---: | ---: |
+| Both handover scans | 258.2 | 100.9 |
+| All three ownership walks | 192.2 | 190.7 |
+| Native handover | 484.4 | 327.0 |
+| Handover through peer | 517.1 | 359.6 |
+| Prepare input | 1,287 | 1,080 |
+| Claim to launch | 2,150 | 1,957 |
+| Dispatch | 79 | 85 |
+| Edit visibility | 2,376 | 2,181 |
+| Warm Agent turn | 4,120 | 3,866 |
+
+The two scan medians were 85.8 and 15.1 ms. The first read 27,215,942
+bytes across 1,823 files. **Both the final receive scan and the final
+handover scan reread six bytes each**, reusing 1,822 digests apiece in
+all three runs. The live input receive took 354.9, 322.7 and 321.9 ms
+including the lazy sender. Native handover took 327.0, 318.3 and 347.4
+ms. Warm input and return remained 632 and 641 bytes. Dispatch and cached
+readiness met their targets. Edit visibility still exceeds 500 ms.
+The three walks are again the largest part of warm native handover.
+
+All three runs recovered the acknowledged work after release. Median
+first build, release and recovery took 31,827, 768 and 31,570 ms. Cold
+handover spent 11,413 ms in 2,048 syncs. The second run recovered in
+49,686 ms during overlapping disk activity from a separate control on
+the shared host. No cold-start improvement is inferred. The preceding
+small fixture passed with 68 ms dispatch and 1,819 ms visibility. These
+numbers use the original controller and cannot be compared directly
+with a controller running locally on Bazzite.
+
+### Buffered receive and depth controls
+
+The [paired control](../../pandofs/direct/profile-receive.py) sends the
+same buffered PFA1 stream to two isolated receivers on Bazzite. It
+copies the archive, adds a three-byte file and a six-byte file and
+changes the latter ten times. It excludes initial materialization and
+alternates the order. Each timed sample includes process startup through
+receipt output. The direct PFA1 stream carries the manifest (273,173 or
+273,174 bytes total). The Agent pilot negotiates a smaller stream.
+
+All ten replies matched exactly, including the receipt. Median receive
+fell from **243.1 to 167.6 ms** with uninstrumented release binaries.
+The depth controls also matched after dropping diagnostics. Ten trials
+at depth one gave 72.1 ms grouped, 68.1 ms with reuse and 68.1 ms with
+clocks. At depth six the medians were 74.5, 73.6 and 71.9 ms. Those
+fixtures have many small files and few bytes to rehash.
+
+36 native unit tests and 12 attachment tests passed on Linux, plus a
+separate real UID change and a disposable smoke test with the current
+Rust directory wrapper. The new test checks replacements with restored
+mtime, additions, deletion, ignored links, hard links and symlinks.
+The same offline test-only HTTP dependency omission and existing Mac
+verifier for the 17 Direct tests apply as above. Both Weave Cargo
+projects passed locked Linux checks. No service or installed binary
+was changed.
+
 ## What was timed
 
 The [measurement patch](../../pandofs/direct/profile-handover.patch) adds
 monotonic clocks to a disposable copy of PandoFS at the matching revision. It puts counts and nanoseconds
-in a diagnostic field on the handover reply. The [Direct profiler](../../pandofs/direct/profile-hooks.mjs)
+in a diagnostic field on the handover reply. The latest patch also counts
+hashed and reused files and bytes in both scans and in the final receive
+scan. The counts cover file bodies only. A receive clock includes the
+streaming sender while the paired control below starts with buffered input. The [Direct profiler](../../pandofs/direct/profile-hooks.mjs)
 accepts only known counter names and nonnegative integer pairs. It reports
 milliseconds rounded to tenths. The clocks are absent from the production verifier and wire contract. Never ship the diagnostic
 binary or image.
@@ -233,7 +317,9 @@ binary or image.
 ## Reproduce on an isolated Linux builder
 
 For the initial profile use the recipe and patch at Weave `400e9891`
-with PandoFS `4803f807`. The following recipe uses sibling grouping.
+with PandoFS `4803f807`. For sibling grouping alone use Weave `b26e8bd2`
+with PandoFS `d15d392`. The following recipe includes the single-call
+digest reuse change.
 
 From the Weave root, use a disposable Linux amd64 container with Rust,
 Python 3 for the historical harness, Git and a populated public crate
@@ -249,7 +335,7 @@ umask 077
 export DOCKER_CONTEXT=bazzite
 stage=$(mktemp -d)
 builder="wve381-handover-$(openssl rand -hex 6)"
-pin=d15d3920f479ef34f411cb56c2abc9ad484c6a71
+pin=df43668b1fd761385181817de6b0b0d631ea9042
 mkdir "$stage/source"
 git -C ../pandofs archive "$pin" Cargo.toml Cargo.lock src | tar xf - -C "$stage/source"
 git show 4883a58e:pandofs/direct/compute-directory > "$stage/compute-directory"
@@ -266,8 +352,7 @@ docker --context bazzite exec "$builder" sh -ec '
   cargo build --release --locked --offline -j4 --manifest-path pandofs/Cargo.toml --bin pandofs-attach
   install -m700 target/release/pandofs-attach /usr/local/libexec/pandofs-attach-control'
 (cd "$stage/source" && git apply -) < pandofs/direct/profile-handover.patch
-file=src/private_replica/attachment/ownership.rs
-docker --context bazzite cp "$stage/source/$file" "$builder:/work/pandofs/$file"
+docker --context bazzite cp "$stage/source/src/." "$builder:/work/pandofs/src"
 docker --context bazzite exec "$builder" sh -ec '
   cargo build --release --locked --offline -j4 --manifest-path pandofs/Cargo.toml --bin pandofs-attach
   install -m700 target/release/pandofs-attach /usr/local/libexec/pandofs-attach
@@ -280,6 +365,22 @@ docker --context bazzite exec "$builder" sh -ec '
   for depth in 1 6; do HANDOVER_PROFILE_DEPTH=$depth python3 /work/pilot.py; done' | tee "$stage/depth.log"
 docker --context bazzite exec "$builder" cat /work/target/release/pandofs-attach > "$stage/profile-attach"
 chmod 700 "$stage/profile-attach"
+
+# Optional paired controls. Use the original uninstrumented grouped binary.
+mkdir "$stage/grouped"
+git -C ../pandofs archive d15d392 Cargo.toml Cargo.lock src | tar xf - -C "$stage/grouped"
+docker --context bazzite cp "$stage/grouped" "$builder:/work/grouped"
+git archive fce2a86d | docker --context bazzite exec -i "$builder" sh -ec 'mkdir /work/archive; tar xf - -C /work/archive'
+docker --context bazzite cp pandofs/direct/profile-receive.py "$builder:/work/profile-receive.py"
+docker --context bazzite exec "$builder" sh -ec '
+  cargo build --release --locked --offline -j4 --manifest-path grouped/Cargo.toml --bin pandofs-attach
+  install -m700 target/release/pandofs-attach /usr/local/libexec/pandofs-attach-baseline
+  cd /usr/local/libexec
+  sed "s@/libexec/pandofs-attach@/libexec/pandofs-attach-baseline@" compute-directory >compute-directory-baseline
+  chmod 700 compute-directory-baseline
+  export COMPUTE_TEST_IMAGE=1 HANDOVER_BASELINE=1
+  for depth in 1 6; do HANDOVER_PROFILE_DEPTH=$depth python3 /work/pilot.py; done
+  python3 /work/profile-receive.py' | tee "$stage/paired.log"
 docker --context bazzite rm -f "$builder"
 ```
 

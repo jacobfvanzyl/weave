@@ -164,17 +164,17 @@
 +    timed!(times, "save", pair.save(work)?);
      let job = pair.handover.as_ref().unwrap();
 -    job.walk(work, &before, Pass::Change)?;
--    let after = pair.scan(work, pair.names.as_deref())?;
+-    let after = pair.rescan(work, Some(&before))?;
 +    timed!(
 +        times,
 +        "change",
 +        job.walk(work, &before, Pass::Change, &mut times)?
 +    );
-+    let after = timed!(times, "after", pair.scan(work, pair.names.as_deref())?);
++    let after = timed!(times, "after", pair.rescan(work, Some(&before))?);
      ensure!(
          after.files == pair.common
              && after.dirs == before.dirs
-@@ -201,14 +239,20 @@
+@@ -201,15 +239,23 @@
                  .all(|(path, mark)| before.marks[path].inode == mark.inode),
          "checkout changed during handover"
      );
@@ -191,11 +191,36 @@
 -    pair.save(work)?;
 -    let mut result = observe(work, pair, req, after, None)?;
 +    timed!(times, "save", pair.save(work)?);
++    let reads = json!({"before": before.samples.stats, "after": after.samples.stats});
 +    let mut result = timed!(times, "observe", observe(work, pair, req, after, None)?);
      if result["state"] == "applied" {
          result["ownership"] = ids;
      }
 +    times.insert("total", (1, start.elapsed().as_nanos() as u64));
 +    result["handoverProfile"] = json!(times);
++    result["handoverProfile"]["reads"] = reads;
+     Ok(result)
+ }
+
+--- a/src/private_replica/local.rs
++++ b/src/private_replica/local.rs
+@@ -165,7 +165,7 @@
+     pub marks: HashMap<String, Mark>,
+     pub dirs: BTreeMap<String, Id>,
+     pub parts: HashMap<String, Vec<BlobId>>,
+-    samples: Samples,
++    pub(super) samples: Samples,
+     excluded: BTreeSet<String>,
+     pub bytes: u64,
+ }
+--- a/src/private_replica/attachment/mod.rs
++++ b/src/private_replica/attachment/mod.rs
+@@ -244,5 +244,8 @@
+     }
+     result["files"] = json!(local.files.len());
+     result["bytes"] = json!(local.bytes);
++    if request.kind == Kind::Receive {
++        result["receiveProfile"] = json!(local.samples.stats);
++    }
      Ok(result)
  }
