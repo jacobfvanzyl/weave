@@ -1,5 +1,9 @@
 # WVE-381 · Sandbox Zero file verification profile
 
+The [follow-up measurements](#persistent-docker-connection-and-git-follow-up)
+below cover the persistent transport and reduced Git overhead. The initial
+profile describes the earlier implementation.
+
 A small warm edit moved **632 bytes in and 641 bytes back** through
 PandoFS Direct. The local path still took 1.64 s across input and return.
 On Bazzite it took 5.06 s. Start with repeated Git launches on the Mac and
@@ -152,6 +156,116 @@ an active writer surviving idle cleanup. The original side effect remained
 single. No pilot container or image remained. The before and after Docker
 image ID lists matched. Shared build caches were left alone.
 
+## Persistent Docker connection and Git follow-up
+
+We reran the [same workload](#reproduce) with the original 79 Compute
+sources from `fce2a86d`. The comparison starts at `b0df49fe`. The updated
+controller uses [one Docker connection](../../compute/engine/docker/sandbox.ts)
+and [narrower Git checks](../../pandofs/direct/selection.ts). The Mac
+staging path still uses the simulated Worker. No managed instance was
+provisioned. Compare each path with its own baseline.
+
+### What changed
+
+* Compute opens a non-TTY Docker exec connection on the first verifier
+  request for a generation. The [relay](../../compute/engine/docker/verifier.ts)
+  carries length-prefixed [Compute channel packets](../../compute/adapters/channel.ts)
+  with bounded data, acknowledgements and explicit completion. Each
+  operation still launches the protected verifier with its own lock and
+  timeout. An interrupted stream fails the operation. A later request can
+  open a new connection. The transport never retries the interrupted
+  request or launches a command. Existing receipt reconciliation and the
+  single read-only offer retry remain in Direct.
+* A normal warm build required eight verifier exec launches before and
+  zero additional launches after. A Docker CLI counter observed one
+  relay launch for the first two builds together and one more after
+  recreation. Closing a controller drops its connection. Reopening a
+  retained generation establishes a new one. Command dispatch and
+  polling still use separate Docker exec calls.
+* Direct still checks the current branch, Git selection and ignore rules.
+  Authorization now checks file metadata for the negotiated names only.
+  Full source selections still inspect every eligible path. A fresh
+  plan already includes approval, so we avoid a second immediate check
+  around a synchronous journal save. Resumed plans and the post-offer
+  send still require authorization. No grant or file list is cached.
+* On macOS, Direct asks the system launcher for Git once in a clean
+  environment. It accepts the standard Xcode executable when it and the
+  directories below /Applications are root-owned and not group- or
+  world-writable. Other paths fall back to /usr/bin/git. On this archive
+  Git calls fell from 49 to 36 and path resolutions from 18,256 to 7,316
+  per warm prepare, verify and capture cycle, excluding claim.
+
+### Rerun measurements
+
+Milliseconds. Mac columns are medians of three runs each. The Linux
+baseline is one fresh live run. The Linux update column is the median
+of three live runs. Runs on the shared hosts sometimes overlapped other
+checks. The first two updated Docker runs preceded a controller cleanup
+change for interrupted streams. The final run and fault tests included
+it. These are small samples and the two optimizations were measured
+together. Each warm run transferred 632 bytes in and returned 641 bytes.
+
+| Measurement | Mac before | Mac after | Docker before | Docker after |
+| --- | ---: | ---: | ---: | ---: |
+| Warm Direct total | 1,689 | 1,318 | 5,729 | 2,668 |
+| Prepare | 750 | 563 | 2,380 | 1,535 |
+| Final verification | 150 | 133 | 440 | 192 |
+| Capture | 789 | 606 | 2,909 | 945 |
+| Git within Direct | 495 | 237 | 560 | 247 |
+| Claim to launch | 1,199 | 1,012 | 3,518 | 2,423 |
+| Launch request to receipt | 281 | 304 | 640 | 523 |
+| Edit visibility | 1,465 | 1,276 | 3,988 | 2,910 |
+| Warm Agent turn | 2,649 | 2,206 | 7,715 | 4,562 |
+| Cold Agent turn | 3,808 | 3,278 | 35,071 | 31,836 |
+| First release | 14 | 14 | 924 | 778 |
+| Recovery turn | 3,419 | 3,133 | 34,850 | 37,955 |
+
+Each median was calculated independently. The Docker claim-to-launch
+times were 2,423, 2,476 and 2,332 ms, all below the 3 s readiness target.
+Dispatch and visibility missed 250 and 500 ms respectively. Docker
+recovery took 31,960, 37,955 and 43,541 ms. Its median was slower than
+the single baseline observation. The warm gain does not establish an
+improvement in recovery.
+The edit observation uses both machines' clocks. The Docker environment
+still materializes the full source and hands it over on cold start and
+recovery. To reduce warm latency further, measure command control and
+polling over a persistent channel with the same receipt and writer
+barriers. Keep authorization and journal checks in place.
+
+### Repeat the comparison
+
+Use the [five-file image recipe](2026-12-28-sandbox-zero.md#linux-docker)
+with the updated controller. Older images lack the relay. Deploying the
+new controller against an old image blocks input before command launch.
+Use the four-file recipe at the baseline revision for that controller.
+Keep the two builds and adapters separate. We used existing native
+executables because the Mac external build volume was absent. Node
+26.15.1 ran the controller. The Linux image used Node 24 and Rust 1.95.
+
+Run the profiler instructions below separately at each revision. For
+the exact input tree, use a private temporary Git wrapper only for the
+integration process. The system Git executable used by Direct is independent
+of this fixture wrapper.
+
+```sh
+mkdir -m 700 "$profile_dir/bin"
+cat > "$profile_dir/bin/git" <<'SH'
+#!/bin/sh
+if [ "$*" = "archive HEAD" ]; then exec /usr/bin/git archive fce2a86d; fi
+exec /usr/bin/git "$@"
+SH
+chmod 700 "$profile_dir/bin/git"
+PATH="$profile_dir/bin:$PATH" node --test --test-reporter=spec \
+  --test-name-pattern='Agent continuity' durable/test/sandbox-zero.integration.ts
+```
+
+The generated fixture ran before the archive. All seven Linux integration
+cases passed, including the five remaining cases on the ordinary adapter.
+All 32 Compute and 17 Direct tests passed. Both pilot images and all
+test containers were removed. The Docker image ID inventory matched
+the initial one. No production Worker, installed helper or named Computer
+changed.
+
 ## Reproduce
 
 Use the [pilot prerequisites](2026-12-28-sandbox-zero.md#reproduce) and
@@ -195,7 +309,8 @@ measurements include process startup and transport. The hooks wrap the
 local and connected peers used by this pilot. They do not time a general
 hosted workspace or a resumed return.
 
-For the optional Git control, first verify that the active Xcode path is
+For the original optional Git control, use the old adapter at `b0df49fe`.
+The updated adapter resolves Git itself. Verify that the active Xcode path is
 trusted and that the versions match. Substitute only the single quoted
 Git path in the disposable bundle, set `DIRECT_MODULE` to the new file,
 and repeat the simulation with separate logs.
