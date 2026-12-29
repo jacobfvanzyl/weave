@@ -53,7 +53,20 @@ with TemporaryDirectory(dir=dest) as temp:
     sources = json.loads(meta.read_text())["inputs"]
     if any(k in sources for k in ["agent/account.ts", "agent/service.ts", "agent/workspace.ts"]):
         sys.exit("Unexpected owner code in the viewer.")
+    # esbuild leaves Pi's optional AppKit addon out of the JS bundle.
+    # Use Pi's normal search path alongside the viewer.
+    arch = sp.check_output([node, "-p", "process.arch"], text=True).strip()
+    native = Path("native/darwin/prebuilds") / ("darwin-" + arch) / "darwin-platform.node"
+    helper = Path(temp) / native
+    helper.parent.mkdir(parents=True)
+    shutil.copyfile(root / "node_modules/@earendil-works/pi-tui" / native, helper)
     sp.run([node, str(bundle), "check", str(dest)], check=True)
+    target = dest / native
+    for subdir in native.parents:
+        if (dest / subdir).is_symlink():
+            sys.exit("Expected a private viewer helper directory.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(helper, target)
     os.chmod(bundle, 0o700)
     os.replace(bundle, viewer)
 plist.parent.mkdir(parents=True, exist_ok=True)

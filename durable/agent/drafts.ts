@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, constants, lstatSync, mkdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import { chunkSize, type PickedFile } from "./client.ts";
 import type { Draft, DraftStore } from "./session.ts";
@@ -58,56 +59,82 @@ export function localDrafts(directory: string, owner: string, thread: string): D
   let previousFiles: PickedFile[] = [];
   return {
     // Never reopen the source when sending, even after a viewer restart.
-    async stage(path, signal, progress) {
-      const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    async stage(source, signal, progress) {
+      const handle =
+        typeof source === "string"
+          ? await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+          : undefined;
       const token = randomUUID();
       pending.add(token);
       try {
-        const name = basename(path);
-        const info = await handle.stat();
-        if (!info.isFile() || name.length > 255 || /[\\\p{Cc}\p{Bidi_Control}]/u.test(name)) throw Error();
-        if (!info.size) {
+        const info = await handle?.stat();
+        const image =
+          typeof source === "string"
+            ? undefined
+            : Buffer.from(source.buffer, source.byteOffset, source.byteLength);
+        const size = info?.size ?? image?.length ?? 0;
+        let name: string;
+        if (typeof source === "string") {
+          name = basename(source);
+          if (!info?.isFile() || name.length > 255 || /[\\\p{Cc}\p{Bidi_Control}]/u.test(name)) throw Error();
+        } else {
+          const format = detectType(Buffer.from(source.subarray(0, 12)));
+          if (!format.startsWith("image/")) throw Error("Unsupported clipboard image");
+          const extension = format.slice(6);
+          let n = 1;
+          do {
+            name = "Screenshot " + n++ + "." + extension;
+          } while (previousFiles.some((file) => file.name === name));
+        }
+        if (!size) {
           pending.delete(token);
           return { name, mediaType: "text/plain", data: "" };
         }
         const buf = Buffer.alloc((3 * chunkSize) / 4);
         const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-        let text = true,
+        let text = !image,
           mediaType = "",
           single = "";
         const insert = db.prepare("INSERT INTO draft_parts VALUES(?,?,?,?,?)");
-        for (let offset = 0; offset < info.size; ) {
+        for (let offset = 0; offset < size; ) {
           signal.throwIfAborted();
-          const length = Math.min(buf.length, info.size - offset);
-          const { bytesRead } = await handle.read(buf, 0, length, offset);
+          const length = Math.min(buf.length, size - offset);
+          if (handle) {
+            const { bytesRead } = await handle.read(buf, 0, length, offset);
+            if (bytesRead !== length) throw Error("Source changed");
+          } else if (offset) {
+            // Give Ctrl+C and detach a chance between snapshot writes.
+            await setImmediate();
+          }
           signal.throwIfAborted();
-          if (bytesRead !== length) throw Error("Source changed");
-          const part = buf.subarray(0, length);
+          const part = image ? image.subarray(offset, offset + length) : buf.subarray(0, length);
           if (!offset) mediaType = detectType(part);
           if (text)
             try {
-              if (decoder.decode(part, { stream: offset + length < info.size }).includes("\0")) text = false;
+              if (decoder.decode(part, { stream: offset + length < size }).includes("\0")) text = false;
             } catch {
               text = false;
             }
           const data = part.toString("base64");
-          if (info.size <= buf.length) single = data;
+          if (size <= buf.length) single = data;
           else insert.run(owner, thread, token, (offset / 3) * 4, data);
           offset += length;
-          progress(offset, info.size);
+          progress(offset, size);
         }
-        const after = await handle.stat();
-        if (info.size !== after.size || info.ctimeMs !== after.ctimeMs) throw Error("Source changed");
+        if (handle && info) {
+          const after = await handle.stat();
+          if (size !== after.size || info.ctimeMs !== after.ctimeMs) throw Error("Source changed");
+        }
         if (text && mediaType === "application/octet-stream") mediaType = "text/plain";
         if (single) pending.delete(token);
         return single
           ? { name, mediaType, data: single }
-          : { name, mediaType, token, size: 4 * Math.ceil(info.size / 3) };
+          : { name, mediaType, token, size: 4 * Math.ceil(size / 3) };
       } catch (err) {
         if (db.isOpen) discard(token);
         throw err;
       } finally {
-        await handle.close();
+        await handle?.close();
       }
     },
     part(token, offset) {

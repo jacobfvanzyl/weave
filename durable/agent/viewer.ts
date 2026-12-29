@@ -2,6 +2,7 @@
 // Surface-only distribution. No account, model, workspace or service code.
 import { join } from "node:path";
 import { z } from "zod";
+import { getNativeClipboard } from "@earendil-works/pi-tui";
 import { forward, readProfile, rexRoute } from "./rex.ts";
 import { effort as level } from "./settings.ts";
 import { runTui } from "./tui.ts";
@@ -12,7 +13,12 @@ async function main() {
   const [command, directory, ...args] = process.argv.slice(2);
   if (!directory) throw Error("Usage  viewer.mjs forward|status|list|new|attach ROUTE_DIRECTORY [arguments]");
   const config = readProfile(directory);
-  if (command === "check" && !args.length) return;
+  if (command === "check" && !args.length) {
+    // Load the addon without touching the user's pasteboard.
+    if (process.platform === "darwin" && !getNativeClipboard())
+      throw Error("Pi clipboard helper unavailable");
+    return;
+  }
   if (command === "forward" && !args.length) {
     process.exitCode = await forward(directory, config);
     return;

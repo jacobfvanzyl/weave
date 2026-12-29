@@ -3,6 +3,7 @@ import { homedir, hostname } from "node:os";
 import {
   getCapabilities,
   getKeybindings,
+  getNativeClipboard,
   isKeyRelease,
   KeybindingsManager,
   matchesKey,
@@ -22,7 +23,7 @@ import {
 import type { Request } from "../ag-ui/transcript.ts";
 import type { Tool } from "./history.ts";
 import { localDrafts } from "./drafts.ts";
-import { ThreadSession, type ModelOptions, type Review, type Route } from "./session.ts";
+import { ThreadSession, type ImageReader, type ModelOptions, type Review, type Route } from "./session.ts";
 import type { ModelOption } from "../native/types.ts";
 import {
   Composer,
@@ -44,7 +45,7 @@ import {
   timeline,
 } from "./presentation.ts";
 
-type Context = { location?: string; project?: string };
+type Context = { location?: string; project?: string; readImage?: ImageReader };
 type Picker = "Model" | "Effort";
 type Page = "Thread" | "Activity" | "Details" | "Queue" | "Review" | "Answer" | "Help" | "Usage" | Picker;
 const component = (render: Component["render"]): Component => ({ render, invalidate() {} });
@@ -68,6 +69,7 @@ function header(s: ThreadSession, context: Context, page: Page, width: number) {
 function attention(s: ThreadSession, page: Page) {
   if (s.storageError) return red(s.storageError);
   if (s.savingChoice) return blue("Saving settings…");
+  if (s.transfer) return "";
   if (s.busy) return blue("Sending…");
   if (s.draft.pending && !s.busy && s.connected)
     return gold("Unconfirmed · check history, then Ctrl+G to clear");
@@ -107,6 +109,7 @@ function status(s: ThreadSession, page: Page, width: number) {
       line(
         width,
         blue("Attached · " + s.files.length + "  ") + s.files.map((f) => oneLine(f.name)).join(" · "),
+        width >= 48 ? faint("/files") : "",
       ),
     );
   if (alert) rows.push(line(width, alert));
@@ -137,7 +140,10 @@ function hint(page: Page, s: ThreadSession, width: number) {
       const verb = s.target.mode;
       const swap = s.state?.active ? "   Tab " + (verb === "queue" ? "steer" : "queue") : "";
       const more = width > 56 ? (s.state?.active ? "   Ctrl+C stop" : "   / commands") : "";
-      return "Enter " + verb + swap + "   Ctrl+O activity" + more + (width > 76 ? "   Ctrl+D detach" : "");
+      const paste = width >= (s.state?.active ? 96 : 80) ? "   Ctrl+V image" : "";
+      return (
+        "Enter " + verb + swap + "   Ctrl+O activity" + paste + more + (width > 76 ? "   Ctrl+D detach" : "")
+      );
     }
     case "Activity":
       return "↑↓ select   Enter inspect   Ctrl+F search   " + back;
@@ -158,6 +164,7 @@ function hint(page: Page, s: ThreadSession, width: number) {
 // The full-screen layout and shortcuts stay here. The session owns targeting,
 // receipts and recovery, including when a different viewer answers first.
 export function screen(s: ThreadSession, terminal: Terminal, context: Context = {}) {
+  const readImage = context.readImage ?? (async () => getNativeClipboard()?.getImage());
   const oldBindings = getKeybindings();
   const caps = getCapabilities();
   setCapabilityOverrides({ hyperlinks: false, images: null });
@@ -512,6 +519,7 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
     if (text.startsWith("//")) return void s.send((value) => value.slice(1));
     if (!text.startsWith("/")) return void s.send();
     const command = text.trim().slice(1);
+    if (command === "paste") return void s.stage(readImage, true);
     const remove = /^remove(?:\s+(\d+))?$/.exec(command);
     if (remove) return s.remove(remove[1] ? Number(remove[1]) : undefined);
     if (command === "files") {
@@ -569,6 +577,10 @@ export function screen(s: ThreadSession, terminal: Terminal, context: Context = 
 
   function key(data: string) {
     if (ui.hasOverlay() || isKeyRelease(data)) return false;
+    if (page === "Thread" && matchesKey(data, "ctrl+v")) {
+      void s.stage(readImage);
+      return true;
+    }
     if (matchesKey(data, "ctrl+d")) {
       done.resolve();
       return true;

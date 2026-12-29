@@ -5,13 +5,14 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { stripTerminalSequences, type Terminal } from "@earendil-works/pi-tui";
+import sharp from "sharp";
 import { screen } from "../agent/tui.ts";
 import { describe, safe } from "../agent/presentation.ts";
 import type { Action, Body, Item } from "../../protocol/thread/v2.ts";
 import type { InferenceState } from "../native/types.ts";
 import type { Batch, State, Transcript } from "../ag-ui/transcript.ts";
 import { localDrafts } from "../agent/drafts.ts";
-import { ThreadSession, type Port, type Route } from "../agent/session.ts";
+import { ThreadSession, type ImageReader, type Port, type Route } from "../agent/session.ts";
 import { fingerprint } from "../../compute/canonical.ts";
 
 const owner = crypto.randomUUID();
@@ -310,7 +311,7 @@ test("drafts are private, revision checked and scoped to the installation and Th
   assert.throws(store, /private/);
 });
 
-async function terminal(t: TestContext) {
+async function terminal(t: TestContext, readImage?: ImageReader) {
   const f = fixture(t);
   const s = await f.start();
   const writes: string[] = [];
@@ -340,7 +341,7 @@ async function terminal(t: TestContext) {
     setProgress: noop,
     setProgramStatus: noop,
   } satisfies Terminal;
-  const app = screen(s, tty, { project: "Weave · Pilot", location: "cloud" });
+  const app = screen(s, tty, { project: "Weave · Pilot", location: "cloud", readImage });
   app.start();
   t.after(() => app.stop());
   const text = async () => {
@@ -723,4 +724,107 @@ test("multiple draft snapshots survive source deletion, upload cancellation and 
   const d = store();
   assert.throws(() => d.part!(token, 0));
   d.close();
+});
+
+test("Ctrl+V stages images beside an edited draft, preserving text paste and the destination", async (t) => {
+  const image = await sharp({ create: { width: 24, height: 10, channels: 3, background: "blue" } })
+    .png()
+    .toBuffer();
+  let reads = 0;
+  const { s, send, type, text, commands, batch, start } = await terminal(t, async () => {
+    reads++;
+    return image;
+  });
+  batch([input], { active: "one" });
+  send("\t");
+  type("compare ");
+  send("\x1b[200~these\nscreens\x1b[201~");
+  assert.equal(reads, 0);
+  send("\x16");
+  assert.match(await text(), /Screenshot 1\.png/);
+  assert.equal(s.files[0].data, image.toString("base64"));
+  send("\x16");
+  await text();
+  assert.equal(reads, 2);
+  assert.deepEqual(
+    s.files.map((f) => f.name),
+    ["Screenshot 1.png", "Screenshot 2.png"],
+  );
+  assert.equal(s.draft.message?.text, "compare these\nscreens");
+  assert.equal(s.target.mode, "queue");
+  assert.equal(commands.length, 0);
+  s.detach();
+  const again = await start();
+  assert.deepEqual(again.files, s.files);
+  await again.send();
+  const submitted = commands[0].action;
+  assert.equal(submitted.kind, "submit");
+  assert.equal(submitted.prompt.length, 3);
+  assert.deepEqual(submitted.prompt[0], { kind: "text", text: "compare these\nscreens" });
+  assert.equal(again.files.length, 0);
+});
+
+test("/paste stages a large image in private parts and clears only the command", async (t) => {
+  const image = await sharp({
+    create: {
+      width: 300,
+      height: 300,
+      channels: 3,
+      background: "white",
+      noise: { type: "gaussian", mean: 128, sigma: 25 },
+    },
+  })
+    .png()
+    .toBuffer();
+  assert.ok(image.length > 100000);
+  const { s, send, type, text, store, commands } = await terminal(t, async () => image);
+  type("/paste");
+  send("\r");
+  assert.match(await text(), /Screenshot 1.png/);
+  assert.equal(s.draft.message, undefined);
+  const file = s.files[0];
+  assert.ok(file.token);
+  const drafts = store();
+  let data = "";
+  while (data.length < file.size) data += drafts.part!(file.token, data.length);
+  assert.ok(Buffer.from(data, "base64").equals(image));
+  type("/remove");
+  send("\r");
+  await text();
+  assert.throws(() => drafts.part!(file.token!, 0));
+  drafts.close();
+  assert.equal(commands.length, 0);
+});
+
+test("missing, denied and cancelled clipboard reads never submit or discard the draft", async (t) => {
+  const pending = Promise.withResolvers<Uint8Array>();
+  let reads = 0;
+  const { s, send, type, text, commands } = await terminal(t, async () => {
+    reads++;
+    if (reads === 1) return null;
+    if (reads === 2) throw Error("denied");
+    if (reads === 3) return undefined;
+    return pending.promise;
+  });
+  type("keep this");
+  send("\x0f");
+  send("\x16");
+  send("\x1b");
+  assert.equal(reads, 0);
+  send("\x16");
+  assert.match(await text(), /No image on the clipboard/);
+  send("\x16");
+  assert.match(await text(), /Cannot paste/);
+  send("\x16");
+  assert.match(await text(), /clipboard unavailable/);
+  send("\x16");
+  send("\r");
+  send("\x03");
+  assert.match(await text(), /Staging cancelled/);
+  assert.equal(s.busy, false);
+  pending.resolve(Buffer.from("89504e470d0a1a0a", "hex"));
+  await delay(0);
+  assert.equal(s.draft.message?.text, "keep this");
+  assert.equal(s.files.length, 0);
+  assert.equal(commands.length, 0);
 });

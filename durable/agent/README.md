@@ -49,6 +49,13 @@ splits and other views of the checkout.
 
 ### Files in a message
 
+In the Mac Rex viewer, capture a selection to the clipboard with
+**Control+Shift+Command+4**. Press **Ctrl+V** in the message composer to
+attach it alongside any text you have typed. Repeat for more screenshots.
+You can also use `/paste` in an empty composer. **Command+V** still pastes
+text. The viewer reads images from its own computer only when requested.
+In a terminal without a supported local clipboard, use `/attach PATH`.
+
 Use `/attach PATH` once per file. Spaces in the path are fine. The path
 belongs to the computer running the viewer. Use `/files` to review the
 numbered list, `/remove 2` to remove one or `/remove` to clear it. Each

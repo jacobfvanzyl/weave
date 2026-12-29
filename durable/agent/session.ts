@@ -42,12 +42,23 @@ export type Draft = {
   answer?: { id: string; text: string };
   pending?: Proof;
 };
+export type ImageReader = () => Promise<Uint8Array | null | undefined>;
+
+// A native clipboard request can outlive Ctrl+C or a detached viewer.
+// Abandon the wait immediately and ignore any late bytes.
+function readImage(reader: ImageReader, signal: AbortSignal) {
+  const stopped = Promise.withResolvers<never>();
+  const stop = () => stopped.reject(signal.reason);
+  signal.addEventListener("abort", stop, { once: true });
+  return Promise.race([reader(), stopped.promise]).finally(() => signal.removeEventListener("abort", stop));
+}
+
 export type DraftStore = {
   read(): Draft;
   write(value: Draft): void;
   close(): void;
   stage?(
-    path: string,
+    source: string | Uint8Array,
     signal: AbortSignal,
     progress: (done: number, total: number) => void,
   ): Promise<PickedFile>;
@@ -351,15 +362,22 @@ export class ThreadSession {
     }
   }
 
-  async stage(path: string) {
+  // Acquire clipboard bytes only on an explicit gesture, after checking
+  // that the draft can change. The viewer supplies the local reader.
+  async stage(source: string | ImageReader, clearCommand = typeof source === "string") {
     if (this.busy || this.draft.pending) return this.#warn("Wait for the pending message.");
-    if (!this.drafts.stage || !path) return this.#warn("Use /attach PATH with a local file.");
+    if (!this.drafts.stage || !source) return this.#warn("Use /attach PATH with a local file.");
     const controller = (this.#transfer = new AbortController());
     this.busy = true;
     const command = this.draft.message?.text;
-    this.#progress("Staging", 0, 1);
+    this.#progress(typeof source === "string" ? "Staging" : "Reading clipboard", 0, 1);
     try {
-      const file = await this.drafts.stage(path, controller.signal, (done, total) =>
+      const input = typeof source === "string" ? source : await readImage(source, controller.signal);
+      if (this.detached) return;
+      controller.signal.throwIfAborted();
+      if (input === undefined) return this.#warn("Image clipboard unavailable here. Use /attach PATH.");
+      if (input === null) return this.#warn("No image on the clipboard. Copy a screenshot first.");
+      const file = await this.drafts.stage(input, controller.signal, (done, total) =>
         this.#progress("Staging", done, total),
       );
       if (this.detached) return;
@@ -370,17 +388,19 @@ export class ThreadSession {
           ...this.draft,
           file: undefined,
           files,
-          message: this.draft.message?.text === command ? undefined : this.draft.message,
+          message: clearCommand && this.draft.message?.text === command ? undefined : this.draft.message,
         })
       ) {
         if (file.token) this.drafts.discard?.(file.token);
         return;
       }
-      this.notice = "Attached " + file.name + " · /files to review";
+      this.notice = "";
     } catch {
       this.notice = controller.signal.aborted
         ? "Staging cancelled"
-        : "Cannot stage this file. Use /attach PATH with a readable regular file.";
+        : typeof source === "string"
+          ? "Cannot stage this file. Use /attach PATH with a readable regular file."
+          : "Cannot paste this image. Copy it again or use /attach PATH.";
     } finally {
       this.busy = false;
       this.transfer = "";
