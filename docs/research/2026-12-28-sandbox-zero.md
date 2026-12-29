@@ -193,7 +193,7 @@ Verify and store a recoverable return outside the fork before allowing stop
 or deletion. Use the same approval, transfer, PTY, failure and recovery cases
 under a confirmed budget. Keep the assigned Computer path independent.
 
-### Cloudflare Sandboxes follow-up
+### Cloudflare Sandboxes local check, 28 December
 
 The [isolated Cloudflare pilot](../../cloud/sandbox/README.md) uses the
 [native Linux API](https://developers.cloudflare.com/sandbox/get-started/).
@@ -216,4 +216,73 @@ second used 110 bytes and verified cached source content. The recovery
 request sent 526,284 bytes to a fresh directory. This is a selective
 workload transfer. The native verifier stayed on the Mac. Managed latency,
 Linux isolation, remote cleanup and the 5 s readiness target remain
-unverified.
+unverified in this simulation.
+
+### Live Cloudflare Sandboxes, 29 December
+
+After Workers Paid was enabled on a separately approved account, we ran
+the [disposable pilot](../../cloud/sandbox/README.md#disposable-deployment)
+first on the generated fixture and then on a clean archive of `fbc8cf9c`.
+The managed Debian Trixie sandbox ran the same Node emit and syntax check
+as the Mac control. Pi Durable, Projects, Compute and the protected PandoFS
+Direct verifier stayed on the Mac. Only the 79 Compute TypeScript files,
+fixture inputs and digest crossed to Linux for the checkout test. The
+Worker disabled outbound internet and ran the commands as UID 1000.
+
+Both Threads edited and read files and denied a command before the first
+allocation. Each ran two approved builds in one generation. The second
+command saw the new edit, ignored build output and private home marker.
+The Agent read the first result from the Working Tree. After an explicit
+idle sweep, generation 2 saw the acknowledged edit and result, lacked both
+private markers and returned `continued`. The Project catalogue was
+unchanged. Both builds had applied file receipts in each run.
+
+One observation per case. Triples show first build / second build / recovery.
+Pairs show the two builds. Times are rounded milliseconds. Phases overlap.
+
+| Measurement | Fixture | Weave |
+| --- | ---: | ---: |
+| Acquire or confirm managed instance | 329 / 176 / 227 | 1,016 / 171 / 264 |
+| Direct input bytes on controller | 730 / 632 | 27,485,459 / 632 |
+| Direct input through verification | 492 / 454 | 2,277 / 1,613 |
+| Directory claim to adapter launch request | 973 / 956 / 886 | 3,478 / 2,201 / 2,801 |
+| Request body bytes sent to Worker | 152 / 110 / 169 | 526,267 / 110 / 526,284 |
+| Remote request through result receipt | 556 / 327 / 432 | 3,829 / 691 / 2,373 |
+| Worker waiting for process handle | 3 / 2 / 4 | 2 / 2 / 3 |
+| TypeScript emit loop | 55 / 35 | 247 / 320 |
+| Direct return through verification | 258 / 271 | 1,155 / 920 |
+| Entire Agent turn including approval | 2,149 / 1,902 / 1,950 | 8,946 / 4,196 / 6,853 |
+| Completed edit to observation in second command | 1,235 | 2,546 |
+| Agent read of first result | 276 | 312 |
+| First release including stop confirmation | 482 | 514 |
+
+The entire warm Weave turn finished within the 5 s cached readiness
+target. This bounds readiness even though the adapter records its launch
+request before Linux verifies the input. The first and recovery turns
+include a full upload and do not isolate the instant Linux became ready.
+The 2 ms warm handle time excludes network transit, verification and command
+completion. Edit visibility uses clocks on different machines. Neither
+managed timing is a test of the local dispatch or visibility targets.
+
+Rechecking the source digest in Linux let the second request omit all
+79 files. On that turn, local input and return verification together
+took 2,533 ms, versus 691 ms for the whole remote request. Profile those
+local operations before adding a lazy filesystem. The source set differs
+from the earlier Mac run by three files. This sample does not establish
+provider rankings or predict a full Rust build.
+
+The pilot used one slot at a time and four sequential generations. After
+each test the latest instance appeared as inactive with exit 137 after
+explicit destruction. The active instance query returned zero before
+deletion. After deletion the nine original Worker names matched, there
+were no Container applications and no pilot Durable Object namespace
+remained. At [published rates](https://developers.cloudflare.com/containers/platform/pricing/),
+even two fully used standard-1 instances for three minutes would cost
+under US$0.008 in compute, memory and disk before allowances. This is an
+estimate excluding the subscription and other services.
+
+The live test covered fixed foreground commands and orderly release.
+It did not test loss during a write, concurrent Threads, terminal access,
+cancellation, lost replies or conflicting returns on Cloudflare. The
+separate local tests remain the evidence for those cases where supported.
+General workloads still require a protected Linux verifier and supervisor.

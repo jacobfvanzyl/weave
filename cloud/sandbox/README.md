@@ -56,28 +56,36 @@ Do not use its timing to estimate managed performance.
 ## Disposable deployment
 
 Requires an approved budget and [Workers Paid](https://developers.cloudflare.com/containers/platform/pricing/).
-Use a separate temporary profile with Workers and Containers write access.
-Set `CF_PILOT_PROFILE` to its name and `CLOUDFLARE_ACCOUNT_ID` to the verified
-Personal account. Keep all credentials outside the checkout. Run in a clean
-shell with no environment API token overrides. Run these steps only from
+Use an explicitly authorized profile with Workers and Containers write
+access. Set `CF_PILOT_PROFILE`, `CLOUDFLARE_ACCOUNT_ID` and
+`CF_PILOT_ACCOUNT_NAME` to the approved profile, account ID and exact
+account name. Confirm permission to send the selected sources to that
+account before the archive test. Keep credentials outside the checkout.
+Use a clean Bash or Zsh shell with no API token overrides. Run only from
 the repository root. The child CLI project uses the parent lockfile and
 an explicit link to the installed parent dependencies for CLI discovery.
 
 ```sh
 set -eu
+set -o pipefail
 umask 077
+: "${CF_PILOT_PROFILE:?}" "${CLOUDFLARE_ACCOUNT_ID:?}" "${CF_PILOT_ACCOUNT_NAME:?}"
+export CF_PILOT_PROFILE CLOUDFLARE_ACCOUNT_ID CF_PILOT_ACCOUNT_NAME
 export XDG_CONFIG_HOME="$HOME/.config" DOCKER_CONTEXT=bazzite
 export PATH="$PWD/cloud/node_modules/.bin:$PATH"
 export PILOT_NAME="weave-wve381-$(openssl rand -hex 4)"
 export PILOT_DIR="$(mktemp -d)"
 cf auth whoami --profile "$CF_PILOT_PROFILE" | jq -e '
   .profile.name==env.CF_PILOT_PROFILE and
-  any(.accounts[]; .id==env.CLOUDFLARE_ACCOUNT_ID and .name=="Personal")' >/dev/null
+  any(.accounts[]; .id==env.CLOUDFLARE_ACCOUNT_ID)' >/dev/null
 cf accounts get --profile "$CF_PILOT_PROFILE" | jq -e '
-  .name=="Personal" and .id==env.CLOUDFLARE_ACCOUNT_ID' >/dev/null
-cf containers applications list --profile "$CF_PILOT_PROFILE" | jq 'map(.name)'
-cf workers list --profile "$CF_PILOT_PROFILE" | jq 'map(.name // .id)'
+  .name==env.CF_PILOT_ACCOUNT_NAME and .id==env.CLOUDFLARE_ACCOUNT_ID' >/dev/null
+cf containers applications list --profile "$CF_PILOT_PROFILE" | jq -e '
+  all(.[]; .name != env.PILOT_NAME+"-linux")'
+cf workers list --profile "$CF_PILOT_PROFILE" | jq -e '
+  all(.[]; (.name // .id) != env.PILOT_NAME)'
 node -e 'console.log(JSON.stringify({PILOT_KEY:require("node:crypto").randomBytes(32).toString("hex")}))' >"$PILOT_DIR/key.json"
+test ! -e cloud/sandbox/node_modules && test ! -L cloud/sandbox/node_modules || exit 1
 ln -s ../node_modules cloud/sandbox/node_modules
 (cd cloud/sandbox && cf deploy --profile "$CF_PILOT_PROFILE" --secrets-file "$PILOT_DIR/key.json" --dry-run)
 ```
@@ -86,27 +94,42 @@ Check the generated name is unused and the dry run lists only Pilot,
 BOXES, EXPIRES and PILOT_KEY. Do not use the production deployment script.
 Deploy once, take the exact HTTPS origin without a trailing slash from
 the deployment output and set `PILOT_URL`. The Worker accepts new work for
-15 minutes. Two slots limit concurrency to two standard-1 instances.
+15 minutes from the dry-run build. Two slots limit concurrency to two standard-1 instances.
 Each slot allows at most four generations. The continuity suite runs
 the fixture first and the archive second, each with one recreation.
 
 ```sh
-(cd cloud/sandbox && cf deploy --profile "$CF_PILOT_PROFILE" --secrets-file "$PILOT_DIR/key.json")
+(cd cloud/sandbox && cf deploy --profile "$CF_PILOT_PROFILE" --secrets-file "$PILOT_DIR/key.json" --prebuilt)
+```
+
+```sh
+: "${PILOT_URL:?Set the deployed origin}"
 export PILOT_URL
 unset SANDBOX_IMAGE
 PILOT_KEY="$(jq -er .PILOT_KEY "$PILOT_DIR/key.json")" \
-  node --test --test-name-pattern='Agent continuity' durable/test/sandbox-zero.integration.ts
+  node --test --test-name-pattern='Agent continuity on fixture' durable/test/sandbox-zero.integration.ts
+# Only after fixture success and approval to transfer the Compute sources
+PILOT_KEY="$(jq -er .PILOT_KEY "$PILOT_DIR/key.json")" \
+  node --test --test-name-pattern='Agent continuity on Weave archive' durable/test/sandbox-zero.integration.ts
 ```
 
 The diagnostics include bytes sent per request, the entire transport round
 trip and time spent awaiting the Worker process handle. The outer Compute
 start measurement includes the full remote command. The visibility clock
 assumes synchronized machines. Inspect any retained return before deleting
-the deployment. Once both releases have succeeded, check the deletion
-preview and remove only this run's Worker and owned application.
+the deployment. Once both tests have released their instances, verify
+zero active instances, inspect the deletion preview and remove only this
+run's Worker and owned application.
 
 ```sh
+app_id="$(cf containers applications list --profile "$CF_PILOT_PROFILE" |
+  jq -er '.[] | select(.name==env.PILOT_NAME+"-linux") | .id')"
+cf containers applications instances list --profile "$CF_PILOT_PROFILE" \
+  --application-id "$app_id" --state active | jq -e 'length==0'
 cf workers delete "$PILOT_NAME" --profile "$CF_PILOT_PROFILE" --delete-containers --dry-run
+```
+
+```sh
 cf workers delete "$PILOT_NAME" --profile "$CF_PILOT_PROFILE" --delete-containers --force
 cf containers applications list --profile "$CF_PILOT_PROFILE" | jq 'map(.name)'
 cf workers list --profile "$CF_PILOT_PROFILE" | jq 'map(.name // .id)'
@@ -115,5 +138,5 @@ rm "$PILOT_DIR/key.json"
 rmdir "$PILOT_DIR"
 ```
 
-Remove the temporary sign-in after verifying teardown. Keep existing
-profiles intact.
+If you created a temporary sign-in, remove it after verifying teardown.
+Keep existing profiles intact.
