@@ -25,7 +25,9 @@ revision before changing the same files elsewhere.
 ## Build and configure
 
 Use Node 24, jq, Cargo and read access to the private PandoFS repository.
-The build resolves its TypeScript client through `pandofs/Cargo.lock`. The
+The production build embeds a static Linux x86-64 copy helper for disposable
+Sprites. Reusable Sprites need the owner-installed binary before switching
+the Worker. The build resolves its TypeScript client through `pandofs/Cargo.lock`. The
 bundle check requires the private service and rejects the local simulator.
 From the Weave root, use the two package lockfiles and run the isolated tests.
 
@@ -33,7 +35,10 @@ From the Weave root, use the two package lockfiles and run the isolated tests.
 npm ci --prefix compute --ignore-scripts
 npm ci --prefix durable
 npm ci --prefix cloud
+rustup target add x86_64-unknown-linux-musl
+cargo build --locked --release --manifest-path compute/runtime/Cargo.toml
 cargo build -p weave-cli -p weave-holder -p weave-host
+install -m 700 compute/runtime/target/release/weave-runtime target/debug/weave-runtime
 cargo build --locked --manifest-path pandofs/Cargo.toml --bin weave-sync-engine
 install -m 700 pandofs/target/debug/weave-sync-engine target/debug/weave-sync-engine
 export WEAVE_TEST_SYNC=1
@@ -621,7 +626,9 @@ install the pinned Linux `pandofs-attach`, [compute-directory](../pandofs/direct
 and [compute-task](../compute/engine/sprites/compute-task) in
 `/usr/local/libexec` as root with mode 0700. Use the
 [assigned verifier requirements](../pandofs/direct/README.md#assigned-sprite).
-The supervisor needs Python 3, private PID and mount namespaces, procfs,
+Install the matching Linux [weave-runtime](../compute/runtime/README.md) in
+the same directory as root with mode 0755. The unprivileged replica and
+cleanup processes also need to execute it. The supervisor needs private PID and mount namespaces, procfs,
 setpriv and timeout. Keep `/var/lib/weave-compute` private to root.
 Do not run a separate Fly controller against this machine.
 

@@ -10,10 +10,7 @@ export type Packet = { value: unknown; body: Buffer };
 export type Talk = (header: object, body?: Uint8Array) => Promise<Packet>;
 export type ReplicaSession = <T>(use: (talk: Talk) => Promise<T>) => Promise<T>;
 
-// Run the fixed helper from stdin, leaving stdin available for framing.
-// Python isolated mode excludes the working directory and user modules.
-export const bootstrapReplica =
-  "import sys;stream=sys.stdin.buffer;exec(compile(stream.read(int(stream.readline(8))),'<replica>','exec'))";
+export const replicaBinary = "/usr/local/libexec/weave-runtime";
 
 function packet(header: object, body: Uint8Array) {
   const data = Buffer.from(JSON.stringify(header));
@@ -26,12 +23,7 @@ function packet(header: object, body: Uint8Array) {
 
 // Sprite frames may split any byte of a prefix or combine it with the
 // entire result. Reject unsolicited output, stderr and unconfirmed exits.
-export async function stream<T>(
-  socket: Socket,
-  source: string,
-  signal: AbortSignal,
-  use: (talk: Talk) => Promise<T>,
-) {
+export async function stream<T>(socket: Socket, signal: AbortSignal, use: (talk: Talk) => Promise<T>) {
   let exited = false;
   let failure: Error | undefined;
   let wait: ((value: Packet) => void) | undefined;
@@ -138,9 +130,6 @@ export async function stream<T>(
       }
     });
     await next();
-    const start = Buffer.from(source);
-    if (start.length > headerSize) throw Error("Invalid replica helper");
-    send(Buffer.concat([Buffer.from(String(start.length) + "\n"), start]));
     const result = await use((request, body = Buffer.alloc(0)) => next(() => send(packet(request, body))));
     state = "closing";
     await next(() => socket.send(Buffer.from([4])));

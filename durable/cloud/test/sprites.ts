@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import { Response, WebSocketPair, type WebSocket } from "miniflare";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { helper } from "../transfer.ts";
+import { runtime } from "../../agent/runtime.ts";
 import { withTree } from "./tree.ts";
 
 export const command =
@@ -60,7 +60,7 @@ export async function sprites(t: TestContext, pool = "30", perRun = "10") {
   function bootstrap(ws: WebSocket, stdin: string) {
     assert.ok(!stdin.includes(token));
     if (stdin.includes("WEAVE_COPY")) {
-      const match = stdin.match(/transfer\(\*json\.loads\(decode\('([A-Za-z0-9+/=]+)'\)\)\)/);
+      const match = stdin.match(/<<'WEAVE_COPY'\n([A-Za-z0-9+/=]+)\nWEAVE_COPY/);
       assert.ok(match);
       const data = JSON.parse(Buffer.from(match[1], "base64").toString());
       assert.match(data[0], /^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/);
@@ -75,16 +75,11 @@ export async function sprites(t: TestContext, pool = "30", perRun = "10") {
         state.captures++;
         assert.equal(dir, join(root, data[0].split("/").at(-1)));
       }
-      data[0] = dir;
-      const run = spawnSync("python3", ["-IS", "-"], {
+      const run = spawnSync(runtime, ["copy"], {
         cwd: root,
         env: { PATH: "/usr/bin:/bin" },
         maxBuffer: 2 * 1024 * 1024,
-        input:
-          helper +
-          "transfer(*json.loads(decode('" +
-          Buffer.from(JSON.stringify(data)).toString("base64") +
-          "')))\n",
+        input: match[1],
       });
       assert.equal(run.status, 0, run.stderr.toString());
       output(ws, run.stdout);

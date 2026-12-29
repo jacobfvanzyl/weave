@@ -39,6 +39,11 @@ if [[ ${1:-} == --direct ]]; then
   exit
 fi
 if [[ ${1:-} == --production ]]; then
+  # This pure Rust target uses the toolchain's self-contained musl linker,
+  # including when the production Worker is bundled on a Mac.
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="$(rustc --print target-libdir)/../bin/rust-lld" \
+    cargo build --locked --release --no-default-features --target x86_64-unknown-linux-musl \
+      --target-dir ../compute/runtime/target --manifest-path ../compute/runtime/Cargo.toml
   jq '.compilerOptions.types+=["@cloudflare/workers-types"]|.include=["../cloud/production.ts","../cloud/audit.ts"]' dist/tsconfig.json >dist/production.json
   ../durable/node_modules/.bin/tsc -p dist/production.json
   ../durable/node_modules/.bin/esbuild cloud/audit.ts --bundle --platform=node --format=esm \

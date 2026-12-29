@@ -1,6 +1,8 @@
 //! Reuse the Sprite transfer protocol without accepting programs or paths from
-//! the wire. Python runs in isolated mode, outside the writable checkout.
+//! the wire. Resolve the installed sibling outside the writable checkout.
+use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
+use std::path::PathBuf;
 use std::process::Stdio;
 
 use anyhow::Context;
@@ -15,18 +17,27 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Child;
 use tokio::process::Command;
 
-const SCRIPT: &str = include_str!("../../../../durable/cloud/replica/replica.py");
 const RULES: &str = include_str!("../../../../pandofs/paths.json");
 const HEADER: usize = 1 << 20;
 const BLOCK: usize = 4 << 20;
+
+pub(super) fn executable() -> Result<PathBuf> {
+    let path = std::env::current_exe()?.with_file_name("weave-runtime");
+    ensure!(
+        path.symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0),
+        "install weave-runtime beside weave"
+    );
+    Ok(path)
+}
 
 pub(super) struct Session(Child);
 
 impl Session {
     pub fn open(work: &Path) -> Result<Self> {
         Ok(Self(
-            Command::new("/usr/bin/python3")
-                .args(["-I", "-c", SCRIPT])
+            Command::new(executable()?)
+                .arg("replica")
                 .current_dir(work)
                 .env_clear()
                 .kill_on_drop(true)

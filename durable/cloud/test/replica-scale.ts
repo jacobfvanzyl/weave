@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { basename, join } from "node:path";
 import { mkdir, mkdtemp, readFile, rm, statfs, writeFile } from "node:fs/promises";
-import { source, privateSession } from "./replica.ts";
+import { privateSession } from "./replica.ts";
 import { replica } from "../replica/transfer.ts";
 import { sha, type Store, type Entry } from "../replica/store.ts";
 import { initializeTransfers } from "../transfer.ts";
@@ -101,7 +101,7 @@ try {
     },
   };
   initializeTransfers(db, true);
-  const peer = () => replica(db, store, "private", source);
+  const peer = () => replica(db, store, "private");
   const session = privateSession(
     cwd,
     (frame) => (sent += frame.length),

@@ -26,12 +26,12 @@ async function seed(catalog: TreeCatalog, home: string) {
   try {
     writeFileSync(
       join(path, "README.md"),
-      "# Weave pilot\n\nRun `python3 -B -m unittest` here. Ask Pi to add a greeting or write another test. This example is shared across pilot Threads. Use sample data only.\n",
+      "# Weave pilot\n\nRun `bash test.sh` here. Ask Pi to add a greeting or write another test. This example is shared across pilot Threads. Use sample data only.\n",
     );
-    writeFileSync(join(path, "hello.py"), 'def greet(name):\n    return f"Hello, {name}!"\n');
+    writeFileSync(join(path, "hello.sh"), 'greet() { printf "Hello, %s!\\n" "$1"; }\n');
     writeFileSync(
-      join(path, "test_hello.py"),
-      'import unittest\nfrom hello import greet\n\n\nclass Greetings(unittest.TestCase):\n    def test_greet(self):\n        self.assertEqual(greet("Weave"), "Hello, Weave!")\n',
+      join(path, "test.sh"),
+      'set -eu\nsource ./hello.sh\n[[ $(greet Weave) == "Hello, Weave!" ]]\necho OK\n',
     );
     const preview = await catalog.preview({
       project,
@@ -142,12 +142,12 @@ export const open: ResourcesModule["open"] = async (path, bin, personal, initial
     if (!saved) db.prepare("INSERT INTO pilot_attachment VALUES(?,?)").run(tree, replica.attachment.replica);
     let revision = await files.head();
     const plan = resolveEnvironment({ tree, environment: { id: "pilot", version: "1" } });
-    const profile = { id: "pilot", trust: "personal", requires: { tools: ["bash", "python3"] } };
+    const profile = { id: "pilot", trust: "personal", requires: { tools: ["bash"] } };
     const { environment } = plan;
     const computer = {
       id: "homelab-pilot",
       lifetime: "permanent" as const,
-      capabilities: { os: "linux", arch: "x86_64", tools: ["bash", "python3"] },
+      capabilities: { os: "linux", arch: "x86_64", tools: ["bash"] },
     };
     const selection = { tree, compute: "pilot", environment: environment.id };
     const sample = filesOnly("sample", tree, "Pilot sample");

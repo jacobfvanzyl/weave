@@ -10,14 +10,14 @@ Processes in place. Only an explicit stop ends a persistent Terminal.
 
 * Use a non-sensitive sample only. This build pins PandoFS's unencrypted
   development mode. All personal Threads without a home share the generated
-  Python example. The pilot exposes no arbitrary directory picker. It has
+  Bash example. The pilot exposes no arbitrary directory picker. It has
   no grant for another Session. Detach a home to return to the sample.
 * Login is Pi's ChatGPT device flow, separate from the Dispatcher credential
   store and any CLI login. Each model call sends the Thread's visible
   context and prior tool results to the provider. Each turn can make up to
   24 requests with a limit of 4,096 output tokens per request. Signing out
   stops future requests. An in-flight request may already be at the provider.
-* The Computer is a permanent Linux x86-64 Host. It needs Bash, Python 3,
+* The Computer is a permanent Linux x86-64 Host. It needs Bash,
   bubblewrap with unprivileged namespace support, and the merged `/usr`
   layout. The launcher's private root contains read-only system programs,
   temporary storage and the sample mounted at `/work`. No external network,

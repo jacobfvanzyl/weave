@@ -17,8 +17,8 @@ account you would not trust it to use directly.
 
 ## Enable one Computer
 
-Install matching `weave` and `weave-holder` binaries together outside
-protected folders. The machine needs Bash and system Python 3. On the
+Install matching `weave`, `weave-runtime` and `weave-holder` binaries together
+outside protected folders. The machine needs Bash. On the
 Mac choose the developer tools you intend to use before registration.
 Choose a distinct lowercase ID for each machine. Run this on the target.
 

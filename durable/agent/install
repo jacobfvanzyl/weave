@@ -3,8 +3,8 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
-if [[ $(uname -s) != Linux || ! -x /usr/bin/python3 || ! -x /usr/bin/node ]]; then
-  echo 'Expected Linux, /usr/bin/python3 and /usr/bin/node.' >&2
+if [[ $(uname -s) != Linux || ! -x compute/runtime/target/release/weave-runtime || ! -x /usr/bin/node ]]; then
+  echo 'Expected Linux, a release build of compute/runtime and /usr/bin/node.' >&2
   exit 1
 fi
 if [[ $# -gt 1 || ($# -eq 1 && ! -x $1) ]]; then
@@ -32,7 +32,8 @@ if [[ ! -d $release ]]; then
   mkdir "$work/bin" "$work/src"
   git archive "$id" durable compute protocol pandofs/paths.json pandofs/blobs.ts | tar x -C "$work/src"
   cp "$work/src/durable/"package{,-lock}.json "$work/"
-  cp "$work/src/durable/agent/"{project.py,sandbox.py,media.mjs,weave-agent.service} "$work/"
+  install -m 700 compute/runtime/target/release/weave-runtime "$work/weave-runtime"
+  cp "$work/src/durable/agent/"{media.mjs,weave-agent.service} "$work/"
   durable/node_modules/.bin/esbuild "$work/src/durable/agent/cli.ts" --bundle --platform=node \
     --format=esm --packages=external --target=node24 --outfile="$work/cli.mjs"
   rm -rf -- "$work/src"
@@ -70,6 +71,8 @@ ln -s "$release" "$base/current.$$"
 mv -Tf "$base/current.$$" "$base/current"
 if [[ ! -L $bin/weave-agent ]]; then ln -s "$base/current/bin/weave-agent" "$bin/weave-agent"; fi
 if [[ $# -eq 1 ]]; then
+  install -m 700 "$release/weave-runtime" "$bin/weave-runtime.$$"
+  mv -Tf "$bin/weave-runtime.$$" "$bin/weave-runtime"
   install -m 700 "$release/bin/weave" "$bin/weave.$$"
   mv -Tf "$bin/weave.$$" "$bin/weave"
 fi

@@ -1,3 +1,4 @@
+import { runtime } from "./runtime.ts";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { createReadStream, existsSync, readdirSync, unlinkSync } from "node:fs";
@@ -26,14 +27,7 @@ async function decode(path: string, ref: ObjectRef, format: string, page: number
     throw Error();
   const decoder =
     process.platform === "linux"
-      ? [
-          "/usr/bin/python3",
-          "-IB",
-          join(import.meta.dirname, "sandbox.py"),
-          process.execPath,
-          helper,
-          modules,
-        ]
+      ? [runtime, "media", process.execPath, helper, modules]
       : [
           process.execPath,
           "--permission",

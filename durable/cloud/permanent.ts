@@ -23,9 +23,9 @@ export function installed(tree: string, info: ComputerRegistration) {
   const { id, os, arch, tools, hardware } = info;
   const plan = resolveEnvironment({
     tree,
-    environment: { id: os, version: "1", setup: "test -x /bin/bash && test -x /usr/bin/python3" },
+    environment: { id: os, version: "1", setup: "test -x /bin/bash" },
   });
-  const profile = { id: "personal", trust: "local-account", requires: { os, tools: ["bash", "python3"] } };
+  const profile = { id: "personal", trust: "local-account", requires: { os, tools: ["bash"] } };
   const placement = {
     computer: { id, lifetime: "permanent" as const, capabilities: { os, arch, tools, hardware } },
     tree,
@@ -82,7 +82,7 @@ class Permanent extends MachineProvider {
     const copy =
       tree === local.id
         ? undefined
-        : replica(db, store, key, "", 512, true, (at) => attachments(db).applied(info.id, tree, at));
+        : replica(db, store, key, 512, true, (at) => attachments(db).applied(info.id, tree, at));
     super(
       {
         placement,

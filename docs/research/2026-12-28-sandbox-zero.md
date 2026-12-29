@@ -157,8 +157,8 @@ account. The container has two CPUs, 2 GiB and a 256-process limit. The
 prototype defaults to a three-minute command deadline. Validate the actual
 image, user separation, PTY, writer barrier and cleanup live before adoption.
 
-Use reviewed Linux amd64 builds of the two native programs. Build from a
-five-file allowlist with the Dockerfile on stdin. Keep build context and
+Use reviewed Linux amd64 builds of the three native programs. Build from a
+six-file allowlist with the Dockerfile on stdin. Keep build context and
 image ID file outside the checkout. Reuse only a clean prepared image.
 Measure preparation separately from the test's acquire and dispatch clocks.
 
@@ -168,6 +168,7 @@ docker --context bazzite info || exit 1
 stage=$(mktemp -d)
 mkdir "$stage/context"
 cp "${LINUX_COMPUTE:?}" "$stage/context/compute"
+cp "${LINUX_WEAVE_RUNTIME:?}" "$stage/context/weave-runtime"
 cp "${LINUX_PANDOFS_ATTACH:?}" "$stage/context/pandofs-attach"
 cp pandofs/direct/compute-directory compute/engine/docker/sandbox-control "$stage/context/"
 durable/node_modules/.bin/esbuild compute/engine/docker/verifier.ts \

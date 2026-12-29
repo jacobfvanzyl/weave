@@ -19,7 +19,7 @@ import { randomUUID, randomBytes } from "node:crypto";
 import { PublicationConflict } from "../../../compute/contract/index.ts";
 import { replica } from "../replica/transfer.ts";
 import { attachmentDelta } from "../replica/delta.ts";
-import { source, privateSession } from "./replica.ts";
+import { privateSession } from "./replica.ts";
 import { compare, sha, type Store, type Entry, type Change } from "../replica/store.ts";
 import { initializeTransfers, blockedCapture } from "../transfer.ts";
 import { TransferPending } from "../../../compute/engine/receipts.ts";
@@ -122,7 +122,7 @@ async function fixture(t: TestContext, requests?: number, permanent = false) {
       return stats.unconfirmed ? null : pin();
     },
   };
-  const stage = () => replica(db, store, "machine", source, requests, permanent);
+  const stage = () => replica(db, store, "machine", requests, permanent);
   const dir = join(cwd, basename(stage().directory));
   const install = (key: string) => stage().install(key, stats.revision, session);
   const put = (path: string, bytes: Buffer, executable = false) => data.set(path, { bytes, executable });

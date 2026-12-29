@@ -308,7 +308,6 @@ export function replica(
   db: Database,
   store: Store,
   machine: string,
-  source: string,
   requests = 512,
   permanent = false,
   applied?: (revision: number) => void,
@@ -328,7 +327,6 @@ export function replica(
   const atomic = <T>(f: () => T) => (db.transactionSync ? db.transactionSync(f) : f());
 
   return {
-    source,
     directory: "/var/tmp/" + name,
     async install(key: string, at: number, session: ReplicaSession, preload = false) {
       const checkpoint = windowFor(requests);

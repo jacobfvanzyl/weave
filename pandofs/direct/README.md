@@ -154,7 +154,7 @@ before and after a command. Continuous mode requires a different adapter.
 
 Only enable `workspace.options.assignedVerifier` on a controller with
 an owner-prepared image. It must provide the root-owned, non-writable
-by others [fixed entry point](compute-directory) and `pandofs-attach`
+by others [fixed entry point](compute-directory), [weave-runtime](../../compute/runtime/README.md) and `pandofs-attach`
 under `/usr/local/libexec`, isolated verifier state, and the unprivileged
 command account with UID and GID 23456. The command account must have no
 access to administrative commands or credentials. The entry point accepts

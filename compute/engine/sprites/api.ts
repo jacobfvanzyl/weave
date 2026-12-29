@@ -3,7 +3,7 @@
 import { verifier } from "./directory.ts";
 import type { Execution } from "../../contract/index.ts";
 import { systemPath } from "../bootstrap.ts";
-import { bootstrapReplica } from "./stream.ts";
+import { replicaBinary } from "./stream.ts";
 import { type AssignedMachine, matches, isolated, controlTask, unsampled, version } from "./assigned.ts";
 
 export interface Socket {
@@ -338,7 +338,7 @@ export class Api {
       const replica = "replica" in request;
       if (replica && !this.#assigned?.reusable) throw Error("Private replica unavailable");
       const argv = replica
-        ? ["/usr/bin/python3", "-I", "-S", "-u", "-c", bootstrapReplica]
+        ? [replicaBinary, "replica"]
         : !program
           ? ["/usr/bin/env", "-i", "/bin/bash", "--noprofile", "--norc", "-s"]
           : program.mode === "terminal"

@@ -137,10 +137,7 @@ fn profile(id: String, origin: String, key: &DeviceKey) -> Result<Registration> 
             tools.push(name.to_owned());
         }
     }
-    ensure!(
-        Path::new("/usr/bin/python3").is_file() && Path::new("/bin/bash").is_file(),
-        "this Computer needs /usr/bin/python3 and /bin/bash"
-    );
+    ensure!(Path::new("/bin/bash").is_file(), "this Computer needs Bash");
     if cfg!(target_os = "macos") {
         // The command in /usr/bin alone may just be a developer-tools shim.
         let developer = std::process::Command::new("/usr/bin/xcode-select")
@@ -220,6 +217,7 @@ pub fn prepare(dir: &Path, id: String, origin: String) -> Result<Value> {
 /// Check local setup before asking the service manager to run the connector.
 pub fn check(dir: &Path) -> Result<()> {
     load(dir)?;
+    replica::executable()?;
     ensure!(
         std::env::current_exe()?
             .with_file_name("weave-holder")
@@ -512,6 +510,7 @@ impl Computer {
 /// The service, holders, exit proofs and checkout survive a socket change.
 pub async fn serve(dir: &Path) -> Result<()> {
     let (key, info) = load(dir)?;
+    replica::executable()?;
     let _guard = exclusive(dir)?;
     let mut computer = Computer {
         dir: dir.canonicalize()?,

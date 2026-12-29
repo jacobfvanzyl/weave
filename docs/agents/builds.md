@@ -11,7 +11,7 @@ Unless `$ZIG` or `PATH` has the pinned Zig, it downloads that first. See `holder
 Host offers terminals only when `weave-holder` sits beside its own binary.
 
 `scripts/update-hosts [--now] [--here | --hosts-only] [HOST...]` rebuilds the release here,
-`weave-holder` included, copies both to `~/.local/bin`, and restarts the Host, then copies this
+including `weave-holder` and [weave-runtime](../../compute/runtime/README.md), copies all three to `~/.local/bin`, and restarts the Host, then copies this
 working tree to the hosts in `$WEAVE_HOSTS` over SSH, builds it there in `~/.cache/weave/build`,
 installs rustup first if needed, and installs and restarts it there too. Named HOSTs are the only
 ones it updates, this computer too with `--here`; `--hosts-only` leaves this one alone. The

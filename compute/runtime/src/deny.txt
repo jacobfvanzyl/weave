@@ -1,0 +1,10 @@
+socket connect bind listen accept accept4 io_uring_setup
+setsid setpgid kill tkill tgkill rt_sigqueueinfo rt_tgsigqueueinfo
+ptrace pidfd_open pidfd_getfd pidfd_send_signal process_vm_readv process_vm_writev
+process_madvise process_mrelease kcmp perf_event_open userfaultfd bpf
+keyctl add_key request_key setns unshare mount umount2 open_by_handle_at
+chmod fchmodat fchmodat2 chown lchown fchownat setxattr lsetxattr removexattr
+lremovexattr utime utimes utimensat futimesat acct setpriority ioprio_set
+sched_setaffinity sched_setattr sched_setscheduler sched_setparam
+msgget msgsnd msgrcv msgctl semget semop semctl semtimedop shmget shmat shmctl
+mq_open mq_unlink inotify_add_watch fanotify_init

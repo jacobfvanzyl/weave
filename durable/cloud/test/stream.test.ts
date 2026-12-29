@@ -39,7 +39,7 @@ test("progress can be fragmented or coalesced with the final frame, but never co
       emit(Buffer.concat([Buffer.from([1]), piece]));
     }
   });
-  const reply = await stream(socket, "program", new AbortController().signal, (talk) =>
+  const reply = await stream(socket, new AbortController().signal, (talk) =>
     talk({ kind: "open" }),
   );
   assert.deepEqual(reply, { value: true, body: Buffer.from([42]) });
@@ -60,7 +60,7 @@ test("unconfirmed exits, stderr, oversized frames, extra output and cancellation
       },
       mode === "exit" ? 8 : 0,
     );
-    await assert.rejects(stream(socket, "program", abort.signal, (talk) => talk({ kind: "open" })));
+    await assert.rejects(stream(socket, abort.signal, (talk) => talk({ kind: "open" })));
     assert.ok(closed());
   }
 });

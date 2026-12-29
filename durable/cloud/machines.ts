@@ -77,7 +77,7 @@ export class Computers {
   async register(raw: ComputerRegistration) {
     const info = registration.parse(raw);
     if (info.id === "local") throw Error("Reserved Computer ID");
-    if (info.origin !== this.origin || !["bash", "python3"].every((tool) => info.tools.includes(tool)))
+    if (info.origin !== this.origin || !info.tools.includes("bash"))
       throw Error("Different installation or missing tools");
     await publicKey(info.publicKey);
     const existing = this.stored(info.id);

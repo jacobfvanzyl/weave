@@ -219,16 +219,20 @@ YOLO mode. If a turn fails with saved assistant text, the viewer marks it
 ## Install and operate
 
 The pilot was exercised on x86-64 Linux with Bash, Git, Node 26 at `/usr/bin/node`,
-Python 3 at `/usr/bin/python3`, libseccomp 2.5.5, Landlock ABI 4 and a
+the Rust `weave-runtime` helper, libseccomp 2.5.5, Landlock ABI 4 and a
 systemd user manager with lingering enabled. ABI 3 or newer is required.
 The helper fails closed without its restrictions. A systemd user manager
 that exits at logout cannot keep the service running after the last login.
 Use the repository's [build guide](../../docs/agents/builds.md) and run
 from the root of a committed revision. The installer builds its JS bundle
-from `HEAD` with the locked dependencies.
+from `HEAD` with the locked dependencies. Build the matching native helper
+from the same revision before running the installer or source tests. The
+installer copies it beside the bundle. Each Project request and each Linux
+media preview starts a fresh restricted process.
 
 ```sh
 npm ci --prefix durable --ignore-scripts
+cargo build --release --locked --manifest-path compute/runtime/Cargo.toml
 durable/agent/install
 systemctl --user daemon-reload
 systemctl --user enable --now weave-agent.service

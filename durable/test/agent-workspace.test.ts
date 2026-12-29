@@ -161,7 +161,7 @@ test(
     const sibling = join(dir, "private");
     writeFileSync(sibling, "outside-sentinel");
     const visible = await run("weave_shell", {
-      command: `git status --short && test -z "$SSH_AUTH_SOCK" && ! cat ${sibling} && ! touch ${dir}/escape && ! python3 -c 'import socket;socket.socket()' && echo restricted`,
+      command: `git status --short && test -z "$SSH_AUTH_SOCK" && ! cat ${sibling} && ! touch ${dir}/escape && /bin/bash -c 'echo >/dev/tcp/127.0.0.1/1' 2>&1 | grep -qi 'Operation not permitted' && echo restricted`,
     });
     assert.equal(visible.state, "succeeded", visible.text);
     assert.match(visible.text!, /restricted/);
@@ -175,6 +175,19 @@ test(
     assert.equal(readFileSync(join(repo, "effect"), "utf8"), "once\n");
   },
 );
+
+test("same-size edits and branch switches both revoke approval", linux, async (t) => {
+  const { repo, propose } = await setup(t);
+  const path = join(repo, "notes");
+  writeFileSync(path, "one");
+  const edit = await propose("weave_edit", { path: "notes", text: "mine" });
+  writeFileSync(path, "two");
+  assert.equal((await edit.start())?.state, "failed");
+  const pending = await propose("weave_shell", { command: "echo replayed > notes" });
+  execFileSync("git", ["symbolic-ref", "HEAD", "refs/heads/next"], { cwd: repo });
+  assert.equal((await pending.start())?.state, "failed");
+  assert.equal(readFileSync(path, "utf8"), "two");
+});
 
 test("changing a pinned checkout or replacing its root invalidates pending approval", linux, async (t) => {
   const { repo, propose } = await setup(t);

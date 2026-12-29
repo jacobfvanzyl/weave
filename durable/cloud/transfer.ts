@@ -15,73 +15,24 @@ const rootPattern = /^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/;
 const maximum = 1572864;
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-// Both helpers run as the user inside an isolated, disposable Computer.
-// A capture rejects non-regular, aliased or changing inputs. Local-only
-// paths are omitted on the Computer before file contents cross the wire.
-export const helper = String.raw`import os, sys, stat, json, base64, hashlib, unicodedata
-def require(ok):
-    if not ok: raise ValueError("invalid transfer")
-def b64(b):
-    return base64.b64encode(b).decode("ascii")
-def decode(s):
-    return base64.b64decode(s, validate=True)
-def component(p,directory):
-    key = unicodedata.normalize("NFD",p).casefold()
-    require(p and p not in (".","..") and "/" not in p and "\\" not in p and len(p.encode())<=255)
-    return not (key in rules["names"] or (directory and key in rules["directories"]) or key.startswith(tuple(rules["prefixes"])) or key.endswith(tuple(rules["suffixes"])))
-def regular(s):
-    require(stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_size<=262144)
-    return (s.st_dev,s.st_ino,s.st_size,s.st_mode,s.st_ctime_ns,s.st_mtime_ns)
-def scan(root):
-    out = []
-    count = size = 0
-    def visit(d,prefix):
-        nonlocal count, size
-        prior = os.fstat(d).st_mtime_ns
-        for part in sorted(os.listdir(d)):
-            meta=os.stat(part,dir_fd=d,follow_symlinks=False)
-            if not component(part,stat.S_ISDIR(meta.st_mode)): continue
-            count += 1
-            path = prefix+part
-            require(len(path.encode())<=512 and count<=128 and path.count("/")<64)
-            if stat.S_ISDIR(meta.st_mode):
-                child=os.open(part,os.O_DIRECTORY|os.O_NOFOLLOW|os.O_RDONLY,dir_fd=d)
-                try: visit(child,path+"/")
-                finally: os.close(child)
-                continue
-            signature=regular(meta)
-            size+=meta.st_size
-            require(len(out)<64 and size<=1048576)
-            fd=os.open(part,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=d)
-            with os.fdopen(fd,"rb") as f:
-                require(regular(os.fstat(fd))==signature)
-                data=f.read(262145)
-                require(len(data)==meta.st_size and regular(os.fstat(fd))==signature)
-            out.append([path,b64(data),bool(meta.st_mode & 0o111)])
-        require(prior==os.fstat(d).st_mtime_ns)
-    d=os.open(root,os.O_DIRECTORY|os.O_NOFOLLOW|os.O_RDONLY)
-    try: visit(d,"")
-    finally: os.close(d)
-    return sorted(out)
-def transfer(root, ruleset, contents):
-    global rules
-    rules = ruleset
-    if contents is not None:
-        os.mkdir(root,0o700)
-        for path,data,executable in contents:
-            require(all(component(p,i<path.count("/")) for i,p in enumerate(path.split("/"))))
-            name=os.path.join(root,path)
-            os.makedirs(os.path.dirname(name),exist_ok=True)
-            with open(name,"xb") as f:
-                f.write(decode(data))
-                os.fchmod(f.fileno(),0o700 if executable else 0o600)
-        require(scan(root)==sorted(contents))
-        print("weave-installed")
-    else:
-        first=scan(root)
-        require(first==scan(root))
-        print(json.dumps(first,ensure_ascii=False,separators=(",",":")))
-`;
+// Only the production bundle supplies this static Linux executable. Fresh
+// single-use Sprites have no owner-installed tools. Deliver code through
+// private stdin, separate from data. Never reuse a command-owned file.
+declare const WEAVE_COPY_GZIP: string;
+function copyProgram() {
+  if (typeof WEAVE_COPY_GZIP === "undefined") return "exec /usr/local/libexec/weave-runtime copy";
+  return [
+    "set -o pipefail",
+    "tool=$(/usr/bin/mktemp /var/tmp/weave-copy.XXXXXXXXXX)",
+    "trap '/bin/rm -f -- \"$tool\"' EXIT",
+    "/usr/bin/base64 -d <<'WEAVE_TOOL' | /usr/bin/gzip -dc >\"$tool\"",
+    WEAVE_COPY_GZIP,
+    "WEAVE_TOOL",
+    '/bin/chmod 700 "$tool"',
+    '"$tool" copy',
+  ].join("\n");
+}
+
 export function script(path: string, files?: File[]) {
   if (!rootPattern.test(path)) throw Error("Invalid replica");
   const data = Buffer.from(
@@ -91,8 +42,13 @@ export function script(path: string, files?: File[]) {
       files?.map((f) => [f.path, Buffer.from(f.bytes).toString("base64"), f.executable]) ?? null,
     ]),
   );
-  const end = "transfer(*json.loads(decode('" + data.toString("base64") + "')))";
-  return "umask 077\nexec /usr/bin/python3 -IS - <<'WEAVE_COPY'\n" + helper + end + "\nWEAVE_COPY\n";
+  return (
+    "set -eu\numask 077\ncd /var/tmp\n" +
+    copyProgram() +
+    " <<'WEAVE_COPY'\n" +
+    data.toString("base64") +
+    "\nWEAVE_COPY\n"
+  );
 }
 
 export function validateCopy(files: File[]) {

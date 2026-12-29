@@ -1,0 +1,34 @@
+[package]
+name = "weave-runtime"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace]
+
+# The static disposable Sprite payload never runs an Agent or loads libseccomp.
+[features]
+default = ["agent"]
+agent = ["dep:glob", "dep:libloading"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+glob = { version = "0.3", optional = true }
+hex = "0.4"
+libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+unicode-normalization = "0.1"
+unicode-casefold = "0.2"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = { version = "0.8", optional = true }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

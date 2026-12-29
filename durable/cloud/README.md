@@ -78,7 +78,7 @@ the ledger independently of deployment and provider state.
 
 Only a loopback endpoint is accepted. The fixture
 intercepts every outbound request including WebSocket upgrades and executes
-only fixed examples in a temporary directory. It requires Python 3 and Bash.
+only fixed examples in a temporary directory. It requires Bash and the release build of [weave-runtime](../../compute/runtime/README.md).
 The model sees `weave_shell` and the native Process controls. It receives
 neither provider tokens nor a storage credential.
 
@@ -104,11 +104,12 @@ Computer. Neither a real endpoint nor a billing credential is configured.
 
 ## Rehearse the handoff (WVE-344)
 
-With Node 24, Rust, jq, Bun, Python 3, Bash and read access to the pinned
+With Node 24, Rust, jq, Bun, Bash and read access to the pinned
 private PandoFS dependency, run these commands from the repository root.
 
 ```sh
 npm ci --prefix durable --ignore-scripts
+cargo build --locked --release --manifest-path compute/runtime/Cargo.toml
 (cd app && bun install --frozen-lockfile)
 npm run rehearse:cloud --prefix durable
 ```

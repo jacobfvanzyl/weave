@@ -15,7 +15,6 @@ import { connect } from "./socket.ts";
 import { transfer } from "./transfer.ts";
 import { replica } from "./replica/transfer.ts";
 import type { Store } from "./replica/store.ts";
-import source from "./replica/replica.py";
 
 export function registerSprite(
   db: Database,
@@ -54,7 +53,7 @@ export function registerSprite(
       transfer: transfer(db, copies, tree),
       persistent:
         machine.reusable && tree !== local.id
-          ? replica(db, copies, replicaId, source, 512, false, (at) =>
+          ? replica(db, copies, replicaId, 512, false, (at) =>
               attachments(db).applied(name, tree, at),
             )
           : undefined,

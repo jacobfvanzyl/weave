@@ -12,13 +12,13 @@ import type { Copies } from "./checkout.ts";
 export function linux(tree: string, label: string, computer: string) {
   const plan = resolveEnvironment({
     tree,
-    environment: { id: "linux", version: "1", setup: "test -x /bin/bash && test -x /usr/bin/python3" },
+    environment: { id: "linux", version: "1", setup: "test -x /bin/bash" },
   });
 
   const profile = {
     id: "small",
     trust: "private",
-    requires: { os: "linux", tools: ["bash", "python3"] },
+    requires: { os: "linux", tools: ["bash"] },
     maxCpus: 1,
     maxMemoryMiB: 1024,
   };
@@ -29,7 +29,7 @@ export function linux(tree: string, label: string, computer: string) {
     computer: {
       id: computer,
       lifetime: "managed" as const,
-      capabilities: { os: "linux", arch: "amd64", tools: ["bash", "python3"] },
+      capabilities: { os: "linux", arch: "amd64", tools: ["bash"] },
     },
     tree,
     environment: plan.environment,

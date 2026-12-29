@@ -21,7 +21,6 @@ export type Transfer = {
 };
 export type PersistentReplica = {
   directory: string;
-  source: string;
   install(key: string, at: number, session: ReplicaSession, preload?: boolean): Promise<void>;
   capture(key: string, at: number, id: string, session: ReplicaSession): Promise<number>;
 };
@@ -336,7 +335,7 @@ export class SpriteRuntime extends LeasedProvider {
     try {
       await this.#api.ready(machine, capture);
       const socket = this.#api.connect(machine, { replica: true });
-      const result = await stream(socket, this.#persistent!.source, this.#lifetime.signal, use);
+      const result = await stream(socket, this.#lifetime.signal, use);
       await this.#api.ready(machine);
       return result;
     } finally {
@@ -494,17 +493,7 @@ printf 'weave-ready\\n'
 # WEAVE_REMOVE
 # Caches can contain read-only directories. No command is running now.
 # Only chmod directories in this lease. Never follow symlinks.
-/usr/bin/python3 -IS - <<'CLEAN'
-import os,stat
-for root in ["/var/tmp/${home}"]:
-    if os.path.lexists(root) and stat.S_ISDIR(os.lstat(root).st_mode):
-        os.chmod(root,0o700)
-        for here,dirs,_ in os.walk(root):
-            for d in dirs:
-                path=os.path.join(here,d)
-                if stat.S_ISDIR(os.lstat(path).st_mode): os.chmod(path,0o700)
-CLEAN
-/bin/rm -rf -- /var/tmp/${home}
+/usr/local/libexec/weave-runtime clean ${home}
 printf 'weave-clean\n'
 `;
       await this.cleanupAttempts!.run(entry.lease.id, async () => {

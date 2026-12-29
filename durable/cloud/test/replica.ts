@@ -1,14 +1,16 @@
-// A real isolated Python helper driven through Sprites' stdin/stdout frames.
-// The only executable here is our checked-in helper. No project command runs.
-import { readFileSync } from "node:fs";
+// Exercise the release binary over the same fragmented frames as Sprites.
+import { runtime } from "../../agent/runtime.ts";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import type { Socket } from "../../../compute/engine/sprites/api.ts";
-import { bootstrapReplica, stream, type ReplicaSession } from "../../../compute/engine/sprites/stream.ts";
+import { stream, type ReplicaSession } from "../../../compute/engine/sprites/stream.ts";
 
-export const source = readFileSync(import.meta.dirname + "/../replica/replica.py", "utf8");
-export function python(cwd: string, receive: (output: Buffer) => void, inspect?: (frame: Buffer) => void) {
-  const child = spawn("python3", ["-I", "-S", "-u", "-c", bootstrapReplica], {
+export function nativeReplica(
+  cwd: string,
+  receive: (output: Buffer) => void,
+  inspect?: (frame: Buffer) => void,
+) {
+  const child = spawn(runtime, ["replica"], {
     cwd,
     env: { PATH: process.env.PATH },
     stdio: "pipe",
@@ -45,7 +47,7 @@ export function privateSession(
 ): ReplicaSession {
   return async (use) => {
     const emitter = new EventEmitter();
-    const peer = python(
+    const peer = nativeReplica(
       cwd,
       (data) => {
         onReply?.(data);
@@ -56,6 +58,6 @@ export function privateSession(
     const socket = Object.assign(emitter, { readyState: 1, send: peer.send, terminate: peer.end }) as Socket;
     const ready = Buffer.from(JSON.stringify({ type: "session_info", session_id: "test-1", tty: false }));
     queueMicrotask(() => emitter.emit("message", ready, false));
-    return stream(socket, source, new AbortController().signal, use);
+    return stream(socket, new AbortController().signal, use);
   };
 }

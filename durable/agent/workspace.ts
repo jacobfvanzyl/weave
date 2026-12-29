@@ -1,3 +1,4 @@
+import { runtime } from "./runtime.ts";
 import { StringDecoder } from "node:string_decoder";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -93,7 +94,7 @@ async function invoke(
   try {
     if (signal?.aborted) return { state: "cancelled", text: "Cancelled before launch" };
     const shell = request.tool === "weave_shell";
-    const child = spawn("/usr/bin/python3", ["-ISB", join(import.meta.dirname, "project.py")], {
+    const child = spawn(runtime, ["project"], {
       cwd: p.root,
       stdio: "pipe",
       detached: true,

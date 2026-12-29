@@ -6,9 +6,9 @@ import type { TestContext } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join, basename } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
-import { bootstrapReplica } from "../../../compute/engine/sprites/stream.ts";
+import { replicaBinary } from "../../../compute/engine/sprites/stream.ts";
 import { verifier } from "../../../compute/engine/sprites/directory.ts";
-import { python } from "./replica.ts";
+import { nativeReplica } from "./replica.ts";
 import { tmpdir } from "node:os";
 import { Response, WebSocketPair } from "miniflare";
 import { simulatedAccount } from "./subscription.ts";
@@ -307,14 +307,14 @@ export async function fixture(
               assert.ok(argv.includes(opt));
             assert.equal(url.searchParams.get("dir"), "/var/tmp");
             assert.equal(url.searchParams.get("path"), "/usr/bin/sudo");
-            if (f.refuseLaunch && argv.at(-1) !== "-s" && argv.at(-1) !== bootstrapReplica) {
+            if (f.refuseLaunch && argv.at(-1) !== "-s" && argv.at(-2) !== replicaBinary) {
               f.events.push("refused");
               return new Response(null, { status: 431 });
             }
             const [client, server] = Object.values(new WebSocketPair());
             server.accept();
             const task: { code?: number; stop?: () => void } = {};
-            if (reusable && argv.at(-1) !== "-s" && argv.at(-1) !== bootstrapReplica) {
+            if (reusable && argv.at(-1) !== "-s" && argv.at(-2) !== replicaBinary) {
               const offset = argv.indexOf(supervisor);
               assert.ok(offset > 0);
               assert.equal(argv[offset + 1], "run");
@@ -334,7 +334,7 @@ export async function fixture(
                 send(body);
               };
             }
-            if (argv.at(-1) === bootstrapReplica) {
+            if (argv.at(-2) === replicaBinary && argv.at(-1) === "replica") {
               assert.ok(reusable);
               await f.beforeTransfer();
               let opening = true;
@@ -342,7 +342,7 @@ export async function fixture(
               let header: Buffer | undefined;
               let at = 0;
               let bytes = 0;
-              const peer = python(
+              const peer = nativeReplica(
                 disk,
                 (bytes) => {
                   if (server.readyState === 1) server.send(new Uint8Array(bytes));
@@ -432,7 +432,7 @@ export async function fixture(
                   const script = Buffer.concat(chunks).toString("utf8");
                   assert.ok(!script.includes(token));
                   if (script.includes("WEAVE_COPY")) {
-                    const match = /transfer\(\*json\.loads\(decode\('([A-Za-z0-9+/=]+)'\)\)\)/.exec(script);
+                    const match = /<<'WEAVE_COPY'\n([A-Za-z0-9+/=]+)\nWEAVE_COPY/.exec(script);
                     assert.ok(match);
                     const [dir, , files] = JSON.parse(Buffer.from(match[1], "base64").toString());
                     assert.match(dir, /^\/var\/tmp\/weave-work-/);
@@ -449,7 +449,9 @@ export async function fixture(
                       send("weave-installed\n");
                     }
                   } else if (script.includes("WEAVE_REMOVE")) {
-                    const removal = script.match(/^\/bin\/rm -rf -- (\/var\/tmp\/weave-env-[a-f0-9-]{36})$/m);
+                    const removal = script.match(
+                      /^\/usr\/local\/libexec\/weave-runtime clean (weave-env-[a-f0-9-]{36})$/m,
+                    );
                     assert.ok(removal);
                     f.events.push("clean");
                     f.cleaned.push(removal[0]);

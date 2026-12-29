@@ -78,7 +78,7 @@ test(
       sentinel +
       "; test ! -e " +
       machine +
-      '/control.sock; test ! -e /var/home; test ! -e /sys; test ! -e /root; test -z "${WEAVE_COMPUTE_ROOT:-}"; python3 -B -m unittest; printf "once\\n" >> proof; pwd; exit 7';
+      '/control.sock; test ! -e /var/home; test ! -e /sys; test ! -e /root; test -z "${WEAVE_COMPUTE_ROOT:-}"; bash test.sh; printf "once\\n" >> proof; pwd; exit 7';
     const id = await start(port, { key: "command", command, choice, expected });
     await until(
       async () => !["queued", "running", "starting", "publishing"].includes((await info(port, id)).state),

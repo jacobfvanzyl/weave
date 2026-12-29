@@ -6,10 +6,11 @@ case "$out" in /*) ;; *) exit 2 ;; esac
 cd "$(dirname "$0")/.."
 case "$(uname)" in Darwin) mount | grep /Volumes/External ;; esac
 cargo build --release --manifest-path cli/Cargo.toml --locked
+cargo build --release --manifest-path runtime/Cargo.toml --locked
 npm run build
 mkdir "$out"
 mkdir "$out/bin"
-cp cli/target/release/compute "$out/bin/"
+cp cli/target/release/compute runtime/target/release/weave-runtime "$out/bin/"
 cp package.json package-lock.json "$out/"
 cp -R dist "$out/"
 npm ci --prefix "$out" --omit=dev --ignore-scripts --no-audit --no-fund --prefer-offline

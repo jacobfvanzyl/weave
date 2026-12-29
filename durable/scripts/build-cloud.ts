@@ -1,15 +1,20 @@
 // Package only the production authority. No fixtures, local PandoFS
 // backend or development configuration are dependencies of this graph.
 import { build } from "esbuild";
-import { writeFile, mkdir } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 
+const binary = resolve(
+  import.meta.dirname,
+  "../../compute/runtime/target/x86_64-unknown-linux-musl/release/weave-runtime",
+);
 const config = await build({
+  define: { WEAVE_COPY_GZIP: JSON.stringify(gzipSync(await readFile(binary)).toString("base64")) },
   absWorkingDir: resolve(import.meta.dirname, ".."),
   entryPoints: ["../pandofs/cloud/production.ts"],
   tsconfig: "../pandofs/dist/production.json",
   format: "esm",
-  loader: { ".py": "text" },
   external: ["cloudflare:*", "node:*"],
   bundle: true,
   platform: "neutral",

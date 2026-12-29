@@ -267,7 +267,7 @@ test(
       os,
       arch,
       hardware,
-      tools: ["bash", "python3"],
+      tools: ["bash"],
       trust: "local-account",
     };
     const plan = { kind: "plan", requirements, command: "printf fail > project", key: "external" };
